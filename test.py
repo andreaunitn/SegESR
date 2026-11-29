@@ -122,7 +122,7 @@ def main(args):
     uses_sam2 = model_uses_sam2(config)
     print(
         f"Model: attention_fusion={config.attention_fusion}, SICA={config.use_sam2_image_attention}, "
-        f"SMCA={config.use_sam2_segmentation_attention}"
+        f"SMCA={config.use_sam2_segmentation_attention} ({getattr(config, 'sam2_segmentation_injection', 'tokens')})"
     )
 
     sam_generator = None

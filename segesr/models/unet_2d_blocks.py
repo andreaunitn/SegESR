@@ -16,6 +16,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 import torch
 from torch import nn
+import torch.nn.functional as F
 
 from diffusers.utils import is_torch_version, logging
 from diffusers.models.activations import get_activation
@@ -29,6 +30,8 @@ from diffusers.models.transformer_2d import Transformer2DModel
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
 ATTENTION_FUSIONS = ("sequential", "parallel")
+# How SMCA reads the aggregated mask map: as tokens of a cross-attention (ECCV 2026) or as a spatial modulation
+SEGMENTATION_INJECTIONS = ("tokens", "spatial")
 
 # Channels of the last Hiera stage of SAM 2.1 large (Eq. 2 of the paper): the SICA context.
 SAM2_IMAGE_EMBED_DIM = 1152
@@ -46,6 +49,36 @@ def check_sam2_conditions(config, sam2_encoder_hidden_states, sam2_segmentation_
         raise ValueError("`use_sam2_segmentation_attention` requires `sam2_segmentation_encoder_hidden_states`.")
 
 
+class SpatialMaskModulation(nn.Module):
+    """
+    Spatial SMCA: the aggregated mask map (Eq. 3) modulates the block input pixel by pixel, as in SPADE:
+    out = h * (1 + gamma) + beta, with gamma and beta computed by small convs from the map resized to the block
+    resolution. The two output convs start at zero, so the branch starts as the identity (out = h).
+    """
+
+    def __init__(self, channels, hidden_channels=128):
+        super().__init__()
+        self.shared = nn.Sequential(nn.Conv2d(1, hidden_channels, kernel_size=3, padding=1), nn.SiLU())
+        self.to_gamma = nn.Conv2d(hidden_channels, channels, kernel_size=3, padding=1)
+        self.to_beta = nn.Conv2d(hidden_channels, channels, kernel_size=3, padding=1)
+        for conv in (self.to_gamma, self.to_beta):
+            nn.init.zeros_(conv.weight)
+            nn.init.zeros_(conv.bias)
+
+    def forward(self, hidden_states, mask_map):
+        """
+        Args:
+            hidden_states (torch.Tensor): (B, C, h, w) block input.
+            mask_map (torch.Tensor): (B, 128, 128) aggregated mask logits.
+        """
+
+        probabilities = torch.sigmoid(mask_map.float()).unsqueeze(1)
+        probabilities = F.interpolate(probabilities, size=hidden_states.shape[-2:], mode="bilinear", align_corners=False, antialias=True)
+        features = self.shared(probabilities.to(self.to_gamma.weight.dtype))
+        gamma, beta = self.to_gamma(features), self.to_beta(features)
+        return hidden_states * (1 + gamma.to(hidden_states.dtype)) + beta.to(hidden_states.dtype)
+
+
 class SegESRCrossAttentionMixin:
     """
     Cross-attentions of the SegESR UNet/ControlNet blocks. Each layer has a text cross-attention (TCA,
@@ -59,7 +92,8 @@ class SegESRCrossAttentionMixin:
 
     As in the ECCV 2026 paper (Sec. 3.1-3.2): SICA attends to the last Hiera stage (Eq. 2), one token per
     position; SMCA attends to the pixel-wise maximum of the N upsampled mask logits (Eq. 3), one token per row
-    of the map (see `seg_logits_to_tokens` in `segesr/utils/sam_utils.py`).
+    of the map (see `seg_logits_to_tokens` in `segesr/utils/sam_utils.py`). With `sam2_segmentation_injection`
+    "spatial", SMCA is instead a `SpatialMaskModulation` of the block input by the same map.
     """
 
     def _init_segesr_attentions(
@@ -73,9 +107,14 @@ class SegESRCrossAttentionMixin:
         use_sam2_image_attention,
         use_sam2_segmentation_attention,
         sam2_cross_attention_dim,
+        sam2_segmentation_injection="tokens",
     ):
         if attention_fusion not in ATTENTION_FUSIONS:
             raise ValueError(f"`attention_fusion` must be one of {ATTENTION_FUSIONS}, got '{attention_fusion}'.")
+        if sam2_segmentation_injection not in SEGMENTATION_INJECTIONS:
+            raise ValueError(
+                f"`sam2_segmentation_injection` must be one of {SEGMENTATION_INJECTIONS}, got '{sam2_segmentation_injection}'."
+            )
         if (use_sam2_image_attention or use_sam2_segmentation_attention) and not (
             use_image_cross_attention and attention_fusion == "parallel"
         ):
@@ -85,6 +124,7 @@ class SegESRCrossAttentionMixin:
         self.attention_fusion = attention_fusion
         self.use_sam2_image_attention = use_sam2_image_attention
         self.use_sam2_segmentation_attention = use_sam2_segmentation_attention
+        self.sam2_segmentation_injection = sam2_segmentation_injection
         self.gradient_checkpointing = False
 
         if use_image_cross_attention:
@@ -92,7 +132,10 @@ class SegESRCrossAttentionMixin:
         if use_sam2_image_attention:
             self.sam2_image_attentions = nn.ModuleList([make_attention(SAM2_IMAGE_EMBED_DIM) for _ in range(num_layers)])
         if use_sam2_segmentation_attention:
-            self.sam2_segmentation_attentions = nn.ModuleList([make_attention(SAM2_MASK_MAP_SIZE) for _ in range(num_layers)])
+            if sam2_segmentation_injection == "spatial":
+                self.sam2_segmentation_attentions = nn.ModuleList([SpatialMaskModulation(channels) for _ in range(num_layers)])
+            else:
+                self.sam2_segmentation_attentions = nn.ModuleList([make_attention(SAM2_MASK_MAP_SIZE) for _ in range(num_layers)])
 
         if use_image_cross_attention and attention_fusion == "parallel":
             num_branches = 2 + int(use_sam2_image_attention) + int(use_sam2_segmentation_attention)
@@ -147,7 +190,11 @@ class SegESRCrossAttentionMixin:
                 sam2_tokens = sam2_encoder_hidden_states.flatten(2).transpose(1, 2).contiguous()
                 branches.append(attend(self.sam2_image_attentions[i], hidden_states, sam2_tokens))
             if self.use_sam2_segmentation_attention:
-                branches.append(attend(self.sam2_segmentation_attentions[i], hidden_states, sam2_segmentation_encoder_hidden_states))
+                smca = self.sam2_segmentation_attentions[i]
+                if self.sam2_segmentation_injection == "spatial":
+                    branches.append(smca(hidden_states, sam2_segmentation_encoder_hidden_states))
+                else:
+                    branches.append(attend(smca, hidden_states, sam2_segmentation_encoder_hidden_states))
             return self.fusion_conv(torch.cat(branches, dim=1))
 
         if self.training and self.gradient_checkpointing:
@@ -184,6 +231,7 @@ def get_down_block(
     attention_fusion="sequential",
     use_sam2_image_attention=False,
     use_sam2_segmentation_attention=False,
+    sam2_segmentation_injection="tokens",
 ):
     # If attn head dim is not defined, we default it to the number of heads
     if attention_head_dim is None:
@@ -264,6 +312,7 @@ def get_down_block(
             attention_fusion=attention_fusion,
             use_sam2_image_attention=use_sam2_image_attention,
             use_sam2_segmentation_attention=use_sam2_segmentation_attention,
+            sam2_segmentation_injection=sam2_segmentation_injection,
         )
     elif down_block_type == "SimpleCrossAttnDownBlock2D":
         if cross_attention_dim is None:
@@ -389,6 +438,7 @@ def get_up_block(
     attention_fusion="sequential",
     use_sam2_image_attention=False,
     use_sam2_segmentation_attention=False,
+    sam2_segmentation_injection="tokens",
 ):
     # If attn head dim is not defined, we default it to the number of heads
     if attention_head_dim is None:
@@ -452,6 +502,7 @@ def get_up_block(
             attention_fusion=attention_fusion,
             use_sam2_image_attention=use_sam2_image_attention,
             use_sam2_segmentation_attention=use_sam2_segmentation_attention,
+            sam2_segmentation_injection=sam2_segmentation_injection,
         )
     elif up_block_type == "SimpleCrossAttnUpBlock2D":
         if cross_attention_dim is None:
@@ -707,6 +758,7 @@ class UNetMidBlock2DCrossAttn(SegESRCrossAttentionMixin, nn.Module):
         attention_fusion="sequential",
         use_sam2_image_attention=False,
         use_sam2_segmentation_attention=False,
+        sam2_segmentation_injection="tokens",
         sam2_cross_attention_dim=256,
     ):
         super().__init__()
@@ -767,6 +819,7 @@ class UNetMidBlock2DCrossAttn(SegESRCrossAttentionMixin, nn.Module):
         self._init_segesr_attentions(
             in_channels, num_layers, make_attention, use_image_cross_attention, image_cross_attention_dim,
             attention_fusion, use_sam2_image_attention, use_sam2_segmentation_attention, sam2_cross_attention_dim,
+            sam2_segmentation_injection,
         )
 
     def forward(
@@ -1063,6 +1116,7 @@ class CrossAttnDownBlock2D(SegESRCrossAttentionMixin, nn.Module):
         attention_fusion="sequential",
         use_sam2_image_attention=False,
         use_sam2_segmentation_attention=False,
+        sam2_segmentation_injection="tokens",
         sam2_cross_attention_dim=256,
     ):
         super().__init__()
@@ -1121,6 +1175,7 @@ class CrossAttnDownBlock2D(SegESRCrossAttentionMixin, nn.Module):
         self._init_segesr_attentions(
             out_channels, num_layers, make_attention, use_image_cross_attention, image_cross_attention_dim,
             attention_fusion, use_sam2_image_attention, use_sam2_segmentation_attention, sam2_cross_attention_dim,
+            sam2_segmentation_injection,
         )
 
         if add_downsample:
@@ -2184,6 +2239,7 @@ class CrossAttnUpBlock2D(SegESRCrossAttentionMixin, nn.Module):
         attention_fusion="sequential",
         use_sam2_image_attention=False,
         use_sam2_segmentation_attention=False,
+        sam2_segmentation_injection="tokens",
         sam2_cross_attention_dim=256,
     ):
         super().__init__()
@@ -2244,6 +2300,7 @@ class CrossAttnUpBlock2D(SegESRCrossAttentionMixin, nn.Module):
         self._init_segesr_attentions(
             out_channels, num_layers, make_attention, use_image_cross_attention, image_cross_attention_dim,
             attention_fusion, use_sam2_image_attention, use_sam2_segmentation_attention, sam2_cross_attention_dim,
+            sam2_segmentation_injection,
         )
 
         if add_upsample:

@@ -213,6 +213,7 @@ class ControlNetModel(ModelMixin, ConfigMixin, FromOriginalControlnetMixin):
         attention_fusion: str = "sequential",
         use_sam2_image_attention: bool = False,
         use_sam2_segmentation_attention: bool = False,
+        sam2_segmentation_injection: str = "tokens",
     ):
         super().__init__()
 
@@ -389,6 +390,7 @@ class ControlNetModel(ModelMixin, ConfigMixin, FromOriginalControlnetMixin):
                 attention_fusion=attention_fusion,
                 use_sam2_image_attention=use_sam2_image_attention,
                 use_sam2_segmentation_attention=use_sam2_segmentation_attention,
+                sam2_segmentation_injection=sam2_segmentation_injection,
             )
             self.down_blocks.append(down_block)
 
@@ -426,6 +428,7 @@ class ControlNetModel(ModelMixin, ConfigMixin, FromOriginalControlnetMixin):
             attention_fusion=attention_fusion,
             use_sam2_image_attention=use_sam2_image_attention,
             use_sam2_segmentation_attention=use_sam2_segmentation_attention,
+            sam2_segmentation_injection=sam2_segmentation_injection,
         )
 
     @classmethod
@@ -489,6 +492,7 @@ class ControlNetModel(ModelMixin, ConfigMixin, FromOriginalControlnetMixin):
             attention_fusion=unet.config.attention_fusion,
             use_sam2_image_attention=unet.config.use_sam2_image_attention,
             use_sam2_segmentation_attention=unet.config.use_sam2_segmentation_attention,
+            sam2_segmentation_injection=getattr(unet.config, "sam2_segmentation_injection", "tokens"),
         )
 
         if load_weights_from_unet:

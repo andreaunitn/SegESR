@@ -209,6 +209,7 @@ class UNet2DConditionModel(ModelMixin, ConfigMixin, UNet2DConditionLoadersMixin)
         attention_fusion: str = "sequential",
         use_sam2_image_attention: bool = False,
         use_sam2_segmentation_attention: bool = False,
+        sam2_segmentation_injection: str = "tokens",
     ):
         super().__init__()
 
@@ -462,6 +463,7 @@ class UNet2DConditionModel(ModelMixin, ConfigMixin, UNet2DConditionLoadersMixin)
                 attention_fusion=attention_fusion,
                 use_sam2_image_attention=use_sam2_image_attention,
                 use_sam2_segmentation_attention=use_sam2_segmentation_attention,
+                sam2_segmentation_injection=sam2_segmentation_injection,
             )
             self.down_blocks.append(down_block)
 
@@ -486,6 +488,7 @@ class UNet2DConditionModel(ModelMixin, ConfigMixin, UNet2DConditionLoadersMixin)
                 attention_fusion=attention_fusion,
                 use_sam2_image_attention=use_sam2_image_attention,
                 use_sam2_segmentation_attention=use_sam2_segmentation_attention,
+                sam2_segmentation_injection=sam2_segmentation_injection,
             )
         elif mid_block_type == "UNetMidBlock2DSimpleCrossAttn":
             self.mid_block = UNetMidBlock2DSimpleCrossAttn(
@@ -561,6 +564,7 @@ class UNet2DConditionModel(ModelMixin, ConfigMixin, UNet2DConditionLoadersMixin)
                 attention_fusion=attention_fusion,
                 use_sam2_image_attention=use_sam2_image_attention,
                 use_sam2_segmentation_attention=use_sam2_segmentation_attention,
+                sam2_segmentation_injection=sam2_segmentation_injection,
             )
             self.up_blocks.append(up_block)
             prev_output_channel = output_channel

@@ -202,3 +202,86 @@ def test_resuming_a_checkpoint_with_another_architecture_fails(tmp_path):
     accelerator, _ = prepared(**{**FULL, "use_sam2_segmentation_attention": False})
     with pytest.raises(ValueError, match="use_sam2_segmentation_attention"):
         accelerator.load_state(tmp_path / "checkpoint-10")
+
+SPATIAL = dict(FULL, sam2_segmentation_injection="spatial")
+
+def test_spatial_smca_starts_as_identity():
+    """The spatial SMCA starts as the identity of the block input, so its branch adds nothing yet."""
+
+    from segesr.models.unet_2d_blocks import SpatialMaskModulation
+
+    torch.manual_seed(0)
+    module = SpatialMaskModulation(32)
+    hidden_states = torch.randn(2, 32, 16, 16)
+    mask_map = torch.randn(2, SAM2_MASK_MAP_SIZE, SAM2_MASK_MAP_SIZE) * 5
+
+    torch.testing.assert_close(module(hidden_states, mask_map), hidden_states)
+
+def test_spatial_smca_modulates_pixel_by_pixel():
+    """Once trained, the modulation follows the mask map: a map that changes only on one side changes only that side."""
+
+    from segesr.models.unet_2d_blocks import SpatialMaskModulation
+
+    torch.manual_seed(0)
+    module = SpatialMaskModulation(8, hidden_channels=4)
+    for conv in (module.to_gamma, module.to_beta):
+        torch.nn.init.normal_(conv.weight, std=0.1)
+    hidden_states = torch.randn(1, 8, 32, 32)
+    mask_map = torch.full((1, SAM2_MASK_MAP_SIZE, SAM2_MASK_MAP_SIZE), -10.0)
+    changed = mask_map.clone()
+    changed[..., SAM2_MASK_MAP_SIZE // 2 :] = 10.0
+
+    difference = (module(hidden_states, changed) - module(hidden_states, mask_map)).abs()
+    assert difference[..., :12].max() == 0  # left side, beyond the conv receptive field
+    assert difference[..., 20:].min() > 0
+
+def test_spatial_smca_replaces_the_attention_and_keeps_four_branches():
+    """'spatial' swaps the SMCA attention for the modulation; the PAFB still fuses four branches."""
+
+    from segesr.models.unet_2d_blocks import SpatialMaskModulation
+
+    unet = make_unet(**SPATIAL)
+    block = unet.down_blocks[0]
+    assert all(isinstance(module, SpatialMaskModulation) for module in block.sam2_segmentation_attentions)
+    assert block.fusion_conv.in_channels == 4 * block.fusion_conv.out_channels
+
+    with torch.no_grad():
+        output = unet(**unet_inputs()).sample
+    assert torch.isfinite(output).all()
+
+def test_spatial_smca_gets_gradients():
+    """The zero-initialized output convs still receive gradients, so the modulation can be learned."""
+
+    unet = make_unet(**SPATIAL).train()
+    unet(**unet_inputs()).sample.pow(2).mean().backward()
+    module = unet.down_blocks[0].sam2_segmentation_attentions[0]
+    assert module.to_gamma.weight.grad.abs().sum() > 0
+    assert module.to_beta.weight.grad.abs().sum() > 0
+
+def test_segmentation_injection_is_saved_and_defaults_to_tokens(tmp_path):
+    """The injection is stored in the checkpoint config; configs saved before it existed load as 'tokens'."""
+
+    make_unet(**SPATIAL).save_pretrained(tmp_path / "spatial")
+    assert UNet2DConditionModel.from_pretrained(tmp_path / "spatial").config.sam2_segmentation_injection == "spatial"
+
+    import json
+
+    make_unet(**FULL).save_pretrained(tmp_path / "old")
+    config_path = tmp_path / "old" / "config.json"
+    config = json.loads(config_path.read_text())
+    config.pop("sam2_segmentation_injection")
+    config_path.write_text(json.dumps(config))
+    assert UNet2DConditionModel.from_pretrained(tmp_path / "old").config.sam2_segmentation_injection == "tokens"
+
+    controlnet = ControlNetModel.from_unet(make_unet(**SPATIAL), use_image_cross_attention=True)
+    assert controlnet.config.sam2_segmentation_injection == "spatial"
+
+def test_spatial_configs_only_change_the_injection():
+    """The spatial ablation configs differ from the ECCV 2026 ones only in the SMCA injection and the paths."""
+
+    for base, spatial in [("train_segesr.yaml", "train_segesr_spatial.yaml"), ("train_segesr_stage2.yaml", "train_segesr_spatial_stage2.yaml")]:
+        base_config = load_config(REPO_ROOT / "configs" / base)
+        spatial_config = load_config(REPO_ROOT / "configs" / spatial)
+        changed = {key for key in base_config.keys() | spatial_config.keys() if base_config.get(key) != spatial_config.get(key)}
+        assert changed <= {"sam2_segmentation_injection", "output_dir", "seesr_model_path", "controlnet_model_name_or_path"}
+        assert spatial_config["sam2_segmentation_injection"] == "spatial"
