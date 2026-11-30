@@ -217,6 +217,12 @@ The cluster only runs committed code. `cluster/hpc sync` pushes the current bran
 cluster; `cluster/hpc submit [-d] [VAR=val...] [sbatch options] <script>` syncs, submits and stores the commit in the
 job comment. Logs go to `slurm_logs/<job name>_<jobid>.log`.
 
+**Dashboard.** `python3 tools/dashboard/server.py` (on your computer, standard library only) serves a page at
+http://localhost:8000 with the active and queued jobs, the progress, losses, checkpoints and validation samples of each
+training run, the metrics of `metrics/`, the errors of the failed jobs, the disk usage and the job history. Every
+minute it sends `tools/dashboard/collect.py` to the cluster over SSH (`--host segesr`), so the cluster needs no
+checkout of it; the disk usage is refreshed every hour.
+
 ## 📜 Credits & Acknowledgments
 This project is built upon the excellent research of **SeeSR** and **SAM 2**.
 

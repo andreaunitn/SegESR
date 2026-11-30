@@ -1,0 +1,280 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>SegESR Monitor</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --border: #dfe3e8; --text: #1c2127; --muted: #66707c;
+  --accent: #2f6fdf; --run: #1f8a4c; --pend: #b7791f; --fail: #c53030; --done: #66707c;
+  --best: #e6f4ea; --bar: #e8ecf1;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #111418; --panel: #191d22; --border: #2c323a; --text: #e3e7ec; --muted: #8b95a1;
+    --accent: #6ea0ff; --run: #4cc38a; --pend: #e0a84e; --fail: #f07070; --done: #8b95a1;
+    --best: #1d3a2a; --bar: #262c34;
+  }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+header { position: sticky; top: 0; z-index: 5; background: var(--panel); border-bottom: 1px solid var(--border);
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 10px 16px; }
+header h1 { font-size: 19px; margin: 0; }
+nav { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+nav a { color: var(--muted); text-decoration: none; font-size: 15px; }
+nav a:hover { color: var(--accent); }
+#updated { margin-left: auto; color: var(--muted); font-size: 14px; }
+main { max-width: 1500px; margin: 0 auto; padding: 16px; display: grid; gap: 16px; }
+section { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 16px; min-width: 0; }
+section h2 { font-size: 18px; margin: 0 0 10px; display: flex; align-items: center; gap: 8px; }
+section h2 .count { color: var(--muted); font-weight: 400; font-size: 15px; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { padding: 4px 10px; text-align: left; border-bottom: 1px solid var(--border); white-space: nowrap; }
+th { color: var(--muted); font-weight: 500; font-size: 14px; }
+td.num, th.num { text-align: right; }
+.badge { display: inline-block; padding: 1px 7px; border-radius: 10px; font-size: 13px; font-weight: 600; color: #fff; }
+.RUNNING { background: var(--run); } .PENDING { background: var(--pend); }
+.FAILED, .TIMEOUT, .OUT_OF_MEMORY, .NODE_FAIL { background: var(--fail); }
+.COMPLETED, .CANCELLED { background: var(--done); }
+.muted { color: var(--muted); }
+.banner { background: var(--fail); color: #fff; padding: 8px 12px; border-radius: 6px; }
+.runs { display: grid; grid-template-columns: repeat(auto-fill, minmax(560px, 1fr)); gap: 14px; }
+.run { min-width: 0; border: 1px solid var(--border); border-radius: 8px; padding: 12px; display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 340px); gap: 12px; }
+.run h3 { margin: 0 0 6px; font-size: 17px; display: flex; flex-wrap: wrap; min-width: 0; overflow-wrap: anywhere; gap: 8px; align-items: center; }
+.progress { height: 8px; background: var(--bar); border-radius: 4px; overflow: hidden; margin: 6px 0; }
+.progress > div { height: 100%; background: var(--accent); }
+.kv { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; font-size: 15px; font-variant-numeric: tabular-nums; }
+.kv span:nth-child(odd) { color: var(--muted); }
+.chips { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.chip { border: 1px solid var(--border); border-radius: 10px; padding: 0 8px; font-size: 13px; }
+.thumb { min-width: 0; text-align: center; font-size: 14px; color: var(--muted); }
+.thumb img { width: 100%; aspect-ratio: 1; height: auto; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
+.thumb select { width: 100%; margin-top: 6px; font-size: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px; }
+details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
+.models { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; font-size: 15px; }
+.models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+table.metrics { width: auto; }
+table.metrics td.num, table.metrics th.num { min-width: 90px; }
+td.best { background: var(--best); font-weight: 700; }
+tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid var(--border); }
+.disk-bar { height: 14px; background: var(--bar); border-radius: 7px; overflow: hidden; margin: 6px 0 10px; }
+.disk-bar > div { height: 100%; }
+#lightbox { position: fixed; inset: 0; background: rgba(0,0,0,.85); display: none; align-items: center; justify-content: center; z-index: 10; cursor: zoom-out; }
+#lightbox img { max-width: 95vw; max-height: 92vh; }
+#lightbox div { position: absolute; top: 10px; left: 16px; color: #fff; font-size: 15px; }
+@media (max-width: 760px) {
+  .runs { grid-template-columns: minmax(0, 1fr); }
+  .run { grid-template-columns: 1fr; }
+  .thumb, .thumb img { width: 100%; height: auto; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>SegESR Monitor</h1>
+  <nav>
+    <a href="#jobs">Job</a><a href="#training">Training</a><a href="#eval">Valutazioni</a>
+    <a href="#errors">Errori</a><a href="#disk">Spazio</a><a href="#history">Storico</a>
+  </nav>
+  <span id="updated">in attesa dei dati…</span>
+</header>
+<main>
+  <div id="banner"></div>
+  <section id="jobs"><h2>Job attivi e in coda <span class="count"></span></h2><div class="body scroll"></div></section>
+  <section id="training"><h2>Training</h2><div class="body"></div></section>
+  <section id="eval"><h2>Valutazioni</h2><div class="body"></div></section>
+  <section id="errors"><h2>Errori (ultimi 3 giorni) <span class="count"></span></h2><div class="body scroll"></div></section>
+  <section id="disk"><h2>Spazio su disco</h2><div class="body"></div></section>
+  <section id="history"><h2>Storico job (ultimi 7 giorni) <span class="count"></span></h2><div class="body scroll"></div></section>
+</main>
+<div id="lightbox"><div></div><img alt=""></div>
+<script>
+const METRICS = [
+  ["psnr", "PSNR", 1, 2], ["ssim", "SSIM", 1, 4], ["lpips", "LPIPS", -1, 4], ["dists", "DISTS", -1, 4],
+  ["fid", "FID", -1, 2], ["niqe", "NIQE", -1, 4], ["maniqa", "MANIQA", 1, 4], ["musiq", "MUSIQ", 1, 2],
+  ["clipiqa", "CLIPIQA", 1, 4],
+];
+const DATASETS = ["DIV2K", "RealSR", "DRealSR", "RealLR200"];
+const ACTIVE = new Set(["RUNNING", "PENDING"]);
+const DAY = 86400e3;
+
+const store = {
+  get(key, fallback) { try { const v = localStorage.getItem(key); return v === null ? fallback : JSON.parse(v); } catch { return fallback; } },
+  set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch {} },
+};
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const badge = s => `<span class="badge ${esc(s)}">${esc(s)}</span>`;
+const date = s => (s && s !== "Unknown" && s !== "None") ? new Date(s) : null;
+const short = s => { const d = date(s); return d ? d.toLocaleString("it-IT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }) : "—"; };
+const bytes = n => n >= 1e12 ? (n / 1e12).toFixed(2) + " TB" : n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(0) + " MB";
+const fmt = (v, d) => v === undefined || v === null ? "—" : Number(v).toFixed(d);
+const stepOf = s => parseInt(String(s).replace(/\D/g, "")) || 0;
+const body = id => document.querySelector(`#${id} .body`);
+const count = (id, n) => { const el = document.querySelector(`#${id} .count`); if (el) el.textContent = n; };
+
+let data = null;
+let doneRunsOpen = false;
+const selectedSample = {};
+
+function renderJobs(jobs) {
+  const active = jobs.filter(j => ACTIVE.has(j.state));
+  count("jobs", `(${active.filter(j => j.state === "RUNNING").length} in esecuzione, ${active.filter(j => j.state === "PENDING").length} in coda)`);
+  if (!active.length) { body("jobs").innerHTML = `<p class="muted">Nessun job attivo.</p>`; return; }
+  body("jobs").innerHTML = `<table><tr><th>ID</th><th>Nome</th><th>Stato</th><th class="num">Tempo</th><th>Nodo / motivo</th><th>Inizio</th></tr>
+    ${active.map(j => `<tr><td>${esc(j.jobid)}</td><td>${esc(j.jobname)}</td><td>${badge(j.state)}</td>
+      <td class="num">${esc(j.elapsed)}</td>
+      <td>${esc(j.state === "RUNNING" ? j.nodelist : j.reason)}</td>
+      <td>${j.state === "RUNNING" ? short(j.start) : "—"}</td></tr>`).join("")}</table>`;
+}
+
+function runCard(r) {
+  const p = r.progress;
+  const pct = p ? Math.min(100, 100 * p.step / p.total) : 0;
+  const samples = r.samples || [];
+  const chosen = samples.includes(selectedSample[r.name]) ? selectedSample[r.name] : samples[samples.length - 1];
+  const stalled = r.state === "RUNNING" && p && p.log_age_s > 1800;
+  const losses = p ? Object.entries(p.losses).map(([k, v]) => `${k} ${v.toFixed(4)}`).join(" · ") : "—";
+  const eta = p && r.state === "RUNNING" ? (() => { const end = new Date(Date.now() + (p.total - p.step) * p.sec_per_it * 1000); return `${p.eta} (≈ ${end.toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" })})`; })() : "—";
+  const imgPath = chosen ? `${r.output_dir}/validation_samples/${chosen}` : null;
+  return `<div class="run">
+    <div>
+      <h3>${esc(r.name)} ${badge(r.state)}</h3>
+      ${p ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
+      <div class="kv">
+        <span>Step</span><span>${p ? `${p.step.toLocaleString("it-IT")} / ${p.total.toLocaleString("it-IT")} (${pct.toFixed(1)}%)` : "—"}</span>
+        <span>Velocità</span><span>${p && p.sec_per_it ? p.sec_per_it.toFixed(2) + " s/it" : "—"}</span>
+        <span>Fine stimata</span><span>${eta}</span>
+        <span>Loss</span><span>${esc(losses)}</span>
+        ${stalled ? `<span>Attenzione</span><span style="color:var(--fail)">log fermo da ${Math.round(p.log_age_s / 60)} min</span>` : ""}
+        <span>Modello finale</span><span>${r.final_model ? "sì (unet + controlnet)" : "no"}</span>
+      </div>
+      <div class="chips">${(r.checkpoints || []).map(c => `<span class="chip">${esc(c)}</span>`).join("") || `<span class="muted">nessun checkpoint</span>`}</div>
+    </div>
+    <div class="thumb">${imgPath ? `<img loading="lazy" src="/image?path=${encodeURIComponent(imgPath)}" data-title="${esc(r.name)} · ${esc(chosen)}" alt="${esc(chosen)}">
+      <select data-run="${esc(r.name)}">${samples.map(s => `<option ${s === chosen ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>` : "nessuna validation"}</div>
+  </div>`;
+}
+
+function renderTraining(runs) {
+  // Short tests (no checkpoint saved) are left out once they are over
+  const active = runs.filter(r => ACTIVE.has(r.state));
+  const done = runs.filter(r => !ACTIVE.has(r.state) && (r.checkpoints.length || r.final_model));
+  body("training").innerHTML = (active.length ? `<div class="runs">${active.map(runCard).join("")}</div>` : `<p class="muted">Nessun training in corso.</p>`)
+    + (done.length ? `<details ${doneRunsOpen ? "open" : ""} ontoggle="doneRunsOpen = this.open"><summary>Completati (${done.length})</summary><div class="runs">${done.map(runCard).join("")}</div></details>` : "");
+}
+
+// SeeSR (base) and SegESR only; the old runs below are kept in metrics/ but not shown
+const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-15000_norefresh"]);
+const isOurModel = m => (m === "seesr" || m.startsWith("segesr")) && !HIDDEN_MODELS.has(m);
+
+function defaultModels(models, mtimes) {
+  return models.filter(m => m === "seesr" || m.startsWith("segesr_eccv") || m.startsWith("segesr_spatial") || (mtimes[m] || 0) * 1000 > Date.now() - 7 * DAY);
+}
+
+function renderEval(evaluations, generation) {
+  const results = evaluations.results;
+  const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isOurModel).sort();
+  let chosen = store.get("models", null);
+  if (!chosen) chosen = defaultModels(models, evaluations.mtimes);
+  chosen = chosen.filter(m => models.includes(m));
+  const datasets = [...DATASETS.filter(d => results[d]), ...Object.keys(results).filter(d => !DATASETS.includes(d))];
+  const gen = generation.length ? `<p style="margin:0 0 8px">Generazione in corso:</p>${generation.map(g => `<div>${esc(g.model)} · ${esc(g.dataset)}: ${g.done}/${g.total}
+    <div class="progress"><div style="width:${g.total ? 100 * g.done / g.total : 0}%"></div></div></div>`).join("")}` : "";
+  let rows = "";
+  for (const d of datasets) {
+    const metrics = METRICS.filter(([k]) => chosen.some(m => results[d][m] && results[d][m][k] !== undefined));
+    if (!metrics.length) continue;
+    rows += `<tr class="dataset"><td colspan="${chosen.length + 1}">${esc(d)}</td></tr>`;
+    for (const [key, label, dir, digits] of metrics) {
+      const values = chosen.map(m => results[d][m]?.[key]);
+      const valid = values.filter(v => v !== undefined);
+      const best = valid.length > 1 ? (dir > 0 ? Math.max(...valid) : Math.min(...valid)) : null;
+      rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map(v => `<td class="num ${v !== undefined && v === best ? "best" : ""}">${fmt(v, digits)}</td>`).join("")}</tr>`;
+    }
+  }
+  body("eval").innerHTML = gen + `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
+    + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>` : `<p class="muted">Seleziona almeno un modello.</p>`);
+}
+
+function renderErrors(errors) {
+  const recent = errors.filter(e => {
+    const job = data.status.jobs.find(j => j.jobid === e.jobid);
+    return e.state === "RUNNING" || (job && (date(job.end) || new Date()) > Date.now() - 3 * DAY);
+  });
+  count("errors", `(${recent.length})`);
+  body("errors").innerHTML = recent.length ? `<table><tr><th>ID</th><th>Nome</th><th>Stato</th><th>Errore</th><th>Log</th></tr>
+    ${recent.map(e => `<tr><td>${esc(e.jobid)}</td><td>${esc(e.jobname)}</td><td>${badge(e.state)}</td>
+      <td style="white-space:normal">${esc(e.error || "nessun traceback nel log")}</td><td class="muted">${esc(e.log)}</td></tr>`).join("")}</table>`
+    : `<p class="muted">Nessun errore.</p>`;
+}
+
+function renderDisk(disk, limitTB) {
+  if (!disk) { body("disk").innerHTML = `<p class="muted">Calcolo in corso (du richiede qualche minuto)…</p>`; return; }
+  const limit = limitTB * 1e12, pct = 100 * disk.total / limit;
+  const color = pct > 90 ? "var(--fail)" : pct > 75 ? "var(--pend)" : "var(--run)";
+  const list = obj => Object.entries(obj).filter(([, v]) => v > 1e9).sort((a, b) => b[1] - a[1])
+    .map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${bytes(v)}</td></tr>`).join("");
+  body("disk").innerHTML = `<div><b>${bytes(disk.total)}</b> su ${limitTB} TB (${pct.toFixed(0)}%) <span class="muted">· misurato ${new Date(disk.time * 1000).toLocaleString("it-IT")}</span></div>
+    <div class="disk-bar"><div style="width:${Math.min(100, pct)}%;background:${color}"></div></div>
+    <div class="scroll" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start">
+      <table><tr><th>Cartella (home)</th><th class="num">Dimensione</th></tr>${list(disk.folders)}</table>
+      <table><tr><th>Dettaglio SegESR</th><th class="num">Dimensione</th></tr>${list(disk.details)}</table></div>`;
+}
+
+function renderHistory(jobs) {
+  const done = jobs.filter(j => !ACTIVE.has(j.state) && (date(j.end) || new Date(0)) > Date.now() - 7 * DAY).reverse();
+  count("history", `(${done.length})`);
+  body("history").innerHTML = done.length ? `<table><tr><th>ID</th><th>Nome</th><th>Stato</th><th class="num">Durata</th><th>Nodo</th><th>Inizio</th><th>Fine</th></tr>
+    ${done.map(j => `<tr><td>${esc(j.jobid)}</td><td>${esc(j.jobname)}</td><td>${badge(j.state)}</td><td class="num">${esc(j.elapsed)}</td>
+      <td>${esc(j.nodelist)}</td><td>${short(j.start)}</td><td>${short(j.end)}</td></tr>`).join("")}</table>` : `<p class="muted">Nessun job concluso.</p>`;
+}
+
+function render() {
+  const banner = document.getElementById("banner");
+  banner.innerHTML = data.error ? `<div class="banner">Aggiornamento fallito: ${esc(data.error)}${data.status ? " · mostro gli ultimi dati ricevuti" : ""}</div>` : "";
+  document.getElementById("updated").textContent = data.updated
+    ? `aggiornato ${new Date(data.updated * 1000).toLocaleTimeString("it-IT")} · ogni ${data.interval}s` : "in attesa dei dati…";
+  if (!data.status) return;
+  const s = data.status;
+  renderJobs(s.jobs); renderTraining(s.runs); renderEval(s.evaluations, s.generation);
+  renderErrors(s.errors); renderDisk(data.disk, data.disk_limit); renderHistory(s.jobs);
+}
+
+async function refresh() {
+  try {
+    const next = await (await fetch("/api/status", { cache: "no-store" })).json();
+    const changed = !data || next.updated !== data.updated || next.error !== data.error || (next.disk && next.disk.time) !== (data.disk && data.disk.time);
+    data = next;
+    if (changed) render();
+  } catch (e) {
+    document.getElementById("banner").innerHTML = `<div class="banner">Il server locale non risponde (${esc(e.message)}).</div>`;
+  }
+}
+
+document.addEventListener("change", e => {
+  const t = e.target;
+  if (t.dataset.model !== undefined) {
+    const chosen = [...document.querySelectorAll("input[data-model]:checked")].map(i => i.dataset.model);
+    store.set("models", chosen); render();
+  } else if (t.dataset.run !== undefined) {
+    selectedSample[t.dataset.run] = t.value; render();
+  }
+});
+const lightbox = document.getElementById("lightbox");
+document.addEventListener("click", e => {
+  if (e.target.matches(".thumb img")) {
+    lightbox.querySelector("img").src = e.target.src;
+    lightbox.querySelector("div").textContent = e.target.dataset.title;
+    lightbox.style.display = "flex";
+  } else if (lightbox.contains(e.target)) lightbox.style.display = "none";
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") lightbox.style.display = "none"; });
+
+refresh();
+setInterval(refresh, 15000);
+</script>
+</body>
+</html>
