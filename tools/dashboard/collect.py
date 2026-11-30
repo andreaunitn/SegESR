@@ -22,9 +22,9 @@ EXCEPTION_RE = re.compile(r"^(?:[A-Za-z_][\w]*\.)*[A-Z]\w*(?:Error|Exception|Int
 WRAPPER_EXCEPTIONS = ("torch.distributed.elastic.multiprocessing.errors.ChildFailedError", "subprocess.CalledProcessError")
 
 
-def run(command):
+def run(command, timeout=120):
     try:
-        return subprocess.run(command, capture_output=True, text=True, timeout=120).stdout
+        return subprocess.run(command, capture_output=True, text=True, timeout=timeout).stdout
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
@@ -243,17 +243,20 @@ def errors(all_jobs):
 
 def disk_usage():
     home = os.path.expanduser("~")
-    out = run(["du", "--block-size=1", "--max-depth=1", home])
+    # du of the home folder takes 1-3 minutes on the NFS; a timeout or a failure is reported, not shown as 0
+    out = run(["du", "--block-size=1", "--max-depth=1", home], timeout=1500)
     sizes = {}
     for line in out.splitlines():
         size, _, path = line.partition("\t")
         if size.isdigit():
             sizes[os.path.relpath(path, home)] = int(size)
-    total = sizes.pop(".", sum(sizes.values()))
+    if "." not in sizes:
+        return {"error": "du did not finish"}
+    total = sizes.pop(".")
     # The big folders of the repository, one level deeper
     details = {}
     for sub in ("SegESR/preset/train_output", "SegESR/preset/datasets", "SegESR/preset/models", "SegESR/tensorboard"):
-        out = run(["du", "--block-size=1", "--max-depth=1", os.path.join(home, sub)])
+        out = run(["du", "--block-size=1", "--max-depth=1", os.path.join(home, sub)], timeout=1500)
         for line in out.splitlines():
             size, _, path = line.partition("\t")
             if size.isdigit():

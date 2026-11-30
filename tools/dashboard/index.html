@@ -211,13 +211,14 @@ function renderErrors(errors) {
     : `<p class="muted">Nessun errore.</p>`;
 }
 
-function renderDisk(disk, limitTB) {
-  if (!disk) { body("disk").innerHTML = `<p class="muted">Calcolo in corso (du richiede qualche minuto)…</p>`; return; }
+function renderDisk(disk, limitTB, error) {
+  const failed = error ? `<p style="color:var(--fail)">Ultima misura non riuscita (${esc(error)}), riprovo tra un'ora.</p>` : "";
+  if (!disk) { body("disk").innerHTML = failed || `<p class="muted">Calcolo in corso (du richiede qualche minuto)…</p>`; return; }
   const limit = limitTB * 1e12, pct = 100 * disk.total / limit;
   const color = pct > 90 ? "var(--fail)" : pct > 75 ? "var(--pend)" : "var(--run)";
   const list = obj => Object.entries(obj).filter(([, v]) => v > 1e9).sort((a, b) => b[1] - a[1])
     .map(([k, v]) => `<tr><td>${esc(k)}</td><td class="num">${bytes(v)}</td></tr>`).join("");
-  body("disk").innerHTML = `<div><b>${bytes(disk.total)}</b> su ${limitTB} TB (${pct.toFixed(0)}%) <span class="muted">· misurato ${new Date(disk.time * 1000).toLocaleString("it-IT")}</span></div>
+  body("disk").innerHTML = failed + `<div><b>${bytes(disk.total)}</b> su ${limitTB} TB (${pct.toFixed(0)}%) <span class="muted">· misurato ${new Date(disk.time * 1000).toLocaleString("it-IT")}</span></div>
     <div class="disk-bar"><div style="width:${Math.min(100, pct)}%;background:${color}"></div></div>
     <div class="scroll" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:12px;align-items:start">
       <table><tr><th>Cartella (home)</th><th class="num">Dimensione</th></tr>${list(disk.folders)}</table>
@@ -240,13 +241,13 @@ function render() {
   if (!data.status) return;
   const s = data.status;
   renderJobs(s.jobs); renderTraining(s.runs); renderEval(s.evaluations, s.generation);
-  renderErrors(s.errors); renderDisk(data.disk, data.disk_limit); renderHistory(s.jobs);
+  renderErrors(s.errors); renderDisk(data.disk, data.disk_limit, data.disk_error); renderHistory(s.jobs);
 }
 
 async function refresh() {
   try {
     const next = await (await fetch("/api/status", { cache: "no-store" })).json();
-    const changed = !data || next.updated !== data.updated || next.error !== data.error || (next.disk && next.disk.time) !== (data.disk && data.disk.time);
+    const changed = !data || next.updated !== data.updated || next.error !== data.error || next.disk_error !== data.disk_error || (next.disk && next.disk.time) !== (data.disk && data.disk.time);
     data = next;
     if (changed) render();
   } catch (e) {

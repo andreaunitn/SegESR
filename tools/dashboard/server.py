@@ -30,6 +30,7 @@ class State:
         self.lock = threading.Lock()
         self.status = None
         self.disk = None
+        self.disk_error = None
         self.error = None
         self.updated = None
 
@@ -52,14 +53,21 @@ def poll(args, state, extra, key, interval):
     while True:
         try:
             data = collect(args, extra)
+            if key == "disk" and "error" in data:
+                raise RuntimeError(data["error"])
             with state.lock:
                 setattr(state, key, data)
                 if key == "status":
                     state.error, state.updated = None, time.time()
+                else:
+                    state.disk_error = None
         except Exception as error:  # noqa: BLE001 - shown on the page, the loop keeps going
             with state.lock:
+                # A failed disk measure keeps the previous one on the page
                 if key == "status":
                     state.error = f"{type(error).__name__}: {error}"
+                else:
+                    state.disk_error = str(error)
         time.sleep(interval)
 
 
@@ -82,7 +90,7 @@ def make_handler(args, state):
                 self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
             elif url.path == "/api/status":
                 with state.lock:
-                    body = {"status": state.status, "disk": state.disk, "error": state.error,
+                    body = {"status": state.status, "disk": state.disk, "disk_error": state.disk_error, "error": state.error,
                             "updated": state.updated, "interval": args.interval, "disk_limit": args.disk_limit}
                 self.send(200, json.dumps(body).encode(), "application/json")
             elif url.path == "/image":
