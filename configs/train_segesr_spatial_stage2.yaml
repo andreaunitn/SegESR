@@ -1,0 +1,9 @@
+# SegESR ablation, stage 2 of 2: as configs/train_segesr_stage2.yaml, with the spatial SMCA of
+# configs/train_segesr_spatial.yaml, starting from its last stage 1 checkpoint.
+base_config: train_segesr_stage2.yaml
+
+seesr_model_path: preset/train_output/segesr_spatial_stage1/checkpoint-20000
+controlnet_model_name_or_path: preset/train_output/segesr_spatial_stage1/checkpoint-20000
+output_dir: preset/train_output/segesr_spatial
+
+sam2_segmentation_injection: spatial

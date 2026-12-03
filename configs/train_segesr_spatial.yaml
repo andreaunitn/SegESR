@@ -1,0 +1,8 @@
+# SegESR ablation, stage 1 of 2: as configs/train_segesr.yaml, but SMCA reads the mask map as a spatial
+# (SPADE-like) modulation instead of as cross-attention tokens. The PAFB branches stay parallel.
+# Stage 2: configs/train_segesr_spatial_stage2.yaml.
+base_config: train_segesr.yaml
+
+output_dir: preset/train_output/segesr_spatial_stage1
+
+sam2_segmentation_injection: spatial   # SMCA: h * (1 + gamma) + beta from the mask map, starting as the identity

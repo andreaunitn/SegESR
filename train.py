@@ -457,6 +457,13 @@ def parse_args(input_args=None):
         action="store_true",
         help="Add the SAM 2 mask logit attention (SMCA). Requires `--attention_fusion parallel`.",
     )
+    parser.add_argument(
+        "--sam2_segmentation_injection",
+        type=str,
+        default="tokens",
+        choices=["tokens", "spatial"],
+        help="How SMCA reads the mask map: 'tokens' (cross-attention, ECCV 2026) or 'spatial' (SPADE-like modulation).",
+    )
 
     # SAM 2
     parser.add_argument(
@@ -654,6 +661,7 @@ def main(args):
         attention_fusion=args.attention_fusion,
         use_sam2_image_attention=args.use_sam2_image_attention,
         use_sam2_segmentation_attention=args.use_sam2_segmentation_attention,
+        sam2_segmentation_injection=args.sam2_segmentation_injection,
     )
     logger.info(f"SegESR architecture: {architecture}")
 
@@ -714,10 +722,15 @@ def main(args):
     if args.use_sam2_segmentation_attention and (args.train_controlnet_sam_segmentation_attention or args.train_unet_sam_segmentation_attention):
         trained_sam_modules.append(SAM_SEGMENTATION_ATTENTIONS)
 
-    if args.init_sam_from_dape and trained_sam_modules:
+    # The spatial SMCA is not an attention: it starts as the identity instead of from the DAPE weights
+    dape_init_modules = [
+        name for name in trained_sam_modules
+        if not (name == SAM_SEGMENTATION_ATTENTIONS and args.sam2_segmentation_injection == "spatial")
+    ]
+    if args.init_sam_from_dape and dape_init_modules:
         for model in (controlnet, unet):
-            init_sam_weights(model, accelerator, trained_sam_modules)
-            if verify_weights(model, accelerator, trained_sam_modules) is False:
+            init_sam_weights(model, accelerator, dape_init_modules)
+            if verify_weights(model, accelerator, dape_init_modules) is False:
                 raise RuntimeError(f"DAPE -> SAM 2 weight initialization failed for {model.__class__.__name__}.")
     # endregion
 

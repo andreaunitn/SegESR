@@ -160,6 +160,7 @@ Details the paper leaves open, and how the code fills them: SMCA reads the 128×
 | V2 | + SICA (SAM 2 image embeddings) | V1 + `--use_sam2_image_attention` |
 | V3 | + SMCA (SAM 2 mask logits) | V2 + `--use_sam2_segmentation_attention` |
 | SegESR | + SAM 2 perceptual loss | V3 + `--use_sam_loss` |
+| SegESR spatial | SMCA as a spatial modulation of the block input, h·(1+γ)+β from the mask map, starting as the identity | SegESR + `--sam2_segmentation_injection=spatial` (`configs/train_segesr_spatial.yaml`, `configs/train_segesr_spatial_stage2.yaml`) |
 
 Give each run its own `--output_dir`. The architecture flags are stored in the checkpoint configs, and `test.py` rebuilds the model from them. The fusion conv starts as the average of its branches.
 
