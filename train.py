@@ -73,6 +73,9 @@ logger = get_logger(__name__)
 
 SAM_IMAGE_ATTENTIONS = "sam2_image_attentions"
 SAM_SEGMENTATION_ATTENTIONS = "sam2_segmentation_attentions"
+# Zero-initialized output convs of the SAM 2 branches in the hybrid fusion, trained with their branch
+SAM_IMAGE_OUT = "sam2_image_out"
+SAM_SEGMENTATION_OUT = "sam2_segmentation_out"
 
 def parse_args(input_args=None):
     parser = argparse.ArgumentParser(description="SegESR training script.")
@@ -255,6 +258,16 @@ def parse_args(input_args=None):
         type=float,
         default=5e-4,
         help="Initial learning rate for newly added modules (fusion convs and SAM 2 attentions). Should typically be higher."
+    )
+    parser.add_argument(
+        "--zero_init_lr",
+        type=float,
+        default=None,
+        help=(
+            "Learning rate of the new modules that start at zero (the output convs of the hybrid SAM 2 branches and the"
+            " spatial SMCA). AdamW moves each weight by about one learning rate per step, so they stay near zero with"
+            " a small `finetune_lr`. Default: `finetune_lr`."
+        ),
     )
     parser.add_argument(
         "--scale_lr",
@@ -444,18 +457,21 @@ def parse_args(input_args=None):
         "--attention_fusion",
         type=str,
         default="sequential",
-        choices=["sequential", "parallel"],
-        help="'sequential': text then DAPE attention (SeeSR). 'parallel': PAFB, parallel attentions fused by a conv.",
+        choices=["sequential", "parallel", "hybrid"],
+        help=(
+            "'sequential': text then DAPE attention (SeeSR). 'parallel': PAFB, parallel attentions fused by a conv."
+            " 'hybrid': the SeeSR path, plus the SAM 2 branches added through zero-initialized convs."
+        ),
     )
     parser.add_argument(
         "--use_sam2_image_attention",
         action="store_true",
-        help="Add the SAM 2 image embedding attention (SICA). Requires `--attention_fusion parallel`.",
+        help="Add the SAM 2 image embedding attention (SICA). Requires `--attention_fusion parallel` or `hybrid`.",
     )
     parser.add_argument(
         "--use_sam2_segmentation_attention",
         action="store_true",
-        help="Add the SAM 2 mask logit attention (SMCA). Requires `--attention_fusion parallel`.",
+        help="Add the SAM 2 mask logit attention (SMCA). Requires `--attention_fusion parallel` or `hybrid`.",
     )
     parser.add_argument(
         "--sam2_segmentation_injection",
@@ -515,8 +531,8 @@ def parse_args(input_args=None):
         raise ValueError("Specify either `--seesr_model_path` or `--unet_model_name_or_path`.")
 
     uses_sam2 = args.use_sam2_image_attention or args.use_sam2_segmentation_attention
-    if uses_sam2 and args.attention_fusion != "parallel":
-        raise ValueError("The SAM 2 attentions require `--attention_fusion parallel`.")
+    if uses_sam2 and args.attention_fusion not in ("parallel", "hybrid"):
+        raise ValueError("The SAM 2 attentions require `--attention_fusion parallel` or `hybrid`.")
 
     if args.total_batch_size is not None:
         # WORLD_SIZE is set by `accelerate launch` (1 for a single-GPU run)
@@ -548,6 +564,46 @@ def prune_checkpoints(output_dir, keep):
     for checkpoint in checkpoints[:max(len(checkpoints) - keep, 0)]:
         logger.info(f"Removing old checkpoint {checkpoint}")
         shutil.rmtree(os.path.join(output_dir, checkpoint))
+
+def group_trainable_parameters(models, args, trained_sam_modules):
+    """
+    Optimizer parameter groups of the trainable weights: the SeeSR modules use `learning_rate`, the new modules
+    (fusion convs, trained SAM 2 attentions and their hybrid output convs) `finetune_lr`, and, with `zero_init_lr`,
+    the new modules that start at zero (hybrid output convs, spatial SMCA) `zero_init_lr`.
+    """
+
+    new_module_keywords = ["fusion_conv", SAM_IMAGE_OUT, SAM_SEGMENTATION_OUT] + trained_sam_modules
+    zero_init_keywords = []
+    if args.zero_init_lr is not None:
+        zero_init_keywords = [SAM_IMAGE_OUT, SAM_SEGMENTATION_OUT]
+        if args.sam2_segmentation_injection == "spatial":
+            zero_init_keywords.append(SAM_SEGMENTATION_ATTENTIONS)
+
+    zero_init_params, new_module_params, base_model_params = [], [], []
+    for model in models:
+        for name, param in model.named_parameters():
+            if not param.requires_grad:
+                continue
+            if any(keyword in name for keyword in zero_init_keywords):
+                zero_init_params.append(param)
+            elif any(keyword in name for keyword in new_module_keywords):
+                new_module_params.append(param)
+            else:
+                base_model_params.append(param)
+
+    count = lambda params: sum(p.numel() for p in params)
+    logger.info(f"Trainable Base Model Parameters: {count(base_model_params):,} (LR: {args.learning_rate})")
+    logger.info(f"Trainable New Module Parameters: {count(new_module_params):,} (LR: {args.finetune_lr})")
+    if zero_init_keywords:
+        logger.info(f"Trainable Zero-Initialized Parameters: {count(zero_init_params):,} (LR: {args.zero_init_lr})")
+    logger.info(f"Total Trainable Parameters: {count(base_model_params + new_module_params + zero_init_params):,}")
+
+    return [
+        {"params": base_model_params, "lr": args.learning_rate},
+        {"params": new_module_params, "lr": args.finetune_lr},
+        {"params": zero_init_params, "lr": args.zero_init_lr},
+    ]
+
 
 def main(args):
     logging_dir = Path(args.logging_dir) if args.logging_dir else Path("tensorboard", Path(args.output_dir).name, "train")
@@ -703,11 +759,15 @@ def main(args):
         (args.train_controlnet_sam_image_attention, controlnet, "ControlNet", SAM_IMAGE_ATTENTIONS, None),
         (args.train_controlnet_sam_segmentation_attention, controlnet, "ControlNet", SAM_SEGMENTATION_ATTENTIONS, None),
         (args.train_controlnet_fusion_conv, controlnet, "ControlNet", "fusion_conv", None),
+        (args.train_controlnet_sam_image_attention, controlnet, "ControlNet", SAM_IMAGE_OUT, None),
+        (args.train_controlnet_sam_segmentation_attention, controlnet, "ControlNet", SAM_SEGMENTATION_OUT, None),
         (args.train_unet_tag_attention, unet, "UNet", "attentions", ["image", "sam2"]),
         (args.train_unet_dape_attention, unet, "UNet", "image_attentions", ["sam2"]),
         (args.train_unet_sam_image_attention, unet, "UNet", SAM_IMAGE_ATTENTIONS, None),
         (args.train_unet_sam_segmentation_attention, unet, "UNet", SAM_SEGMENTATION_ATTENTIONS, None),
         (args.train_unet_fusion_conv, unet, "UNet", "fusion_conv", None),
+        (args.train_unet_sam_image_attention, unet, "UNet", SAM_IMAGE_OUT, None),
+        (args.train_unet_sam_segmentation_attention, unet, "UNet", SAM_SEGMENTATION_OUT, None),
     ]
 
     # Modules absent from the chosen architecture (e.g. the fusion convs of SeeSR) are skipped
@@ -786,28 +846,7 @@ def main(args):
     # endregion
 
     # region Optimizer
-    # Newly added modules (fusion convs and trained SAM 2 attentions) use `finetune_lr`
-    new_module_keywords = ["fusion_conv"] + trained_sam_modules
-
-    new_module_params = []
-    base_model_params = []
-    for name, param in list(controlnet.named_parameters()) + list(unet.named_parameters()):
-        if param.requires_grad:
-            if any(keyword in name for keyword in new_module_keywords):
-                new_module_params.append(param)
-            else:
-                base_model_params.append(param)
-
-    num_new_params = sum(p.numel() for p in new_module_params)
-    num_base_params = sum(p.numel() for p in base_model_params)
-    logger.info(f"Trainable Base Model Parameters: {num_base_params:,} (LR: {args.learning_rate})")
-    logger.info(f"Trainable New Module Parameters: {num_new_params:,} (LR: {args.finetune_lr})")
-    logger.info(f"Total Trainable Parameters: {num_base_params + num_new_params:,}")
-
-    optimizer_grouped_parameters = [
-        {"params": base_model_params, "lr": args.learning_rate},
-        {"params": new_module_params, "lr": args.finetune_lr},
-    ]
+    optimizer_grouped_parameters = group_trainable_parameters([controlnet, unet], args, trained_sam_modules)
     optimizer_grouped_parameters = [g for g in optimizer_grouped_parameters if g["params"]]
 
     if not optimizer_grouped_parameters:

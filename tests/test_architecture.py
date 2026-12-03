@@ -285,3 +285,102 @@ def test_spatial_configs_only_change_the_injection():
         changed = {key for key in base_config.keys() | spatial_config.keys() if base_config.get(key) != spatial_config.get(key)}
         assert changed <= {"sam2_segmentation_injection", "output_dir", "seesr_model_path", "controlnet_model_name_or_path"}
         assert spatial_config["sam2_segmentation_injection"] == "spatial"
+
+HYBRID = dict(FULL, attention_fusion="hybrid", sam2_segmentation_injection="spatial")
+HYBRID_TOKENS = dict(FULL, attention_fusion="hybrid")
+
+@pytest.mark.parametrize("architecture", [HYBRID, HYBRID_TOKENS], ids=["spatial", "tokens"])
+def test_hybrid_fusion_starts_as_seesr(architecture):
+    """With the SeeSR weights, the hybrid model gives the SeeSR output: every SAM 2 branch starts at zero."""
+
+    torch.manual_seed(0)
+    seesr = make_unet()
+    hybrid = make_unet(**architecture)
+    missing, unexpected = hybrid.load_state_dict(seesr.state_dict(), strict=False)
+    assert not unexpected and all("sam2_" in key for key in missing)
+
+    inputs = unet_inputs()
+    seesr_inputs = {k: v for k, v in inputs.items() if not k.startswith("sam2_")}
+    with torch.no_grad():
+        torch.testing.assert_close(hybrid(**inputs).sample, seesr(**seesr_inputs).sample)
+
+def test_hybrid_fusion_keeps_the_seesr_path_and_adds_the_sam_branches():
+    """No fusion conv; SICA (and the token SMCA) read the SeeSR output and are added through their zero convs."""
+
+    block = make_unet(**HYBRID).down_blocks[0]
+    assert not hasattr(block, "fusion_conv")
+    assert len(block.sam2_image_out) == len(block.attentions)
+    assert not hasattr(block, "sam2_segmentation_out")  # the spatial SMCA is a modulation, not an added branch
+    assert len(make_unet(**HYBRID_TOKENS).down_blocks[0].sam2_segmentation_out) == len(block.attentions)
+
+    torch.manual_seed(0)
+    unet, inputs = make_unet(**HYBRID), unet_inputs()
+    for conv in unet.down_blocks[0].sam2_image_out:
+        torch.nn.init.normal_(conv.weight, std=0.1)
+    with torch.no_grad():
+        output = unet(**inputs).sample
+        inputs["sam2_encoder_hidden_states"] = torch.randn_like(inputs["sam2_encoder_hidden_states"])
+        assert not torch.allclose(unet(**inputs).sample, output)  # once its conv moves, SICA changes the output
+
+@pytest.mark.parametrize("architecture", [HYBRID, HYBRID_TOKENS], ids=["spatial", "tokens"])
+def test_hybrid_zero_convs_get_gradients(architecture):
+    """The zero-initialized output convs receive gradients from the first step."""
+
+    unet = make_unet(**architecture).train()
+    unet(**unet_inputs()).sample.pow(2).mean().backward()
+    block = unet.down_blocks[0]
+    outs = [block.sam2_image_out[0]] + ([block.sam2_segmentation_out[0]] if architecture is HYBRID_TOKENS else [])
+    assert all(conv.weight.grad.abs().sum() > 0 for conv in outs)
+
+def test_hybrid_is_saved_and_copied_to_the_controlnet(tmp_path):
+    make_unet(**HYBRID).save_pretrained(tmp_path / "hybrid")
+    config = UNet2DConditionModel.from_pretrained(tmp_path / "hybrid").config
+    assert config.attention_fusion == "hybrid" and config.sam2_segmentation_injection == "spatial"
+    controlnet = ControlNetModel.from_unet(make_unet(**HYBRID), use_image_cross_attention=True)
+    assert controlnet.config.attention_fusion == "hybrid"
+    assert hasattr(controlnet.down_blocks[0], "sam2_image_out")
+
+def test_hybrid_config_keeps_seesr_frozen():
+    """The hybrid ablation is the ECCV 2026 stage 1 (SeeSR frozen) with the hybrid fusion, the spatial SMCA and the
+    learning rate of the modules that start at zero, run for the 24K steps of the two baseline stages."""
+
+    base = load_config(REPO_ROOT / "configs" / "train_segesr.yaml")
+    hybrid = load_config(REPO_ROOT / "configs" / "train_segesr_hybrid.yaml")
+    changed = {key for key in base.keys() | hybrid.keys() if base.get(key) != hybrid.get(key)}
+    assert changed <= {
+        "attention_fusion", "sam2_segmentation_injection", "zero_init_lr", "output_dir", "max_train_steps",
+        "checkpointing_steps",
+    }
+    assert hybrid["attention_fusion"] == "hybrid" and hybrid["sam2_segmentation_injection"] == "spatial"
+    assert not hybrid["train_controlnet_dape_attention"] and not hybrid["train_unet_dape_attention"]
+    assert hybrid["zero_init_lr"] > hybrid["finetune_lr"]
+    assert hybrid["max_train_steps"] == 24000
+
+@pytest.mark.parametrize("zero_init_lr", [None, 1e-5], ids=["finetune_lr", "zero_init_lr"])
+def test_zero_initialized_modules_get_their_own_learning_rate(zero_init_lr):
+    """With `zero_init_lr`, the hybrid output convs and the spatial SMCA leave the `finetune_lr` group."""
+
+    from argparse import Namespace
+
+    from accelerate import PartialState
+
+    from train import SAM_IMAGE_ATTENTIONS, SAM_SEGMENTATION_ATTENTIONS, group_trainable_parameters
+
+    unet = make_unet(**HYBRID)
+    unet.requires_grad_(False)
+    for name, param in unet.named_parameters():
+        param.requires_grad = "sam2_" in name or "image_attentions" in name
+    PartialState()  # the accelerate logger of train.py needs it
+    args = Namespace(learning_rate=2e-7, finetune_lr=5e-7, zero_init_lr=zero_init_lr, sam2_segmentation_injection="spatial")
+    base, new, zero = group_trainable_parameters([unet], args, [SAM_IMAGE_ATTENTIONS, SAM_SEGMENTATION_ATTENTIONS])
+
+    names = {id(p): n for n, p in unet.named_parameters()}
+    modules = {"image_attentions", "sam2_image_attentions", "sam2_image_out", "sam2_segmentation_attentions"}
+    group_of = lambda group: {next(part for part in names[id(p)].split(".") if part in modules) for p in group["params"]}
+    assert group_of(base) == {"image_attentions"}
+    if zero_init_lr is None:
+        assert group_of(new) == {"sam2_image_attentions", "sam2_image_out", "sam2_segmentation_attentions"}
+        assert not zero["params"]
+    else:
+        assert group_of(new) == {"sam2_image_attentions"}
+        assert group_of(zero) == {"sam2_image_out", "sam2_segmentation_attentions"} and zero["lr"] == 1e-5

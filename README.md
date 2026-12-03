@@ -19,7 +19,8 @@ Next, the model is changed following the ECCV reviews, targeting ICCV 2027; ever
 - [ ] Smoke test of stages 1 and 2 (memory, speed, loss)
 - [ ] Train stage 1 (20K steps) and stage 2 (28K steps)
 - [ ] Evaluate on DIV2K-Val, RealSR, DRealSR, RealLR200 against zero-shot SeeSR
-- [ ] Spatial SMCA: inject the mask map spatially instead of as row tokens
+- [x] Spatial SMCA: inject the mask map spatially instead of as row tokens
+- [ ] Hybrid PAFB: SeeSR path kept sequential, SAM 2 branches added through zero-initialized convs
 - [ ] Reliability-weighted masks (stability score / predicted IoU)
 - [ ] Timestep-weighted L_sam (ablation)
 - [ ] Hallucination metric and missing baselines asked by the reviewers
@@ -161,8 +162,9 @@ Details the paper leaves open, and how the code fills them: SMCA reads the 128×
 | V3 | + SMCA (SAM 2 mask logits) | V2 + `--use_sam2_segmentation_attention` |
 | SegESR | + SAM 2 perceptual loss | V3 + `--use_sam_loss` |
 | SegESR spatial | SMCA as a spatial modulation of the block input, h·(1+γ)+β from the mask map, starting as the identity | SegESR + `--sam2_segmentation_injection=spatial` (`configs/train_segesr_spatial.yaml`, `configs/train_segesr_spatial_stage2.yaml`) |
+| SegESR hybrid | SeeSR path kept sequential (text → DAPE) and frozen; SICA added to its output through a zero-initialized conv; spatial SMCA modulates the sum. Starts exactly as SeeSR; the modules that start at zero use `--zero_init_lr` (1e-5); one stage of 24K steps | SegESR spatial + `--attention_fusion=hybrid --zero_init_lr=1e-5` (`configs/train_segesr_hybrid.yaml`) |
 
-Give each run its own `--output_dir`. The architecture flags are stored in the checkpoint configs, and `test.py` rebuilds the model from them. The fusion conv starts as the average of its branches.
+Give each run its own `--output_dir`. The architecture flags are stored in the checkpoint configs, and `test.py` rebuilds the model from them. The fusion conv starts as the average of its branches; the hybrid fusion has no fusion conv.
 
 ## 🖥️ SLURM cluster
 

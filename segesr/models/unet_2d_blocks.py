@@ -29,7 +29,9 @@ from diffusers.models.transformer_2d import Transformer2DModel
 
 logger = logging.get_logger(__name__)  # pylint: disable=invalid-name
 
-ATTENTION_FUSIONS = ("sequential", "parallel")
+ATTENTION_FUSIONS = ("sequential", "parallel", "hybrid")
+# Fusions that can host the SAM 2 branches
+SAM2_FUSIONS = ("parallel", "hybrid")
 # How SMCA reads the aggregated mask map: as tokens of a cross-attention (ECCV 2026) or as a spatial modulation
 SEGMENTATION_INJECTIONS = ("tokens", "spatial")
 
@@ -79,6 +81,15 @@ class SpatialMaskModulation(nn.Module):
         return hidden_states * (1 + gamma.to(hidden_states.dtype)) + beta.to(hidden_states.dtype)
 
 
+class ZeroConv(nn.Conv2d):
+    """1x1 conv that starts at zero (as the zero convs of ControlNet): a branch behind it adds nothing at first."""
+
+    def __init__(self, channels):
+        super().__init__(channels, channels, kernel_size=1)
+        nn.init.zeros_(self.weight)
+        nn.init.zeros_(self.bias)
+
+
 class SegESRCrossAttentionMixin:
     """
     Cross-attentions of the SegESR UNet/ControlNet blocks. Each layer has a text cross-attention (TCA,
@@ -89,6 +100,10 @@ class SegESRCrossAttentionMixin:
       segmentation (SMCA, `sam2_segmentation_attentions`) attentions read the same input, and a 3x3 conv
       (`fusion_conv`, one per block) fuses their outputs. The conv starts as the average of all its branches,
       as in the ECCV 2026 model.
+    - "hybrid" fusion: the SeeSR path stays as it is (TCA, then RCA on its output: h_seesr). SICA and the token
+      SMCA read h_seesr and add their change (output - input) to it through a zero-initialized 1x1 conv
+      (`sam2_image_out`, `sam2_segmentation_out`); the spatial SMCA then modulates the sum. Every SAM 2 branch
+      starts at zero (the spatial SMCA as the identity), so the model starts exactly as SeeSR.
 
     As in the ECCV 2026 paper (Sec. 3.1-3.2): SICA attends to the last Hiera stage (Eq. 2), one token per
     position; SMCA attends to the pixel-wise maximum of the N upsampled mask logits (Eq. 3), one token per row
@@ -116,9 +131,11 @@ class SegESRCrossAttentionMixin:
                 f"`sam2_segmentation_injection` must be one of {SEGMENTATION_INJECTIONS}, got '{sam2_segmentation_injection}'."
             )
         if (use_sam2_image_attention or use_sam2_segmentation_attention) and not (
-            use_image_cross_attention and attention_fusion == "parallel"
+            use_image_cross_attention and attention_fusion in SAM2_FUSIONS
         ):
-            raise ValueError("The SAM 2 attentions require `use_image_cross_attention` and the 'parallel' attention fusion.")
+            raise ValueError(
+                f"The SAM 2 attentions require `use_image_cross_attention` and an attention fusion in {SAM2_FUSIONS}."
+            )
 
         self.use_image_cross_attention = use_image_cross_attention
         self.attention_fusion = attention_fusion
@@ -136,6 +153,12 @@ class SegESRCrossAttentionMixin:
                 self.sam2_segmentation_attentions = nn.ModuleList([SpatialMaskModulation(channels) for _ in range(num_layers)])
             else:
                 self.sam2_segmentation_attentions = nn.ModuleList([make_attention(SAM2_MASK_MAP_SIZE) for _ in range(num_layers)])
+
+        if attention_fusion == "hybrid":
+            if use_sam2_image_attention:
+                self.sam2_image_out = nn.ModuleList([ZeroConv(channels) for _ in range(num_layers)])
+            if use_sam2_segmentation_attention and sam2_segmentation_injection == "tokens":
+                self.sam2_segmentation_out = nn.ModuleList([ZeroConv(channels) for _ in range(num_layers)])
 
         if use_image_cross_attention and attention_fusion == "parallel":
             num_branches = 2 + int(use_sam2_image_attention) + int(use_sam2_segmentation_attention)
@@ -177,18 +200,36 @@ class SegESRCrossAttentionMixin:
                 return_dict=False,
             )[0]
 
+        def sam2_tokens():
+            # (B, C, h, w) Hiera embeddings -> (B, h*w, C) tokens
+            return sam2_encoder_hidden_states.flatten(2).transpose(1, 2).contiguous()
+
+        def hybrid(hidden_states, text_states):
+            seesr_states = attend(self.image_attentions[i], text_states, image_encoder_hidden_states)
+            output = seesr_states
+            if self.use_sam2_image_attention:
+                change = attend(self.sam2_image_attentions[i], seesr_states, sam2_tokens()) - seesr_states
+                output = output + self.sam2_image_out[i](change)
+            if self.use_sam2_segmentation_attention and self.sam2_segmentation_injection == "tokens":
+                smca = self.sam2_segmentation_attentions[i]
+                change = attend(smca, seesr_states, sam2_segmentation_encoder_hidden_states) - seesr_states
+                output = output + self.sam2_segmentation_out[i](change)
+            if self.use_sam2_segmentation_attention and self.sam2_segmentation_injection == "spatial":
+                output = self.sam2_segmentation_attentions[i](output, sam2_segmentation_encoder_hidden_states)
+            return output
+
         def run(hidden_states):
             text_states = attend(self.attentions[i], hidden_states, encoder_hidden_states, encoder_attention_mask)
             if not self.use_image_cross_attention:
                 return text_states
             if self.attention_fusion == "sequential":
                 return attend(self.image_attentions[i], text_states, image_encoder_hidden_states)
+            if self.attention_fusion == "hybrid":
+                return hybrid(hidden_states, text_states)
 
             branches = [text_states, attend(self.image_attentions[i], hidden_states, image_encoder_hidden_states)]
             if self.use_sam2_image_attention:
-                # (B, C, h, w) Hiera embeddings -> (B, h*w, C) tokens
-                sam2_tokens = sam2_encoder_hidden_states.flatten(2).transpose(1, 2).contiguous()
-                branches.append(attend(self.sam2_image_attentions[i], hidden_states, sam2_tokens))
+                branches.append(attend(self.sam2_image_attentions[i], hidden_states, sam2_tokens()))
             if self.use_sam2_segmentation_attention:
                 smca = self.sam2_segmentation_attentions[i]
                 if self.sam2_segmentation_injection == "spatial":

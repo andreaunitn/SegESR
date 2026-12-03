@@ -28,6 +28,7 @@ SEESR = {}
 PAFB = dict(attention_fusion="parallel")
 FULL = dict(attention_fusion="parallel", use_sam2_image_attention=True, use_sam2_segmentation_attention=True)
 SPATIAL = dict(FULL, sam2_segmentation_injection="spatial")
+HYBRID = dict(SPATIAL, attention_fusion="hybrid")
 
 def make_models(**architecture):
     torch.manual_seed(0)
@@ -46,7 +47,7 @@ def make_models(**architecture):
     controlnet = ControlNetModel.from_unet(unet, use_image_cross_attention=True)
     return unet, controlnet
 
-@pytest.mark.parametrize("architecture", [SEESR, PAFB, FULL, SPATIAL], ids=["seesr", "pafb", "full", "spatial"])
+@pytest.mark.parametrize("architecture", [SEESR, PAFB, FULL, SPATIAL, HYBRID], ids=["seesr", "pafb", "full", "spatial", "hybrid"])
 def test_training_step(architecture):
     unet, controlnet = make_models(**architecture)
     unet.enable_gradient_checkpointing()
@@ -68,7 +69,7 @@ def test_training_step(architecture):
     text = torch.randn(2, 7, TEXT_DIM)
     dape = torch.randn(2, 4, DAPE_DIM)
     sam_kwargs = get_sam_kwargs(batch, "cpu", torch.float32, unet.config)
-    assert bool(sam_kwargs) == (architecture in (FULL, SPATIAL))
+    assert bool(sam_kwargs) == (architecture in (FULL, SPATIAL, HYBRID))
 
     down_block_res_samples, mid_block_res_sample = controlnet(
         latents, timesteps, encoder_hidden_states=text, controlnet_cond=torch.rand(2, 3, 128, 128),
@@ -86,7 +87,7 @@ def test_training_step(architecture):
         # The fusion convs learn from the first step
         assert all(m.fusion_conv.weight.grad.abs().sum() > 0 for m in unet.modules() if hasattr(m, "fusion_conv"))
 
-    if architecture in (FULL, SPATIAL):
+    if architecture in (FULL, SPATIAL, HYBRID):
         # The fusion conv starts as the average of the four branches: the UNet SAM 2 attentions learn from the
         # first step; the ControlNet ones are in the graph but get zero gradients until its zero convs move
         for model in (unet, controlnet):
