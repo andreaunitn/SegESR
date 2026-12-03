@@ -29,6 +29,14 @@ def run(command, timeout=120):
         return ""
 
 
+def read_head(path, size=LOG_TAIL_BYTES):
+    try:
+        with open(path, "rb") as f:
+            return f.read(size).decode("utf-8", "replace")
+    except OSError:
+        return ""
+
+
 def read_tail(path, size=LOG_TAIL_BYTES):
     try:
         with open(path, "rb") as f:
@@ -208,24 +216,80 @@ def evaluations():
     return {"results": result, "mtimes": mtimes}
 
 
-def generation_progress():
-    """Output folders written in the last 2 hours (an evaluation in progress): images done / LR images."""
-    root, active = "preset/datasets/output", []
-    if not os.path.isdir(root):
-        return active
-    now = time.time()
-    for model in sorted(os.listdir(root)):
-        for dataset in sorted(os.listdir(os.path.join(root, model)) if os.path.isdir(os.path.join(root, model)) else []):
-            sample_dir = os.path.join(root, model, dataset, "sample00")
-            try:
-                if now - os.path.getmtime(sample_dir) > 2 * 3600:
-                    continue
-                done = len(os.listdir(sample_dir))
-                total = len(os.listdir(os.path.join("preset/datasets/test_datasets", dataset, "test_LR")))
-            except OSError:
-                continue
-            active.append({"model": model, "dataset": dataset, "done": done, "total": total})
-    return active
+def output_files(folder):
+    """(name, mtime) of the images generated in an output folder."""
+    try:
+        return [(e.name, e.stat().st_mtime) for e in os.scandir(folder) if e.name.endswith(".png")]
+    except OSError:
+        return []
+
+
+def testing_runs(all_jobs):
+    """One entry per model folder tested by cluster/test.sh, one row per (checkpoint, dataset), from the logs.
+
+    run_test.sh prints "PROCESSING DATASET: <dataset> for CHECKPOINT: <name>", then "Step 1: Generating" (one image per
+    LR image in preset/datasets/output/<name>/<dataset>/sample00) and "Step 2: Calculating metrics" ("Image i/N").
+    Speeds come from the file times: the generation from the times of the latest images written, the metrics from
+    the time elapsed since the last image was written."""
+    runs = {}
+    for job in all_jobs:
+        script, args = submit_args(job)
+        if script != "cluster/test.sh":
+            continue
+        base = os.path.basename(os.path.normpath(args[0])) if args else "segesr"
+        run_info = runs.setdefault(base, {"name": base, "rows": {}})
+        # The section headers are at the start of a log that can be tens of MB, the progress at its end
+        text = read_head(job["log"]) + read_tail(job["log"], 1024 * 1024) if job["state"] != "PENDING" else ""
+        sections = re.findall(r"PROCESSING DATASET: (\S+) for CHECKPOINT: (\S+)", text)
+        if not sections:
+            # Not started yet (or no log): the dataset is the suffix of the job name when it is one
+            dataset = next((d for d in ("RealLR200", "DRealSR", "RealSR", "DIV2K") if job.get("jobname", "").endswith(d)), "—")
+            sections = [(dataset, None)]
+        for i, (dataset, model) in enumerate(sections):
+            current = i == len(sections) - 1
+            row = {"jobid": job["jobid"], "dataset": dataset, "model": model, "state": job["state"],
+                   "elapsed": job.get("elapsed"), "phase": None, "done": None, "total": None, "sec_per_item": None}
+            if not current or "All checkpoints and datasets processed" in text:
+                row["phase"] = "done"
+            elif job["state"] == "PENDING":
+                row["phase"] = "queued"
+            elif job["state"] != "RUNNING":
+                row["phase"] = "stopped"
+            if model:
+                folder = os.path.join("preset/datasets/output", model, dataset, "sample00")
+                files = output_files(folder)
+                try:
+                    total = len(os.listdir(os.path.join("preset/datasets/test_datasets", dataset, "test_LR")))
+                except OSError:
+                    total = None
+                if current and row["phase"] is None:
+                    tail = text[text.rfind("PROCESSING DATASET"):]
+                    latest = sorted(m for _, m in files)[-50:]
+                    if "Step 2: Calculating metrics" in tail:
+                        found = re.findall(r"Image (\d+)/(\d+):", tail)
+                        row["phase"] = "metrics"
+                        row["done"], row["total"] = (int(found[-1][0]), int(found[-1][1])) if found else (0, total)
+                        if row["done"] and latest:
+                            row["sec_per_item"] = (time.time() - latest[-1]) / row["done"]
+                    else:
+                        row["phase"] = "generation"
+                        row["done"], row["total"] = len(files), total
+                        if len(latest) > 1 and latest[-1] > latest[0]:
+                            row["sec_per_item"] = (latest[-1] - latest[0]) / (len(latest) - 1)
+            row["metrics"] = bool(model) and os.path.exists(os.path.join("metrics", dataset, f"results_{model}.json"))
+            # The latest job of a (checkpoint, dataset) pair wins: a resubmission replaces the earlier rows
+            run_info["rows"][(model or "", dataset)] = row
+    result = []
+    for run_info in runs.values():
+        rows = list(run_info["rows"].values())
+        # A queued row whose dataset already has a row of the same run with a known checkpoint replaces it
+        known = {r["dataset"] for r in rows if r["model"]}
+        rows = [r for r in rows if r["model"] or r["dataset"] not in known or r["state"] in ("PENDING", "RUNNING")]
+        states = [r["state"] for r in rows]
+        result.append({"name": run_info["name"], "rows": rows,
+                       "state": "RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states else "COMPLETED",
+                       "last_jobid": max(int(re.sub(r"\D.*", "", r["jobid"]) or 0) for r in rows)})
+    return sorted(result, key=lambda r: r["last_jobid"], reverse=True)
 
 
 def errors(all_jobs):
@@ -277,7 +341,7 @@ def main():
     all_jobs = jobs(args.days)
     print(json.dumps({
         "time": time.time(), "host": os.uname().nodename, "jobs": all_jobs, "runs": training_runs(all_jobs),
-        "evaluations": evaluations(), "generation": generation_progress(), "errors": errors(all_jobs),
+        "evaluations": evaluations(), "tests": testing_runs(all_jobs), "errors": errors(all_jobs),
     }))
 
 

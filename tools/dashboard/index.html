@@ -53,6 +53,12 @@ td.num, th.num { text-align: right; }
 .thumb { min-width: 0; text-align: center; font-size: 14px; color: var(--muted); }
 .thumb img { width: 100%; aspect-ratio: 1; height: auto; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
 .thumb select { width: 100%; margin-top: 6px; font-size: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px; }
+.run.test { grid-template-columns: minmax(0, 1fr); }
+.test-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
+.test-row:last-child { border-bottom: 0; }
+.test-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.test-detail { font-size: 15px; font-variant-numeric: tabular-nums; }
+.test-row .progress { margin: 4px 0; }
 details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 .models { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; font-size: 15px; }
 .models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
@@ -76,7 +82,7 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 <header>
   <h1>SegESR Monitor</h1>
   <nav>
-    <a href="#jobs">Job</a><a href="#training">Training</a><a href="#eval">Valutazioni</a>
+    <a href="#jobs">Job</a><a href="#training">Training</a><a href="#testing">Testing</a><a href="#eval">Valutazioni</a>
     <a href="#errors">Errori</a><a href="#disk">Spazio</a><a href="#history">Storico</a>
   </nav>
   <span id="updated">in attesa dei dati…</span>
@@ -85,6 +91,7 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
   <div id="banner"></div>
   <section id="jobs"><h2>Job attivi e in coda <span class="count"></span></h2><div class="body scroll"></div></section>
   <section id="training"><h2>Training</h2><div class="body"></div></section>
+  <section id="testing"><h2>Testing</h2><div class="body"></div></section>
   <section id="eval"><h2>Valutazioni</h2><div class="body"></div></section>
   <section id="errors"><h2>Errori (ultimi 3 giorni) <span class="count"></span></h2><div class="body scroll"></div></section>
   <section id="disk"><h2>Spazio su disco</h2><div class="body"></div></section>
@@ -117,6 +124,7 @@ const count = (id, n) => { const el = document.querySelector(`#${id} .count`); i
 
 let data = null;
 let doneRunsOpen = false;
+let doneTestsOpen = false;
 const selectedSample = {};
 
 function renderJobs(jobs) {
@@ -170,19 +178,62 @@ function renderTraining(runs) {
 const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-15000_norefresh"]);
 const isOurModel = m => (m === "seesr" || m.startsWith("segesr")) && !HIDDEN_MODELS.has(m);
 
+const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto" };
+const endTime = seconds => new Date(Date.now() + seconds * 1000).toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
+const duration = seconds => { const m = Math.round(seconds / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
+
+const checkpointOf = row => ((row.model || "").match(/checkpoint-\d+/) || [""])[0];
+
+function testRow(row, showCheckpoint) {
+  const checkpoint = showCheckpoint && checkpointOf(row);
+  const pct = row.total ? Math.min(100, 100 * row.done / row.total) : 0;
+  const active = row.phase === "generation" || row.phase === "metrics";
+  const left = active && row.sec_per_item ? (row.total - row.done) * row.sec_per_item : null;
+  let detail = PHASES[row.phase] || "—";
+  if (active) detail += ` ${row.done.toLocaleString("it-IT")} / ${(row.total || 0).toLocaleString("it-IT")}`
+    + (row.sec_per_item ? ` · ${row.sec_per_item.toFixed(1)} s/img` : "")
+    + (left !== null ? ` · fine fase ≈ ${endTime(left)} (${duration(left)})` : "");
+  else if (row.phase === "done") detail += row.metrics ? " · metriche salvate" : "";
+  return `<div class="test-row">
+    <div class="test-head"><b>${esc(row.dataset)}</b> ${badge(row.state)} ${checkpoint ? `<span class="muted">${esc(checkpoint)}</span>` : ""}</div>
+    ${active ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
+    <div class="test-detail">${esc(detail)}</div>
+  </div>`;
+}
+
+function testCard(t) {
+  // The checkpoint goes in the title when every row tests the same one
+  const checkpoints = new Set(t.rows.map(checkpointOf));
+  const common = checkpoints.size === 1 ? [...checkpoints][0] : "";
+  return `<div class="run test">
+    <div>
+      <h3>${esc(t.name)} ${common ? `<span class="muted" style="font-weight:400">${esc(common)}</span>` : ""} ${badge(t.state)}</h3>
+      ${t.rows.map(r => testRow(r, !common)).join("")}
+    </div>
+  </div>`;
+}
+
+function renderTesting(allTests) {
+  // Same models as the Valutazioni section (SeeSR base and SegESR); rows of a job not started yet have no model
+  const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.model ? isOurModel(r.model) : ACTIVE.has(r.state)) }))
+    .filter(t => t.rows.length);
+  const active = tests.filter(t => ACTIVE.has(t.state));
+  const done = tests.filter(t => !ACTIVE.has(t.state));
+  body("testing").innerHTML = (active.length ? `<div class="runs">${active.map(testCard).join("")}</div>` : `<p class="muted">Nessun test in corso.</p>`)
+    + (done.length ? `<details ${doneTestsOpen ? "open" : ""} ontoggle="doneTestsOpen = this.open"><summary>Completati (${done.length})</summary><div class="runs">${done.map(testCard).join("")}</div></details>` : "");
+}
+
 function defaultModels(models, mtimes) {
   return models.filter(m => m === "seesr" || m.startsWith("segesr_eccv") || m.startsWith("segesr_spatial") || (mtimes[m] || 0) * 1000 > Date.now() - 7 * DAY);
 }
 
-function renderEval(evaluations, generation) {
+function renderEval(evaluations) {
   const results = evaluations.results;
   const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isOurModel).sort();
   let chosen = store.get("models", null);
   if (!chosen) chosen = defaultModels(models, evaluations.mtimes);
   chosen = chosen.filter(m => models.includes(m));
   const datasets = [...DATASETS.filter(d => results[d]), ...Object.keys(results).filter(d => !DATASETS.includes(d))];
-  const gen = generation.length ? `<p style="margin:0 0 8px">Generazione in corso:</p>${generation.map(g => `<div>${esc(g.model)} · ${esc(g.dataset)}: ${g.done}/${g.total}
-    <div class="progress"><div style="width:${g.total ? 100 * g.done / g.total : 0}%"></div></div></div>`).join("")}` : "";
   let rows = "";
   for (const d of datasets) {
     const metrics = METRICS.filter(([k]) => chosen.some(m => results[d][m] && results[d][m][k] !== undefined));
@@ -195,7 +246,7 @@ function renderEval(evaluations, generation) {
       rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map(v => `<td class="num ${v !== undefined && v === best ? "best" : ""}">${fmt(v, digits)}</td>`).join("")}</tr>`;
     }
   }
-  body("eval").innerHTML = gen + `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
+  body("eval").innerHTML = `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
     + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>` : `<p class="muted">Seleziona almeno un modello.</p>`);
 }
 
@@ -240,7 +291,7 @@ function render() {
     ? `aggiornato ${new Date(data.updated * 1000).toLocaleTimeString("it-IT")} · ogni ${data.interval}s` : "in attesa dei dati…";
   if (!data.status) return;
   const s = data.status;
-  renderJobs(s.jobs); renderTraining(s.runs); renderEval(s.evaluations, s.generation);
+  renderJobs(s.jobs); renderTraining(s.runs); renderTesting(s.tests || []); renderEval(s.evaluations);
   renderErrors(s.errors); renderDisk(data.disk, data.disk_limit, data.disk_error); renderHistory(s.jobs);
 }
 
