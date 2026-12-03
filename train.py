@@ -639,6 +639,8 @@ def main(args):
         diffusers.utils.logging.set_verbosity_error()
 
     logging.getLogger("root").setLevel(logging.WARNING)
+    # The messages of this script stay visible
+    logger.logger.setLevel(logging.INFO)
     # endregion
 
     if args.seed is not None:
@@ -859,7 +861,7 @@ def main(args):
         eps=args.adam_epsilon,
     )
 
-    params_to_optimize = base_model_params + new_module_params
+    params_to_optimize = [p for group in optimizer_grouped_parameters for p in group["params"]]
     # endregion
 
     # region Dataloaders
