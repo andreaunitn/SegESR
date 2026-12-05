@@ -1,33 +1,30 @@
-SegESR — commands, in order
-===========================
+SegESR on FreqOrtho-SR (branch freqortho-sam) — commands, in order
+===================================================================
 
-[MAC]     = run in a terminal on your Mac, in the project folder
+[LOCAL]   = run in a terminal on your computer, in the project folder
 [CLUSTER] = run on the cluster (after `ssh segesr`), in ~/SegESR
-Always submit jobs from ~/SegESR, and always the files in cluster/ (never scripts/ directly).
+Always submit jobs from ~/SegESR, and always the files in cluster/.
 Replace <jobid> with the number printed by sbatch ("Submitted batch job 12345").
+The commands of the SeeSR-based version are in archive/segesr_seesr/commands.txt.
 
 
 QUICK WAY: cluster/hpc (runs locally, see `cluster/hpc help`)
 ------------------------------------------------------------
 [LOCAL]
     git add -A && git commit -m "describe the change"              # the cluster only runs committed code
-    cluster/hpc submit cluster/train.sh configs/train_segesr.yaml   # git push + git pull on the cluster, sbatch, live view
-    cluster/hpc submit MAX_RESTARTS=0 --gpus=2 cluster/train.sh ...  # env vars and sbatch options go before the script
+    cluster/hpc submit RUN=full cluster/onestep_train.sh            # git push + git pull on the cluster, sbatch, live view
     cluster/hpc watch [jobid]     # job state + latest output, refreshed (q quits, the job keeps running)
     cluster/hpc log [jobid]       # live output stream (Ctrl+C stops watching, the job keeps running)
     cluster/hpc jobs | gpus | cancel <jobid> | gpu [jobid] | shell
-Jobs keep running after you close the terminal. `hpc sync` pushes and pulls without submitting.
-In a terminal on the cluster (e.g. VS Code Remote-SSH) watch, log, tail, jobs, ... work too; sync and submit do not.
-Do not sync while a job is running if it may restart: the restart would use the new code.
+Do not sync while a job is running if it may restart: the restart would use the new code (the training refuses to
+resume with another code revision).
 
 
 0. UPDATE THE CODE ON THE CLUSTER (after every change)
 ------------------------------------------------------
-[MAC]
+[LOCAL]
     git add -A && git commit -m "describe the change" && git push
-
 [CLUSTER]
-    ssh segesr
     cd ~/SegESR && git pull
 
 
@@ -38,169 +35,61 @@ Do not sync while a job is running if it may restart: the restart would use the 
     tail -F slurm_logs/<job name>_<jobid>.log | tr '\r' '\n'   # live log (Ctrl+C stops watching, not the job)
     sacct -j <jobid> --format=JobID,State,ExitCode,Elapsed # after the end: COMPLETED + 0:0 = OK
     scancel <jobid>                                        # stop a job
-    srun --jobid=<jobid> --overlap nvidia-smi              # GPU use of a running job
-
-    # Time limit of the partition (use it with --time=... when submitting long jobs)
-    scontrol show partition department_only | grep -oE "(DefaultTime|MaxTime)=[^ ]+"
+    sinfo -p department_only -N -O "NodeList:10,Gres:28,GresUsed:42,StateCompact:8"   # GPUs per node, used / free
 
 
-2. MEMORY TEST OF THE FULL MODEL (current step)
------------------------------------------------
+2. SETUP (once)
+---------------
 [CLUSTER]
-    rm -rf preset/train_output/smoke tensorboard/smoke
-    MAX_RESTARTS=0 sbatch cluster/train.sh configs/train_segesr.yaml \
-        --output_dir=preset/train_output/smoke --max_train_steps=50 \
-        --checkpointing_steps=50 --validation_steps=50
-    tail -F slurm_logs/segesr_train_<jobid>.log | tr '\r' '\n'
-
-    Check in the log:
-      - "Frozen UNet/ControlNet parameters stored in torch.float16: ..."
-      - the progress bar goes past step 1 and reaches 50 (note the s/it speed)
-      - no "CUDA out of memory"
-      - preset/train_output/smoke/checkpoint-50/ and .../validation_samples/step_50.png exist
-
-    If it runs out of memory, send the last lines:
-      grep -n "Steps:\|Running validation\|out of memory" slurm_logs/segesr_train_<jobid>.log | tail -5
-      tail -40 slurm_logs/segesr_train_<jobid>.log
-
-    Afterwards:
-      rm -rf preset/train_output/smoke tensorboard/smoke
+    sbatch cluster/setup_env.sh          # ~/venvs/segesr: metrics, data preparation
+    sbatch cluster/setup_onestep.sh      # ~/venvs/onestep: FreqOrtho-SR, SAM 2, one-step baselines and their weights
+    sbatch cluster/download_datasets.sh  # test sets, LSDIR + FFHQ training subset
+    sbatch cluster/prepare_data.sh preset/datasets/train_datasets/LSDIR/finetune_subset preset/datasets/train_datasets/LSDIR
 
 
-3. MAIN TRAINING RUNS
----------------------
+3. SMOKE TEST (memory, speed, losses)
+-------------------------------------
 [CLUSTER]
-    sbatch --time=<MaxTime> cluster/train.sh configs/train_segesr.yaml         # SegESR stage 1    -> preset/train_output/segesr_eccv_stage1
-    sbatch --time=<MaxTime> cluster/train.sh configs/train_segesr_stage2.yaml  # SegESR stage 2    -> preset/train_output/segesr_eccv
-    sbatch --time=<MaxTime> cluster/train.sh configs/train_seesr.yaml     # SeeSR fine-tuned  -> preset/train_output/seesr_finetuned
+    RUN=smoke TRAIN_ARGS="--max_steps 20 --val_count 8 --val_every 10 --save_every 10 --log_every 2" \
+        sbatch cluster/onestep_train.sh
+    tail -F slurm_logs/onestep_train_<jobid>.log
+    Check: peak_mem_gb below ~22, sec_per_step, losses finite, checkpoints/sam_branches_20.pt exists.
+    Out of memory: add --gradient_checkpointing to TRAIN_ARGS.
+    Afterwards: rm -rf preset/train_output/freqortho_sam/smoke
 
-    If a run stops (time limit, crash): submit the SAME command again; it resumes from the latest checkpoint.
-    Every run must have its own --output_dir (a run refuses to resume a checkpoint of another architecture).
 
-
-4. ABLATION RUNS (one component at a time, from the SeeSR baseline)
--------------------------------------------------------------------
+4. TRAINING RUNS
+----------------
 [CLUSTER]
-    # V1: PAFB
-    sbatch --time=<MaxTime> cluster/train.sh configs/train_seesr.yaml --attention_fusion=parallel \
-        --output_dir=preset/train_output/pafb
+    RUN=full sbatch cluster/onestep_train.sh                                     # SICA + spatial SMCA + SAM 2 loss
+    RUN=image_only TRAIN_ARGS="--no_mask" sbatch cluster/onestep_train.sh        # SICA only
+    RUN=no_samloss TRAIN_ARGS="--lambda_sam 0" sbatch cluster/onestep_train.sh   # without the SAM 2 loss
+    RUN=samloss_lora TRAIN_ARGS="--mode lora" sbatch cluster/onestep_train.sh    # SAM 2 loss only, no SAM 2 at inference
 
-    # V2: + SICA
-    sbatch --time=<MaxTime> cluster/train.sh configs/train_seesr.yaml --attention_fusion=parallel \
-        --use_sam2_image_attention \
-        --output_dir=preset/train_output/pafb_sica
-
-    # V3: + SMCA
-    sbatch --time=<MaxTime> cluster/train.sh configs/train_seesr.yaml --attention_fusion=parallel \
-        --use_sam2_image_attention --use_sam2_segmentation_attention \
-        --output_dir=preset/train_output/pafb_sica_smca
-
-    # + SAM 2 perceptual loss = full SegESR = section 3
+    Progress: preset/train_output/freqortho_sam/<run>/log.jsonl (losses) and val.jsonl (held-out PSNR / LPIPS)
+        tail -3 preset/train_output/freqortho_sam/full/val.jsonl
+    A run past the 1-day limit resubmits itself and resumes. Choose the checkpoint on val.jsonl, not on the test sets.
 
 
-5. TESTING (inference + metrics + TensorBoard)
-----------------------------------------------
+5. TESTING (generation + metrics)
+---------------------------------
 [CLUSTER]
-    # Zero-shot SeeSR (already done; re-run only the metrics to add them to TensorBoard)
-    SKIP_GENERATION=true DATASETS="RealSR DRealSR RealLR200 DIV2K" sbatch -J seesr_tb cluster/test.sh preset/models/seesr
-
-    # Every checkpoint of a run, one job per dataset (DIV2K is by far the longest)
-    for d in RealSR DRealSR RealLR200 DIV2K; do
-        DATASETS=$d sbatch -J segesr_$d cluster/test.sh preset/train_output/segesr_eccv
-    done
-    # same with preset/train_output/seesr_finetuned, preset/train_output/pafb, ...
-    # only some checkpoints: CHECKPOINTS="checkpoint-15000" DATASETS=RealSR sbatch cluster/test.sh preset/train_output/segesr_eccv
-
-    # Only recompute the metrics of images already generated
-    SKIP_GENERATION=true DATASETS=RealSR sbatch -J metrics cluster/test.sh preset/train_output/segesr_eccv
-
-    # VAE ceiling (best any latent SR model can do with the SD 2 VAE), scored like an SR output
-    sbatch cluster/vae_ceiling.sh                 # decoder(encoder(GT)) -> results_vae_sd2_encode
-    MODE=optimize sbatch cluster/vae_ceiling.sh   # decoder(best latent) -> results_vae_sd2_optimize (slower)
-
-    # Fine-structure metrics (error per frequency band, edges) of every output folder; CPU only
-    sbatch cluster/fine_structure.sh              # -> metrics/<dataset>/finestruct_<name>.json
-    python3 data_tools/results_table.py --prefix finestruct
-
-    # Step A.0: where the error in the LR-supported band comes from (zero-shot SeeSR, RealSR + DRealSR)
-    for v in "g1:--guidance_scale 1" "g3:--guidance_scale 3" "wavelet:--align_method wavelet" \
-             "nofix:--align_method nofix" "s3:--sample_times 3"; do
-        TAG=${v%%:*} TEST_ARGS="${v#*:}" DATASETS="RealSR DRealSR" sbatch -J seesr_${v%%:*} cluster/test.sh preset/models/seesr
-    done
-    sbatch cluster/low_band.sh                    # after them: seed part, low-band oracles and fusion, then metrics
-    sbatch cluster/low_band_proxy.sh              # then: low band of guidance 1 + high band of SeeSR, bicubic LR
-
-    # Step T.0: low band of SeeSR from regression SR models (RealESRNet, BSRNet; weights downloaded on first use)
-    sbatch cluster/regression_fusion.sh           # -> realesrnet, bsrnet, seesr_<model>low16, seesr_<model>low8
-
-    # BiBandSR: environment, official code and weights of the one-step baselines (once), then step O.0
-    sbatch cluster/setup_bibandsr.sh              # ~/venvs/bibandsr, preset/external/, preset/models/
-    sbatch cluster/onestep_baselines.sh           # PiSA-SR and OSEDiff -> pisasr, osediff (RealSR, DRealSR, DIV2K)
-
-    # Step O.1: fine-tuning of PiSA-SR from its official weights, original losses (control) vs split losses.
-    # Each run resubmits itself past the 1-day limit, then scores its last checkpoint (onestep_baselines.sh).
-    RUN=o1_smoke_pisasr LOSS=pisasr EVAL=0 TRAIN_ARGS="--max_steps 20 --calib_batches 4 --val_count 8 \
-        --val_every 10 --save_every 10 --log_every 5" sbatch cluster/bibandsr_train.sh   # speed and memory check
-    RUN=o1_pisasr LOSS=pisasr sbatch cluster/bibandsr_train.sh
-    RUN=o1_split LOSS=split sbatch cluster/bibandsr_train.sh
-    # Progress: preset/train_output/bibandsr/<run>/{calibration.json,log.jsonl,val.jsonl}
-    python3 data_tools/results_table.py --prefix seedspread
+    MODELS="freqortho_sam_full=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_4000.pt" \
+        DATASETS="RealSR DRealSR" sbatch cluster/onestep_baselines.sh
+    # one job per dataset: DATASETS=DIV2K ..., DATASETS=RealLR200 ...
+    # baselines: MODELS="freqortho pisasr osediff fidesr" sbatch cluster/onestep_baselines.sh
 
     Interrupted test jobs: submit the same command again; images already generated are skipped.
-    Outputs:  preset/datasets/output/<run>_<checkpoint>/<dataset>/sample00/
-    Metrics:  metrics/<dataset>/results_<run>_<checkpoint>.json
+    Outputs:  preset/datasets/output/<name>/<dataset>/sample00/
+    Metrics:  metrics/<dataset>/results_<name>.json
+    SAM 2 inputs of the test sets (computed once): preset/datasets/sam_cache/<dataset>/
 
 
-6. TENSORBOARD
---------------
-[CLUSTER]
-    sbatch cluster/tensorboard.sh            # another port if 6006 is busy: sbatch cluster/tensorboard.sh 6011
-    cat slurm_logs/segesr_tensorboard_<jobid>.log
-
-[MAC]
-    ssh -N -L 6006:<node IP>:6006 segesr     # exact command printed in the log above (no < >); leave it running
-    open http://localhost:6006
-
-    Alternative without a tunnel:
-[MAC]
-    rsync -avz segesr:~/SegESR/tensorboard ./segesr_tensorboard
-    python3 -m venv ~/tb && ~/tb/bin/pip install tensorboard     # once
-    ~/tb/bin/tensorboard --logdir ./segesr_tensorboard            # then open http://localhost:6006
-
-
-7. RESULTS
+6. RESULTS
 ----------
-[CLUSTER] all metrics as one table per dataset (best value of each metric marked with *):
-    python3 data_tools/results_table.py
-    python3 data_tools/results_table.py seesr checkpoint-15000 --datasets RealSR DRealSR   # only some results
-    python3 data_tools/results_table.py --format markdown                                
-[LOCAL] the same without logging in:
-    cluster/hpc run python3 data_tools/results_table.py
-
-[MAC] download images / folders to inspect:
-    scp segesr:~/SegESR/preset/datasets/output/segesr_checkpoint-30000/RealSR/sample00/Canon_004_LR4.png ~/Downloads/
-    rsync -avzP segesr:~/SegESR/preset/datasets/output/segesr_checkpoint-30000/RealSR/sample00/ ~/Downloads/segesr_RealSR/
-    rsync -avz segesr:~/SegESR/metrics ./metrics
-
-
-8. MULTI-GPU TRAINING (experimental, opt-in)
---------------------------------------------
 [CLUSTER]
-    # Only when you ask for several GPUs at submission (max 2: no node has more). One process per GPU,
-    # 8 samples per update (2 per GPU x 2 GPUs x 2 accumulation). Use its own --output_dir.
-    sbatch --gpus=2 --cpus-per-task=16 --mem=64G --time=<MaxTime> cluster/train.sh configs/train_segesr.yaml \
-        --output_dir=preset/train_output/segesr_2gpu
-
-    # Same, but keeping 4 samples per update (pure speed comparison with the single-GPU run):
-    MULTI_GPU_TOTAL_BATCH_SIZE=4 sbatch --gpus=2 --cpus-per-task=16 --mem=64G --time=<MaxTime> \
-        cluster/train.sh configs/train_segesr.yaml --output_dir=preset/train_output/segesr_2gpu_bs4
-
-    Check in the log: "Multi-GPU run on 2 GPUs (8 samples per update)" and
-                      "Training on 2 GPU(s): 2 per GPU x 2 accumulation steps = 8 samples per update"
-    Compare time/seconds_per_step in TensorBoard with the single-GPU run (4.51 s for 4 samples per update).
-
-    # 4 GPUs = 2 nodes x 2 GPUs (one run across two nodes; no automatic restart after a crash)
-    NCCL_DEBUG=INFO sbatch --nodes=2 --ntasks-per-node=1 --gpus=4 --cpus-per-task=16 --mem=64G --time=<MaxTime> \
-        cluster/train.sh configs/train_segesr.yaml --output_dir=preset/train_output/segesr_4gpu
-    # In the log: "Multi-node run on 2 nodes ...", "Node 0 of 2 ...", "Node 1 of 2 ...", and
-    #   grep -m3 "NET/" slurm_logs/segesr_train_<jobid>.log   -> "NET/IB" = InfiniBand (fast), "NET/Socket" = TCP (slow)
+    python3 data_tools/results_table.py freqortho freqortho_sam_full                 # one table per dataset
+    python3 data_tools/results_table.py --format markdown
+[LOCAL]
+    cluster/hpc run python3 data_tools/results_table.py
+    scp segesr:~/SegESR/preset/datasets/output/freqortho_sam_full/RealSR/sample00/Canon_004_LR4.png ~/Downloads/

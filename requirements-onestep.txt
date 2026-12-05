@@ -1,6 +1,6 @@
-# Packages of the BiBandSR environment (~/venvs/bibandsr), installed by cluster/setup_bibandsr.sh on top of the
+# Packages of the one-step environment (~/venvs/onestep), installed by cluster/setup_onestep.sh on top of the
 # cluster container (pytorch/pytorch:2.6.0-cuda12.6-cudnn9-devel), which already provides torch and torchvision.
-# BiBandSR builds on the one-step models PiSA-SR and OSEDiff, which need newer diffusers and peft than SeeSR and
+# The one-step models (FreqOrtho-SR, PiSA-SR, OSEDiff, FiDeSR) need newer diffusers and peft than SeeSR and
 # SegESR (requirements-cluster.txt), so it has its own environment. Other versions follow requirements-cluster.txt.
 accelerate==1.7.0
 diffusers==0.25.0

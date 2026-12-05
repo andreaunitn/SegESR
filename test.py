@@ -1,255 +1,156 @@
+"""
+Inference of FreqOrtho-SR with the SAM 2 branches (segesr/onestep/sam_branches.py), for the evaluation of
+cluster/onestep_baselines.sh.
+
+Everything else is test_pisasr.py of FreqOrtho-SR, so that the outputs compare with the `freqortho` baseline: the same
+preprocessing (small inputs enlarged to the process size, x4 bicubic upsampling, multiple of 8), the default one-pass
+mode, the empty prompt, the latent and VAE tiling and the AdaIN color fix. The SAM 2 inputs are computed on the image the
+model receives (the bicubic-upsampled LR, as for the training data) and cached in --sam_cache, since they do not depend
+on the checkpoint; each latent tile reads its part of them.
+
+Usage (from the repository root, one-step environment; on the cluster: cluster/onestep_baselines.sh, which also
+computes the metrics):
+  python test.py --branches <run>/checkpoints/sam_branches_4000.pt -i <LR dir> -o <output dir> \
+      --sam_cache preset/datasets/sam_cache/RealSR
+"""
+
+import argparse
+import glob
 import os
 import sys
 from pathlib import Path
 
-# Make `segesr` and the vendored `ram` / `basicsr` packages importable without installation
-PROJECT_ROOT = Path(__file__).resolve().parent
-for _path in (PROJECT_ROOT, PROJECT_ROOT / "third_party"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
-
-import glob
-import argparse
-from PIL import Image
-
 import torch
+from PIL import Image
 from torchvision import transforms
+import torchvision.transforms.functional as TF
 
-from accelerate import Accelerator
-from accelerate.utils import set_seed
-from diffusers import AutoencoderKL, DDPMScheduler
-from diffusers.utils.import_utils import is_xformers_available
-from transformers import CLIPTextModel, CLIPTokenizer, CLIPImageProcessor
+ROOT = Path(__file__).resolve().parent
+FREQORTHO_DIR = ROOT / "preset" / "external" / "FreqOrtho-SR"
 
-from ram.models.ram_lora import ram
-from ram import inference_ram as inference
+def build_model(args):
+    sys.path.insert(0, str(FREQORTHO_DIR))   # pisasr.py puts its vendored peft first on the path itself
+    from pisasr import PiSASR_eval
+    from segesr.onestep.sam_branches import load_branches, tile_starts
 
-from segesr.models.controlnet import ControlNetModel
-from segesr.models.unet_2d_condition import UNet2DConditionModel
-from segesr.pipelines.pipeline_segesr import StableDiffusionControlNetPipeline
-from segesr.utils import compute_sam2_conditions, load_sam2, parse_args_with_config, seg_logits_to_hidden_states
-from segesr.utils.sam_utils import MAX_MASKS, model_uses_sam2
-from segesr.utils.color_fix import adain_color_fix, wavelet_color_fix
+    class SamPiSASR(PiSASR_eval):
+        """PiSASR_eval with the SAM 2 branches on its UNet; `sam_inputs` is set for each image."""
 
-tensor_transforms = transforms.Compose([
-    transforms.ToTensor(),
-])
+        def __init__(self, args):
+            super().__init__(args)
+            # The branches stay in float32 (they cast the fp16 features of the UNet themselves)
+            self.branches = load_branches(args.branches, self.unet).to(self.device).eval()
+            self.branches.attach(self.unet)
+            self.sam_inputs = None
 
-ram_transforms = transforms.Compose([
-    transforms.Resize((384, 384)),
-    transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225])
-])
+        def _run(self, latents, prompt_embeds, default, region=None):
+            img, mask_map = self.sam_inputs
+            with self.branches.condition(img, mask_map, region):
+                return PiSASR_eval._predict_no_tiling(self, latents, prompt_embeds, default)
 
-def load_segesr_pipeline(args, accelerator, enable_xformers_memory_efficient_attention):
+        def _predict_no_tiling(self, encoded_control, prompt_embeds, default):
+            return self._run(encoded_control, prompt_embeds, default)
 
-    # Load scheduler, tokenizer and models.
-    scheduler = DDPMScheduler.from_pretrained(args.pretrained_model_path, subfolder="scheduler")
-    text_encoder = CLIPTextModel.from_pretrained(args.pretrained_model_path, subfolder="text_encoder")
-    tokenizer = CLIPTokenizer.from_pretrained(args.pretrained_model_path, subfolder="tokenizer")
-    vae = AutoencoderKL.from_pretrained(args.pretrained_model_path, subfolder="vae")
-    feature_extractor = CLIPImageProcessor.from_pretrained(os.path.join(args.pretrained_model_path, "feature_extractor"))
-    unet = UNet2DConditionModel.from_pretrained(args.finetuned_model_path, subfolder="unet")
-    controlnet = ControlNetModel.from_pretrained(args.finetuned_model_path, subfolder="controlnet")
+        def _predict_with_tiling(self, encoded_control, prompt_embeds, default, tile_size, tile_overlap):
+            # The tiles and their Gaussian weights of FreqOrtho-SR, one tile per UNet call (each with its region)
+            _, _, h, w = encoded_control.shape
+            tile_size = min(tile_size, h, w)
+            weights = self._gaussian_weights(tile_size, tile_size, 1)
+            pred = torch.zeros(encoded_control.shape, device=encoded_control.device)
+            count = torch.zeros(encoded_control.shape, device=encoded_control.device)
+            for y in tile_starts(h, tile_size, tile_overlap):
+                for x in tile_starts(w, tile_size, tile_overlap):
+                    tile = encoded_control[:, :, y:y + tile_size, x:x + tile_size]
+                    region = (y / h, (y + tile_size) / h, x / w, (x + tile_size) / w)
+                    out = self._run(tile, prompt_embeds, default, region)
+                    pred[:, :, y:y + tile_size, x:x + tile_size] += out * weights
+                    count[:, :, y:y + tile_size, x:x + tile_size] += weights
+            return pred / count
 
-    # Freeze everything
-    vae.requires_grad_(False)
-    text_encoder.requires_grad_(False)
-    unet.requires_grad_(False)
-    controlnet.requires_grad_(False)
-
-    if enable_xformers_memory_efficient_attention:
-        if is_xformers_available():
-            unet.enable_xformers_memory_efficient_attention()
-            controlnet.enable_xformers_memory_efficient_attention()
-        else:
-            raise ValueError("xformers is not available. Make sure it is installed correctly")
-
-    validation_pipeline = StableDiffusionControlNetPipeline(
-        vae=vae, text_encoder=text_encoder, tokenizer=tokenizer, feature_extractor=feature_extractor,
-        unet=unet, controlnet=controlnet, scheduler=scheduler, safety_checker=None, requires_safety_checker=False,
-    )
-
-    validation_pipeline._init_tiled_vae(encoder_tile_size=args.vae_encoder_tiled_size, decoder_tile_size=args.vae_decoder_tiled_size)
-
-    weight_dtype = torch.float32
-    if accelerator.mixed_precision == "fp16":
-        weight_dtype = torch.float16
-    elif accelerator.mixed_precision == "bf16":
-        weight_dtype = torch.bfloat16
-
-    text_encoder.to(accelerator.device, dtype=weight_dtype)
-    vae.to(accelerator.device, dtype=weight_dtype)
-    unet.to(accelerator.device, dtype=weight_dtype)
-    controlnet.to(accelerator.device, dtype=weight_dtype)
-
-    return validation_pipeline
-
-def load_tag_model(args, device="cuda"):
-    model = ram(pretrained=args.ram_path,
-                pretrained_condition=args.ram_ft_path,
-                image_size=384,
-                vit="swin_l")
-    model.eval()
-    model.to(device)
-
+    model = SamPiSASR(args)
+    model.set_eval()
     return model
 
-@torch.no_grad()
-def get_validation_prompt(args, image, model, device="cuda"):
-    lq = tensor_transforms(image).unsqueeze(0).to(device)
-    lq = ram_transforms(lq)
-    res = inference(lq, model)
-    ram_encoder_hidden_states = model.generate_image_embeds(lq)
+def preprocess(path, process_size, upscale):
+    """test_pisasr.py of FreqOrtho-SR: the model input, and the original LR size if the input was enlarged."""
 
-    validation_prompt = f"{res[0]}, {args.prompt},"
+    image = Image.open(path).convert("RGB")
+    width, height = image.size
+    resized = width < process_size // upscale or height < process_size // upscale
+    if resized:
+        scale = (process_size // upscale) / min(width, height)
+        image = image.resize((int(scale * width), int(scale * height)))
+    image = image.resize((image.size[0] * upscale, image.size[1] * upscale))
+    image = image.resize((image.width - image.width % 8, image.height - image.height % 8), Image.LANCZOS)
+    return image, ((width, height) if resized else None)
 
-    return validation_prompt, ram_encoder_hidden_states
+def sam_inputs(image, name, cache_dir, generator_holder, device, dtype):
+    """The cached SAM 2 inputs of one model input, computed (and cached) on first use."""
 
-def main(args):
-    txt_path = os.path.join(args.output_dir, "txt")
-    os.makedirs(txt_path, exist_ok=True)
+    from segesr.onestep.sam2_inputs import conditions, load_generator
 
-    accelerator = Accelerator(mixed_precision=args.mixed_precision)
+    path = Path(cache_dir) / f"{Path(name).stem}.pt"
+    if path.exists():
+        saved = torch.load(path, map_location="cpu", weights_only=True)
+        if tuple(saved["size"]) != image.size:
+            raise SystemExit(f"{path} was computed on an input of size {tuple(saved['size'])}, not {image.size}")
+        img, mask_map = saved["img_embeds"], saved["mask_map"]
+    else:
+        if generator_holder[0] is None:
+            generator_holder[0] = load_generator(device=device)
+        img, mask_map = conditions(image, generator_holder[0])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        torch.save({"img_embeds": img, "mask_map": mask_map, "size": list(image.size)}, f"{path}.tmp")
+        os.replace(f"{path}.tmp", path)
+    return img.to(device, dtype), mask_map.to(device, dtype)
 
-    if args.seed is not None:
-        set_seed(args.seed)
-
-    pipeline = load_segesr_pipeline(args, accelerator, args.enable_xformers_memory_efficient_attention)
-    model = load_tag_model(args, accelerator.device)
-
-    # The architecture is read from the checkpoint config; SAM 2 is only needed by models with SAM 2 attentions
-    config = pipeline.unet.config
-    uses_sam2 = model_uses_sam2(config)
-    print(
-        f"Model: attention_fusion={config.attention_fusion}, SICA={config.use_sam2_image_attention}, "
-        f"SMCA={config.use_sam2_segmentation_attention} ({getattr(config, 'sam2_segmentation_injection', 'tokens')})"
-    )
-
-    sam_generator = None
-    if uses_sam2:
-        sam_generator = load_sam2(
-            model_size=args.sam_model_size,
-            device=accelerator.device,
-            points_per_side=16,
-            points_per_batch=128,
-            stability_score_thresh=0.9,
-        )
-
-    if accelerator.is_main_process:
-        generator = torch.Generator(device=accelerator.device)
-
-        if os.path.isdir(args.image_path):
-            image_names = sorted(glob.glob(f"{args.image_path}/*.*"))
-        else:
-            image_names = [args.image_path]
-
-        sample_dirs = [os.path.join(args.output_dir, f"sample{str(i).zfill(2)}") for i in range(args.sample_times)]
-
-        for image_idx, image_name in enumerate(image_names):
-            output_name = f"{Path(image_name).stem}.png"
-            if args.skip_existing and all(os.path.isfile(os.path.join(d, output_name)) for d in sample_dirs):
-                print(f"Skipping {image_idx} ({output_name}): already generated.")
-                continue
-
-            print(f"================== process {image_idx} imgs... ===================")
-
-            # One seed per image: results do not depend on which images were processed before (e.g. after a resume)
-            if args.seed is not None:
-                generator.manual_seed(args.seed + image_idx)
-            validation_image = Image.open(image_name).convert("RGB")
-
-            validation_prompt, ram_encoder_hidden_states = get_validation_prompt(args, validation_image, model, accelerator.device)
-            validation_prompt += args.added_prompt # clean, extremely detailed, best quality, sharp, clean
-            negative_prompt = args.negative_prompt # dirty, messy, low quality, frames, deformed,
-
-            if args.save_prompts:
-                txt_save_path = os.path.join(txt_path, f"{Path(image_name).stem}.txt")
-                with open(txt_save_path, "w") as file:
-                    file.write(validation_prompt)
-
-            print(f"{validation_prompt}")
-
-            ori_width, ori_height = validation_image.size
-            rscale = args.upscale
-            if ori_width < args.process_size//rscale or ori_height < args.process_size//rscale:
-                scale = (args.process_size//rscale)/min(ori_width, ori_height)
-                validation_image = validation_image.resize((int(scale*ori_width), int(scale*ori_height)))
-
-            validation_image = validation_image.resize((validation_image.size[0]*rscale, validation_image.size[1]*rscale), Image.BICUBIC)
-            validation_image = validation_image.resize((validation_image.size[0]//8*8, validation_image.size[1]//8*8))
-            width, height = validation_image.size
-
-            print(f"input size: {height}x{width}")
-
-            # SAM 2 conditions are computed on the bicubic-upsampled LR image, the ControlNet input, as for the
-            # training data ('sr_bicubic/')
-            sam2_encoder_hidden_states = sam2_segmentation_encoder_hidden_states = None
-            if uses_sam2:
-                sam_img_embeds, sam_seg_logits = compute_sam2_conditions(validation_image, sam_generator, max_masks=MAX_MASKS)
-                sam2_encoder_hidden_states = sam_img_embeds.to(accelerator.device)
-                sam2_segmentation_encoder_hidden_states = seg_logits_to_hidden_states(sam_seg_logits).to(accelerator.device)
-
-            for sample_dir in sample_dirs:
-                os.makedirs(sample_dir, exist_ok=True)
-
-                with torch.autocast("cuda"):
-                    image = pipeline(
-                            validation_prompt, validation_image, num_inference_steps=args.num_inference_steps, generator=generator, height=height, width=width,
-                            guidance_scale=args.guidance_scale, negative_prompt=negative_prompt, conditioning_scale=args.conditioning_scale,
-                            start_steps=args.start_steps, start_point=args.start_point, ram_encoder_hidden_states=ram_encoder_hidden_states,
-                            sam2_segmentation_encoder_hidden_states=sam2_segmentation_encoder_hidden_states,
-                            sam2_encoder_hidden_states=sam2_encoder_hidden_states,
-                            latent_tiled_size=args.latent_tiled_size, latent_tiled_overlap=args.latent_tiled_overlap,
-                            args=args,
-                        ).images[0]
-
-                if args.align_method == "wavelet":
-                    image = wavelet_color_fix(image, validation_image)
-                elif args.align_method == "adain":
-                    image = adain_color_fix(image, validation_image)
-
-                # Bring the output back to exactly `upscale` x the original LR size
-                image = image.resize((ori_width*rscale, ori_height*rscale))
-
-                image.save(os.path.join(sample_dir, output_name))
-
-def parse_args(input_args=None):
-    parser = argparse.ArgumentParser(description="SegESR inference script.")
-    parser.add_argument("--finetuned_model_path", type=str, default=None, help="Checkpoint folder containing 'unet/' and 'controlnet/'.")
-    parser.add_argument("--pretrained_model_path", type=str, default="preset/models/stable-diffusion-2-base")
-    parser.add_argument("--ram_path", type=str, default="preset/models/ram_swin_large_14m.pth")
-    parser.add_argument("--ram_ft_path", type=str, default=None, help="Path to the DAPE weights.")
-    parser.add_argument("--sam_model_size", type=str, default="large", choices=["tiny", "small", "base_plus", "large"])
-    parser.add_argument("--prompt", type=str, default="") # user can add self-prompt to improve the results
-    parser.add_argument("--added_prompt", type=str, default="clean, high-resolution, 8k")
-    parser.add_argument("--negative_prompt", type=str, default="dotted, noise, blur, lowres, smooth")
-    parser.add_argument("--image_path", type=str, default=None, help="LR image or folder of LR images.")
-    parser.add_argument("--output_dir", type=str, default=None)
-    parser.add_argument("--mixed_precision", type=str, default="fp16", choices=["no", "fp16", "bf16"])
-    parser.add_argument("--enable_xformers_memory_efficient_attention", action="store_true")
-    parser.add_argument("--guidance_scale", type=float, default=5.5)
-    parser.add_argument("--conditioning_scale", type=float, default=1.0)
-    parser.add_argument("--num_inference_steps", type=int, default=50)
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--input_image", "-i", required=True, help="An LR image or a folder of PNG LR images.")
+    parser.add_argument("--output_dir", "-o", required=True)
+    parser.add_argument("--branches", required=True, help="sam_branches_<step>.pt of train.py.")
+    parser.add_argument("--sam_cache", required=True, help="Folder of the cached SAM 2 inputs of this dataset.")
+    parser.add_argument("--pretrained_model_path", default="preset/models/stable-diffusion-2-1-base")
+    parser.add_argument("--pretrained_path", default="preset/models/freqortho/freqortho_sr.pkl")
     parser.add_argument("--process_size", type=int, default=512)
-    parser.add_argument("--vae_decoder_tiled_size", type=int, default=224) # latent size, for 24G
-    parser.add_argument("--vae_encoder_tiled_size", type=int, default=1024) # image size, for 13G
+    parser.add_argument("--upscale", type=int, default=4)
+    parser.add_argument("--align_method", choices=["wavelet", "adain", "nofix"], default="adain")
+    parser.add_argument("--vae_decoder_tiled_size", type=int, default=224)
+    parser.add_argument("--vae_encoder_tiled_size", type=int, default=1024)
     parser.add_argument("--latent_tiled_size", type=int, default=96)
     parser.add_argument("--latent_tiled_overlap", type=int, default=32)
-    parser.add_argument("--upscale", type=int, default=4)
-    parser.add_argument("--seed", type=int, default=None)
-    parser.add_argument("--sample_times", type=int, default=1)
-    parser.add_argument("--align_method", type=str, choices=["wavelet", "adain", "nofix"], default="adain")
-    parser.add_argument("--start_steps", type=int, default=999) # defaults set to 999.
-    parser.add_argument("--start_point", type=str, choices=["lr", "noise"], default="lr") # LR Embedding Strategy, choose 'lr latent + 999 steps noise' as diffusion start point.
-    parser.add_argument("--save_prompts", action="store_true")
-    parser.add_argument("--skip_existing", action="store_true", help="Skip the images already generated (to resume an interrupted run).")
-    args = parse_args_with_config(parser, input_args)
+    parser.add_argument("--mixed_precision", default="fp16")
+    args = parser.parse_args(argv)
+    # The default one-pass mode of FreqOrtho-SR (the adjustable mode is not supported with the branches)
+    args.default, args.lambda_pix, args.lambda_sem = True, 1.0, 1.0
+    for name in ("pretrained_model_path", "pretrained_path", "branches", "sam_cache", "input_image", "output_dir"):
+        setattr(args, name, os.path.abspath(getattr(args, name)))
 
-    for required in ("finetuned_model_path", "image_path", "output_dir"):
-        if getattr(args, required) is None:
-            parser.error(f"--{required} is required (on the command line or in --config).")
+    model = build_model(args)
+    from src.my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix   # FreqOrtho-SR, on the path now
 
-    return args
+    names = sorted(glob.glob(f"{args.input_image}/*.png")) if os.path.isdir(args.input_image) else [args.input_image]
+    os.makedirs(args.output_dir, exist_ok=True)
+    print(f"There are {len(names)} images.", flush=True)
+    generator = [None]
+    for name in names:
+        out_path = os.path.join(args.output_dir, os.path.basename(name))
+        if os.path.exists(out_path):
+            continue
+        image, original_size = preprocess(name, args.process_size, args.upscale)
+        model.sam_inputs = sam_inputs(image, name, args.sam_cache, generator, model.device, torch.float32)
+        with torch.no_grad():
+            c_t = TF.to_tensor(image).unsqueeze(0).to(model.device) * 2 - 1
+            seconds, output = model(args.default, c_t, prompt="")
+        output = transforms.ToPILImage()(torch.clip(output * 0.5 + 0.5, 0, 1)[0].float().cpu())
+        if args.align_method == "adain":
+            output = adain_color_fix(target=output, source=image)
+        elif args.align_method == "wavelet":
+            output = wavelet_color_fix(target=output, source=image)
+        if original_size is not None:
+            output = output.resize((args.upscale * original_size[0], args.upscale * original_size[1]))
+        output.save(out_path)
+        print(f"{os.path.basename(name)}: {seconds:.3f} s", flush=True)
 
 if __name__ == "__main__":
-    main(parse_args())
+    main()

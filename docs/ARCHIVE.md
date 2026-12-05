@@ -7,7 +7,8 @@ and logs on the cluster in `preset/archive/<direction>/`.
 (`archive/track_a/data_tools/seed_spread.py` was `data_tools/seed_spread.py`), but the archived code is not meant
 to run from there. The git tag `pre-archive` is the last commit with everything at its original paths:
 `git worktree add ../SegESR-pre-archive pre-archive` gives a copy where every archived step runs as recorded.
-Track M and Track R were archived later: their tags are `pre-archive-m` and `pre-archive-r`. The segmentation track
+Track M and Track R were archived later: their tags are `pre-archive-m` and `pre-archive-r`. SegESR on SeeSR was archived
+on the branch `freqortho-sam`: its tag is `pre-archive-seesr` (also the head of the branch `pafb-hybrid`). The segmentation track
 (SegESR) was archived with the others and is active again: its code is back at its original paths, and its models,
 outputs and logs are back in `preset/`.
 
@@ -22,6 +23,7 @@ outputs and logs are back in `preset/`.
 | BiBandSR | stopped at gate O.1 | O.0, O.1 | `archive/bibandsr/` | `preset/archive/bibandsr/` |
 | Track M (where to generate) | stopped at gate M.0b | M.0, M.0b | `archive/track_m/` | `preset/archive/track_m/` |
 | Track R (representation alignment) | stopped at gate R.0 | R.0 | `archive/track_r/` | `preset/archive/track_r/` |
+| SegESR on SeeSR | moved to FreqOrtho-SR (branch `freqortho-sam`) | ECCV reproduction, spatial SMCA, hybrid PAFB | `archive/segesr_seesr/` | still in `preset/` (see below) |
 
 Each data folder has the same layout: `train_output/` (checkpoints), `output/<name>/<dataset>/` (SR images, as in
 `preset/datasets/output/`), `metrics/<dataset>/` (as in `metrics/`), `models/`, `tensorboard/`, `slurm_logs/`.
@@ -61,16 +63,17 @@ These are the reference points of any new direction, so they stay where the acti
 ## BiBandSR
 
 - Code: the `bibandsr` package (`train.py`, `bands.py`), `cluster/bibandsr_train.sh`, their tests.
-  `cluster/onestep_baselines.sh` and `cluster/setup_bibandsr.sh` stay active: they serve PiSA-SR and OSEDiff.
+  `cluster/onestep_baselines.sh` and `cluster/setup_bibandsr.sh` stay active: they serve PiSA-SR and OSEDiff
+  (the setup became `cluster/setup_onestep.sh`, environment `~/venvs/onestep`, with the archive of SegESR on SeeSR).
 - Data: `train_output/bibandsr/` (`o1_pisasr`, `o1_split`, `o1_smoke_split`: checkpoints every 250 steps,
   `val.jsonl`, `calibration.json`, `log.jsonl`, `config.json`); the O.1 logs. The outputs and metrics of the O.1
   checkpoints stay in place.
 
 ## Track M (where to generate)
 
-- Code: `data_tools/oracle_map.py`, `cluster/oracle_map.sh`, the tests of the oracle. `data_tools/curve_gap.py` and its
-  tests (`tests/test_curve_gap.py`) stay active: they compare any model with a curve of settings at the same
-  perceptual score. FreqOrtho-SR stays installed (`cluster/setup_bibandsr.sh`, `cluster/onestep_baselines.sh` with
+- Code: `data_tools/oracle_map.py`, `cluster/oracle_map.sh`, the tests of the oracle; `data_tools/curve_gap.py` and its
+  tests (they compare any model with a curve of settings at the same perceptual score) stayed active until the
+  archive of SegESR on SeeSR, then joined them here. FreqOrtho-SR stays installed (`cluster/setup_onestep.sh`, `cluster/onestep_baselines.sh` with
   `LAMBDA_SEM`).
 - Data: outputs and metrics of `freqortho_ls0`, `freqortho_ls0.5`, `freqortho_ls1`, `freqortho_ls1.5` (M.0 sweep),
   `freqortho_oracle64`, `freqortho_shuffle64`, `freqortho_oracle128` (M.0), `freqortho_budget64_b0.75`,
@@ -85,3 +88,20 @@ These are the reference points of any new direction, so they stay where the acti
 - Data: outputs and metrics of `fidesr_ramlr` and `fidesr_ramhr` (R.0(a)) and `metrics/DIV2K/alignment_fidesr/`
   (R.0(b): `alignment.json`, `per_image.csv`); `models/dinov2-base`; the logs of R.0. The default `fidesr` stays in
   place.
+
+## SegESR on SeeSR
+
+The SAM 2 conditioning of SegESR on SeeSR (CVPR 2024): the reproduction of the ECCV 2026 model (two stages), the
+spatial SMCA and the hybrid PAFB. It stayed ~1.5 dB PSNR below the 2026 one-step models, so the idea moved to
+FreqOrtho-SR (ECCV 2026) on the branch `freqortho-sam`, where `train.py` and `test.py` are those of the one-step model.
+
+- Code: the root `train.py` and `test.py` of SeeSR, `configs/`, `scripts/run_train.sh`, `scripts/run_test.sh`,
+  `cluster/train.sh`, `cluster/test.sh`, `cluster/tensorboard.sh`, the SeeSR models, pipeline, data loader and losses
+  (`segesr/models/{controlnet,unet_2d_blocks,unet_2d_condition}.py`, `segesr/pipelines/`, `segesr/dataloaders/`,
+  `segesr/losses/`), the SeeSR utilities of `segesr/utils/`, `data_tools/make_dape_embeds.py` (DAPE embeddings of the
+  training data), their tests, the old `README.md`, `commands.txt` and `requirements.txt` (local install). `SpatialMaskModulation` and `ZeroConv` stay
+  active in `segesr/models/sam_layers.py`; `segesr/utils/sam_utils.py` stays active.
+- Data: still in `preset/` (`train_output/segesr*`, `train_output/seesr*`, `datasets/output/segesr*`, the DAPE
+  embeddings of the training data, `models/seesr`, `models/DAPE.pth`, `models/tiny_vae`), to be moved to
+  `preset/archive/segesr_seesr/` once its last evaluations have finished.
+

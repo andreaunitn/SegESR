@@ -1,12 +1,13 @@
 #!/bin/bash
-#SBATCH --job-name=bibandsr_setup
+#SBATCH --job-name=onestep_setup
 #SBATCH --partition=department_only
 #SBATCH --gpus=1
 #SBATCH --mem=16G
 #SBATCH --output=slurm_logs/%x_%j.log
 #
-# One-time setup of BiBandSR: a second virtual environment on the same container as SegESR (~/venvs/bibandsr,
-# requirements-bibandsr.txt), the official code of the one-step baselines and their weights:
+# One-time setup of the one-step models: a second virtual environment on the same container (~/venvs/onestep,
+# requirements-onestep.txt, plus SAM 2) for train.py, test.py and the one-step baselines, the official code of the
+# baselines and their weights:
 #   preset/external/PiSA-SR, preset/external/OSEDiff,
 #   preset/external/FreqOrtho-SR                         code at a pinned commit (GitHub archives)
 #   preset/models/stable-diffusion-2-1-base             SD 2.1-base, safetensors only (*)
@@ -17,7 +18,7 @@
 #     safetensors and configs are downloaded (no pickle), and the VAE and text encoder are compared with the SD 2
 #     base copy in preset/models/stable-diffusion-2-base, which should be identical.
 #
-# Usage (from the repository root): sbatch cluster/setup_bibandsr.sh
+# Usage (from the repository root): sbatch cluster/setup_onestep.sh
 # Safe to re-run: what already exists is reused.
 
 set -euo pipefail
@@ -32,17 +33,24 @@ FREQORTHO_WEIGHTS_FOLDER="https://drive.google.com/drive/folders/19UrZGeJZBJ5h4o
 PISASR_WEIGHTS_FOLDER="https://drive.google.com/drive/folders/1oLetijWNd59xwJE5oU-eXylQBifxWdss"
 SD21_MIRROR=sd2-community/stable-diffusion-2-1-base
 
-echo "--- 1/5: Virtual environment -> $BIBANDSR_VENV"
-if [ ! -d "$BIBANDSR_VENV" ]; then
-    singularity exec "$SEGESR_SIF" python -m venv --system-site-packages "$BIBANDSR_VENV"
+echo "--- 1/5: Virtual environment -> $ONESTEP_VENV"
+if [ ! -d "$ONESTEP_VENV" ]; then
+    singularity exec "$SEGESR_SIF" python -m venv --system-site-packages "$ONESTEP_VENV"
 fi
-in_bibandsr bash -c '
+in_onestep bash -c '
     set -euo pipefail
     pip install --upgrade pip
     # Pin the container torch / torchvision, so that no package can replace them
     python -c "import torch, torchvision; print(f\"torch=={torch.__version__}\ntorchvision=={torchvision.__version__}\")" \
         > "$VIRTUAL_ENV/constraints.txt"
-    pip install -r requirements-bibandsr.txt -c "$VIRTUAL_ENV/constraints.txt"
+    pip install -r requirements-onestep.txt -c "$VIRTUAL_ENV/constraints.txt"
+
+    # SAM 2, for SegESR on FreqOrtho-SR (train.py, test.py): as in cluster/setup_env.sh, without build isolation (the
+    # extension is compiled against the container torch) and from the GitHub archive (the container has no git)
+    if ! python -c "import sam2" 2>/dev/null; then
+        pip install --no-build-isolation "https://github.com/facebookresearch/sam2/archive/refs/heads/main.zip" \
+            -c "$VIRTUAL_ENV/constraints.txt"
+    fi
 '
 
 echo "--- 2/5: Official code of the baselines (preset/external)"
@@ -70,13 +78,13 @@ echo "--- 3/5: Weights (preset/models)"
 mkdir -p preset/models/osediff preset/models/pisasr preset/models/freqortho
 cp -n preset/external/OSEDiff/preset/models/osediff.pkl preset/models/osediff/
 if [ ! -f preset/models/pisasr/pisa_sr.pkl ]; then
-    in_bibandsr gdown --folder "$PISASR_WEIGHTS_FOLDER" -O preset/models/pisasr
+    in_onestep gdown --folder "$PISASR_WEIGHTS_FOLDER" -O preset/models/pisasr
 fi
 if [ ! -f preset/models/freqortho/freqortho_sr.pkl ]; then
-    in_bibandsr gdown --folder "$FREQORTHO_WEIGHTS_FOLDER" -O preset/models/freqortho
+    in_onestep gdown --folder "$FREQORTHO_WEIGHTS_FOLDER" -O preset/models/freqortho
 fi
 ls -l preset/models/pisasr preset/models/osediff preset/models/freqortho
-in_bibandsr python - "$SD21_MIRROR" <<'EOF'
+in_onestep python - "$SD21_MIRROR" <<'EOF'
 import sys
 from huggingface_hub import snapshot_download
 patterns = ["model_index.json", "scheduler/*", "tokenizer/*", "feature_extractor/*",
@@ -87,12 +95,14 @@ snapshot_download(sys.argv[1], local_dir="preset/models/stable-diffusion-2-1-bas
 EOF
 
 echo "--- 4/5: Checks"
-in_bibandsr python - <<'EOF'
+in_onestep python - <<'EOF'
 import glob, torch, diffusers, lpips, peft, transformers
 from diffusers import AutoencoderKL
 from transformers import CLIPTextModel
 
 print(f"torch {torch.__version__} | diffusers {diffusers.__version__} | peft {peft.__version__} | transformers {transformers.__version__}")
+import sam2
+print(f"sam2: ok ({sam2.__file__})")
 
 # The degradations of the PiSA-SR training (archive/bibandsr/bibandsr/train.py) use basicsr of third_party and OpenCV
 import sys
@@ -114,6 +124,6 @@ for path in ["preset/models/osediff/osediff.pkl"] + glob.glob("preset/models/pis
 EOF
 
 echo "--- 5/5: Tests"
-in_bibandsr python -m pytest -q -p no:cacheprovider tests/test_collect_sr.py tests/test_curve_gap.py
+in_onestep python -m pytest -q -p no:cacheprovider tests/test_collect_sr.py tests/test_onestep_sam.py
 
 echo "Setup complete."
