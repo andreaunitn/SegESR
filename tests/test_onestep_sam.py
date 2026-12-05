@@ -235,3 +235,20 @@ def test_training_data(tmp_path):
         parse_args(["--output_dir", "x", "--no_image", "--no_mask"])
     with pytest.raises(SystemExit):
         parse_args(["--output_dir", "x", "--mode", "lora", "--no_mask"])
+
+def test_zero_initialized_convs_get_their_own_learning_rate():
+    from train import is_zero_init, parameter_groups, parse_args
+
+    branches = SamBranches(make_unet())
+    args = parse_args(["--output_dir", "x", "--lr", "5e-5", "--zero_init_lr", "1e-5"])
+    groups = parameter_groups(branches, list(branches.parameters()), args)
+    assert [g["lr"] for g in groups] == [5e-5, 1e-5]
+    zero = {id(p) for p in groups[1]["params"]}
+    for name, p in branches.named_parameters():
+        assert (id(p) in zero) == is_zero_init(name), name
+        if is_zero_init(name):   # exactly the parameters that start at zero
+            assert torch.count_nonzero(p) == 0, name
+    expected = {id(p) for m in branches.image_out for p in m.parameters()}
+    expected |= {id(p) for m in branches.mask_modulations for p in [*m.to_gamma.parameters(), *m.to_beta.parameters()]}
+    assert zero == expected
+    assert sum(len(g["params"]) for g in groups) == len(list(branches.parameters()))

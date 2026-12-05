@@ -43,7 +43,8 @@ parameters) are trained. They are attached with forward hooks (`segesr/onestep/s
 adapters and its checkpoints are untouched.
 
 Losses: those of the semantic phase of FreqOrtho-SR, L2 + 2 LPIPS + CSD, plus 0.1 × the SAM 2 loss. Batch 8
-(1 × 8 accumulation), lr 5e-5, fp16 (the cluster GPUs lack bf16).
+(1 × 8 accumulation), lr 5e-5 (1e-5 for the convs that start at zero, which sum hundreds of channels), fp16 (the cluster
+GPUs lack bf16), gradient checkpointing (peak 21 GB without it).
 
 ## 🛠️ Environment
 

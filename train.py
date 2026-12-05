@@ -55,7 +55,7 @@ SEM_ADAPTERS = ["default_encoder_sem", "default_decoder_sem", "default_others_se
 ALL_ADAPTERS = ["default_encoder_pix", "default_decoder_pix", "default_others_pix"] + SEM_ADAPTERS
 
 # Arguments that must not change when a run is resumed
-FIXED_ARGS = ["mode", "no_image", "no_mask", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr",
+FIXED_ARGS = ["mode", "no_image", "no_mask", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "zero_init_lr",
               "lambda_l2", "lambda_lpips", "lambda_csd", "lambda_sam", "cfg_csd", "min_dm_step_ratio",
               "max_dm_step_ratio", "null_text_ratio", "val_count", "seed", "sam_model_size"]
 
@@ -73,6 +73,9 @@ def parse_args(argv=None):
     p.add_argument("--batch_size", type=int, default=1)
     p.add_argument("--grad_accum", type=int, default=8)
     p.add_argument("--lr", type=float, default=5e-5)
+    p.add_argument("--zero_init_lr", type=float, default=1e-5,
+                   help="Learning rate of the convs that start at zero (the ZeroConv after SICA, gamma and beta of the SMCA): "
+                        "each sums hundreds of channels, so they change the output fast.")
     p.add_argument("--lambda_l2", type=float, default=1.0)
     p.add_argument("--lambda_lpips", type=float, default=2.0)
     p.add_argument("--lambda_csd", type=float, default=1.0)
@@ -87,7 +90,8 @@ def parse_args(argv=None):
     p.add_argument("--log_every", type=int, default=10)
     p.add_argument("--stop_after_minutes", type=float, default=None,
                    help="Save the state and stop after this time (resume by running the same command again).")
-    p.add_argument("--gradient_checkpointing", action="store_true")
+    p.add_argument("--gradient_checkpointing", action=argparse.BooleanOptionalAction, default=True,
+                   help="Recompute the UNet activations in the backward pass (memory headroom on 24 GB GPUs).")
     p.add_argument("--num_workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=123)
     args = p.parse_args(argv)
@@ -305,6 +309,21 @@ def load_trainable_state(model, branches, state):
         for n, v in state.items():
             params[n].copy_(v)
 
+def parameter_groups(branches, trainable, args):
+    """The optimizer groups: the convs that start at zero get --zero_init_lr, everything else --lr."""
+
+    if branches is None:
+        return [{"params": trainable, "lr": args.lr}]
+    zero_init = [p for name, p in branches.named_parameters() if is_zero_init(name)]
+    others = [p for name, p in branches.named_parameters() if not is_zero_init(name)]
+    return [group for group in ({"params": others, "lr": args.lr}, {"params": zero_init, "lr": args.zero_init_lr})
+            if group["params"]]
+
+def is_zero_init(name):
+    """Parameters of the branches that start at zero: the ZeroConv after SICA, the gamma and beta convs of the SMCA."""
+
+    return name.startswith("image_out.") or ".to_gamma." in name or ".to_beta." in name
+
 def save_checkpoint(out, model, branches, step):
     if branches is not None:
         from segesr.onestep.sam_branches import save_branches
@@ -364,7 +383,8 @@ def main(argv=None):
 
     random.seed(args.seed), np.random.seed(args.seed), torch.manual_seed(args.seed)
     model, ns, branches, trainable, csd, net_lpips, sam_encoder = build_models(args, device)
-    optimizer = torch.optim.AdamW(trainable, lr=args.lr, betas=(0.9, 0.999), weight_decay=1e-2, eps=1e-8)
+    optimizer = torch.optim.AdamW(parameter_groups(branches, trainable, args), betas=(0.9, 0.999), weight_decay=1e-2,
+                                  eps=1e-8)
     scaler = torch.amp.GradScaler("cuda")
 
     names = stems(args.data_dir)
@@ -382,6 +402,7 @@ def main(argv=None):
     else:
         step = 0
         append_json(out / "val.jsonl", {"step": 0, **validate(model, ns, branches, net_lpips, val_set, device)})
+        save_checkpoint(out, model, branches, 0)   # the starting point: the base model (branches at zero)
     data = batches(dataset, args, step)
 
     sums, n_sums, t_log = {}, 0, time.time()

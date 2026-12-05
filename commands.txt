@@ -54,7 +54,7 @@ resume with another code revision).
         sbatch cluster/onestep_train.sh
     tail -F slurm_logs/onestep_train_<jobid>.log
     Check: peak_mem_gb below ~22, sec_per_step, losses finite, checkpoints/sam_branches_20.pt exists.
-    Out of memory: add --gradient_checkpointing to TRAIN_ARGS.
+    (Gradient checkpointing is on by default; --no-gradient_checkpointing is faster but needs ~21 GB.)
     Afterwards: rm -rf preset/train_output/freqortho_sam/smoke
 
 
