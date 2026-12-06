@@ -278,6 +278,11 @@ function renderEval(evaluations) {
   const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isOurModel).sort();
   let chosen = store.get("models", null);
   if (!chosen) chosen = defaultModels(models, evaluations.mtimes);
+  // Models that appeared since the selection was saved are added when they are among the default ones
+  const seen = store.get("models_seen", chosen);
+  const added = defaultModels(models.filter(m => !seen.includes(m)), evaluations.mtimes);
+  if (added.length) { chosen = [...chosen, ...added]; store.set("models", chosen); }
+  store.set("models_seen", models);
   chosen = chosen.filter(m => models.includes(m));
   const datasets = [...DATASETS.filter(d => results[d]), ...Object.keys(results).filter(d => !DATASETS.includes(d))];
   let rows = "";
