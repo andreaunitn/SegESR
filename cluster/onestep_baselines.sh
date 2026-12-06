@@ -133,9 +133,13 @@ for dataset in "${datasets[@]}"; do
                 --lr_dir "$data_dir/test_LR" --output_dir "$out_dir"
             rm -rf "$out_dir/raw"   # collect_sr.py exits with an error if an output is missing, so raw/ is kept then
         fi
-        in_container python -W ignore data_tools/metrics.py --sr_dir "$out_dir" --gt_dir "$data_dir/test_HR" \
-            --dataset "$dataset" --name "$model"
-        in_container python -W ignore data_tools/fine_structure.py --sr_dir "$out_dir" --gt_dir "$data_dir/test_HR" \
-            --dataset "$dataset" --name "$model"
+        if [ -d "$data_dir/test_HR" ]; then
+            in_container python -W ignore data_tools/metrics.py --sr_dir "$out_dir" --gt_dir "$data_dir/test_HR" \
+                --dataset "$dataset" --name "$model"
+            in_container python -W ignore data_tools/fine_structure.py --sr_dir "$out_dir" --gt_dir "$data_dir/test_HR" \
+                --dataset "$dataset" --name "$model"
+        else   # no GT (RealLR200): no-reference metrics only
+            in_container python -W ignore data_tools/metrics.py --sr_dir "$out_dir" --dataset "$dataset" --name "$model"
+        fi
     done
 done
