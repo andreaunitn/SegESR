@@ -217,9 +217,12 @@ function renderTraining(runs) {
     + (done.length ? `<details ${doneRunsOpen ? "open" : ""} ontoggle="doneRunsOpen = this.open"><summary>Completati (${done.length})</summary><div class="runs">${done.map(runCard).join("")}</div></details>` : "");
 }
 
-// SeeSR (base) and SegESR only; the old runs below are kept in metrics/ but not shown
-const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-15000_norefresh"]);
-const isOurModel = m => (m === "seesr" || m.startsWith("segesr")) && !HIDDEN_MODELS.has(m);
+// The base models (SeeSR, FreqOrtho-SR) and SegESR on them; the old runs and the checks below are kept in metrics/
+// but not shown
+const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-15000_norefresh", "freqortho_sam_smoke",
+  "freqortho_sam_zero"]);
+const isOurModel = m => (m === "seesr" || m.startsWith("segesr") || m === "freqortho" || m.startsWith("freqortho_sam"))
+  && !HIDDEN_MODELS.has(m);
 
 const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto" };
 const endTime = seconds => new Date(Date.now() + seconds * 1000).toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -257,7 +260,7 @@ function testCard(t) {
 }
 
 function renderTesting(allTests) {
-  // Same models as the Valutazioni section (SeeSR base and SegESR); rows of a job not started yet have no model
+  // Same models as the Valutazioni section; rows of a job not started yet have no model
   const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.model ? isOurModel(r.model) : ACTIVE.has(r.state)) }))
     .filter(t => t.rows.length);
   const active = tests.filter(t => ACTIVE.has(t.state));
@@ -267,7 +270,7 @@ function renderTesting(allTests) {
 }
 
 function defaultModels(models, mtimes) {
-  return models.filter(m => m === "seesr" || m.startsWith("segesr_eccv") || m.startsWith("segesr_spatial") || (mtimes[m] || 0) * 1000 > Date.now() - 7 * DAY);
+  return models.filter(m => m === "seesr" || m === "freqortho" || m.startsWith("segesr_eccv") || m.startsWith("segesr_spatial") || (mtimes[m] || 0) * 1000 > Date.now() - 7 * DAY);
 }
 
 function renderEval(evaluations) {

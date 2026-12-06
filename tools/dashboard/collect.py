@@ -378,6 +378,67 @@ def testing_runs(all_jobs):
     return sorted(result, key=lambda r: r["last_jobid"], reverse=True)
 
 
+ONESTEP_SECTION_RE = re.compile(r"^## (\S+) on (\S+): (generating|outputs already collected)", re.M)
+ONESTEP_RAW_DIR = "preset/datasets/external_raw"
+
+
+def onestep_testing_runs(all_jobs):
+    """One entry per model tested by cluster/onestep_baselines.sh, one row per dataset, from the logs.
+
+    The script prints "## <model> on <dataset>: generating" (raw images in preset/datasets/external_raw/<model>/
+    <dataset>, one per LR image) or "...: outputs already collected", then the metrics print "Image i/N"."""
+    runs = {}
+    for job in all_jobs:
+        script, _ = submit_args(job)
+        if script != "cluster/onestep_baselines.sh":
+            continue
+        text = read_head(job["log"]) + read_tail(job["log"], 1024 * 1024) if job["state"] != "PENDING" else ""
+        sections = ONESTEP_SECTION_RE.findall(text)
+        if not sections:
+            # Not started yet: the model is unknown (it is in the environment), the dataset may end the job name
+            dataset = next((d for d in ("RealLR200", "DRealSR", "RealSR", "DIV2K") if job.get("jobname", "").endswith(d)), "—")
+            sections = [(job.get("jobname") or "onestep_baselines", dataset, None)]
+        for i, (model, dataset, how) in enumerate(sections):
+            current = i == len(sections) - 1
+            run_info = runs.setdefault(model, {"name": model, "rows": {}})
+            row = {"jobid": job["jobid"], "dataset": dataset, "model": model if how else None, "state": job["state"],
+                   "elapsed": job.get("elapsed"), "phase": None, "done": None, "total": None, "sec_per_item": None}
+            if not current or job["state"] == "COMPLETED":
+                row["phase"] = "done"
+            elif job["state"] == "PENDING":
+                row["phase"] = "queued"
+            elif job["state"] != "RUNNING":
+                row["phase"] = "stopped"
+            if how and row["phase"] is None:
+                tail = text[text.rfind(f"## {model} on {dataset}:"):]
+                try:
+                    total = len(os.listdir(os.path.join("preset/datasets/test_datasets", dataset, "test_LR")))
+                except OSError:
+                    total = None
+                found = re.findall(r"Image (\d+)/(\d+):", tail)
+                if found:
+                    row["phase"] = "metrics"
+                    row["done"], row["total"] = int(found[-1][0]), int(found[-1][1])
+                    started = os.path.getmtime(os.path.join("preset/datasets/output", model, dataset, "sample00")) \
+                        if os.path.isdir(os.path.join("preset/datasets/output", model, dataset, "sample00")) else None
+                    if started and row["done"]:
+                        row["sec_per_item"] = (time.time() - started) / row["done"]
+                else:
+                    row["phase"] = "generation"
+                    times = sorted(m for _, m in output_files(os.path.join(ONESTEP_RAW_DIR, model, dataset)))
+                    row["done"], row["total"] = len(times), total
+                    latest = times[-50:]
+                    if len(latest) > 1 and latest[-1] > latest[0]:
+                        row["sec_per_item"] = (latest[-1] - latest[0]) / (len(latest) - 1)
+            row["metrics"] = bool(how) and os.path.exists(os.path.join("metrics", dataset, f"results_{model}.json"))
+            run_info["rows"][dataset] = row   # the latest job of a dataset wins
+    return [{"name": r["name"], "rows": list(r["rows"].values()),
+             "state": ("RUNNING" if any(x["state"] == "RUNNING" for x in r["rows"].values())
+                       else "PENDING" if any(x["state"] == "PENDING" for x in r["rows"].values()) else "COMPLETED"),
+             "last_jobid": max(int(re.sub(r"\D.*", "", x["jobid"]) or 0) for x in r["rows"].values())}
+            for r in runs.values()]
+
+
 def errors(all_jobs):
     """Traceback of the failed jobs and of the running ones (a crash before the job ends). Cancelled jobs are
     left out: they were stopped on purpose."""
@@ -429,7 +490,7 @@ def main():
                   reverse=True)
     print(json.dumps({
         "time": time.time(), "host": os.uname().nodename, "jobs": all_jobs, "runs": runs,
-        "evaluations": evaluations(), "tests": testing_runs(all_jobs), "errors": errors(all_jobs),
+        "evaluations": evaluations(), "tests": sorted(testing_runs(all_jobs) + onestep_testing_runs(all_jobs), key=lambda r: r["last_jobid"], reverse=True), "errors": errors(all_jobs),
     }))
 
 
