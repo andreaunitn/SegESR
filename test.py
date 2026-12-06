@@ -40,6 +40,7 @@ def build_model(args):
             super().__init__(args)
             # The branches stay in float32 (they cast the fp16 features of the UNet themselves)
             self.branches = load_branches(args.branches, self.unet).to(self.device).eval()
+            disable_branches(self.branches, args.disable_branch)
             self.branches.attach(self.unet)
             self.sam_inputs = None
 
@@ -70,6 +71,16 @@ def build_model(args):
     model = SamPiSASR(args)
     model.set_eval()
     return model
+
+def disable_branches(branches, names):
+    """Turns off trained branches at inference ("image": SICA, "mask": the spatial SMCA), to see what each one does."""
+
+    for name in names or []:
+        if not getattr(branches, f"use_{name}"):
+            raise SystemExit(f"The checkpoint has no {name} branch.")
+        setattr(branches, f"use_{name}", False)
+    if not (branches.use_image or branches.use_mask):
+        raise SystemExit("--disable_branch turned off every branch: that is the `freqortho` baseline.")
 
 def preprocess(path, process_size, upscale):
     """test_pisasr.py of FreqOrtho-SR: the model input, and the original LR size if the input was enlarged."""
@@ -120,6 +131,8 @@ def main(argv=None):
     parser.add_argument("--latent_tiled_size", type=int, default=96)
     parser.add_argument("--latent_tiled_overlap", type=int, default=32)
     parser.add_argument("--mixed_precision", default="fp16")
+    parser.add_argument("--disable_branch", action="append", choices=["image", "mask"],
+                        help="Turn off a trained branch at inference (a diagnosis): image = SICA, mask = spatial SMCA.")
     args = parser.parse_args(argv)
     # The default one-pass mode of FreqOrtho-SR (the adjustable mode is not supported with the branches)
     args.default, args.lambda_pix, args.lambda_sem = True, 1.0, 1.0

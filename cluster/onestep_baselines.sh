@@ -20,7 +20,8 @@
 # A MODELS entry <name>=<weights> runs a model with other weights and scores it as <name>: PiSA-SR for a .pkl
 # (e.g. a checkpoint of the archived bibandsr/train.py), FreqOrtho-SR for a .pkl of preset/train_output/freqortho_sam/
 # (train.py --mode lora), FreqOrtho-SR with the SAM 2 branches for a sam_branches_<step>.pt
-# (test.py; the SAM 2 inputs of each dataset are cached in preset/datasets/sam_cache/<dataset>).
+# (test.py; the SAM 2 inputs of each dataset are cached in preset/datasets/sam_cache/<dataset>; TEST_ARGS adds flags of
+# test.py, e.g. TEST_ARGS="--disable_branch mask").
 # PiSA-SR and FreqOrtho-SR run in their default one-step mode. With LAMBDA_SEM set, they run instead in the adjustable
 # mode, once per value of lambda_sem (lambda_pix = LAMBDA_PIX, default 1), scored as <name>_ls<value>.
 #
@@ -29,6 +30,8 @@
 #   MODELS=freqortho DATASETS=RealLR200 sbatch cluster/onestep_baselines.sh
 #   MODELS=freqortho LAMBDA_SEM="0 0.5 1 1.5" sbatch cluster/onestep_baselines.sh
 #   MODELS="freqortho_sam_full=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_4000.pt" sbatch cluster/onestep_baselines.sh
+#   MODELS="freqortho_sam_full_nomask=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_3250.pt" \
+#       TEST_ARGS="--disable_branch mask" DATASETS=RealSR sbatch cluster/onestep_baselines.sh
 # Results: python3 data_tools/results_table.py freqortho freqortho_sam_full; ... --prefix finestruct
 
 set -euo pipefail
@@ -79,7 +82,7 @@ generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags
                 --pretrained_model_path "$MODELS_DIR/stable-diffusion-2-1-base" \
                 --pretrained_path "$MODELS_DIR/freqortho/freqortho_sr.pkl" --branches "$weights" \
                 --sam_cache "$ROOT/preset/datasets/sam_cache/$dataset" \
-                --process_size 512 --upscale 4 -i "$lr" -o "$out" ;;
+                --process_size 512 --upscale 4 ${TEST_ARGS:-} -i "$lr" -o "$out" ;;
         *) echo "Unknown model: $kind"; exit 1 ;;
     esac
 }

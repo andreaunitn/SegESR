@@ -280,3 +280,23 @@ def test_resume_accepts_settings_added_later(tmp_path):
     check_config(tmp_path, args)
     with pytest.raises(SystemExit):
         check_config(tmp_path, parse_args(["--output_dir", str(tmp_path), "--warmup_steps", "250"]))
+
+def test_disabling_a_branch_at_inference():
+    from test import disable_branches
+
+    unet = make_unet().eval()
+    branches = SamBranches(unet)
+    branches.attach(unet)
+    img, seg = sam_inputs()
+    with torch.no_grad():
+        for p in list(branches.image_out.parameters()) + [m.to_gamma.weight for m in branches.mask_modulations]:
+            torch.nn.init.normal_(p, std=0.01)
+        trained = {k: v.clone() for k, v in branches.state_dict().items()}
+        for m in branches.mask_modulations:   # the reference: the same branches with the SMCA at zero
+            m.to_gamma.weight.zero_()
+        image_only = run(unet, branches, img, seg)
+        branches.load_state_dict(trained)
+        disable_branches(branches, ["mask"])
+        assert torch.equal(run(unet, branches, img, seg), image_only)
+    with pytest.raises(SystemExit):
+        disable_branches(branches, ["image"])   # nothing left
