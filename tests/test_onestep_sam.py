@@ -252,3 +252,31 @@ def test_zero_initialized_convs_get_their_own_learning_rate():
     expected |= {id(p) for m in branches.mask_modulations for p in [*m.to_gamma.parameters(), *m.to_beta.parameters()]}
     assert zero == expected
     assert sum(len(g["params"]) for g in groups) == len(list(branches.parameters()))
+
+def test_branch_change_is_measured_per_block():
+    unet = make_unet().eval()
+    branches = SamBranches(unet)
+    branches.attach(unet)
+    img, seg = sam_inputs()
+    with torch.no_grad():
+        branches.changes = []
+        run(unet, branches, img, seg)
+        assert branches.changes == [0.0] * 4   # the branches start at zero
+        for p in branches.image_out.parameters():
+            torch.nn.init.normal_(p, std=0.01)
+        branches.changes = []
+        run(unet, branches, img, seg)
+        assert len(branches.changes) == 4 and all(c > 0 for c in branches.changes)
+        branches.changes = None
+        run(unet, branches, img, seg)   # not measured by default
+
+def test_resume_accepts_settings_added_later(tmp_path):
+    import json
+    from train import FIXED_ARGS, check_config, parse_args
+
+    args = parse_args(["--output_dir", str(tmp_path)])
+    old = {k: getattr(args, k) for k in FIXED_ARGS if k != "warmup_steps"}   # a run started before --warmup_steps
+    (tmp_path / "config.json").write_text(json.dumps(old))
+    check_config(tmp_path, args)
+    with pytest.raises(SystemExit):
+        check_config(tmp_path, parse_args(["--output_dir", str(tmp_path), "--warmup_steps", "250"]))

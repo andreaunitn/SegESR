@@ -55,7 +55,7 @@ SEM_ADAPTERS = ["default_encoder_sem", "default_decoder_sem", "default_others_se
 ALL_ADAPTERS = ["default_encoder_pix", "default_decoder_pix", "default_others_pix"] + SEM_ADAPTERS
 
 # Arguments that must not change when a run is resumed
-FIXED_ARGS = ["mode", "no_image", "no_mask", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "zero_init_lr",
+FIXED_ARGS = ["mode", "no_image", "no_mask", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "zero_init_lr", "warmup_steps",
               "lambda_l2", "lambda_lpips", "lambda_csd", "lambda_sam", "cfg_csd", "min_dm_step_ratio",
               "max_dm_step_ratio", "null_text_ratio", "val_count", "seed", "sam_model_size"]
 
@@ -76,6 +76,8 @@ def parse_args(argv=None):
     p.add_argument("--zero_init_lr", type=float, default=1e-5,
                    help="Learning rate of the convs that start at zero (the ZeroConv after SICA, gamma and beta of the SMCA): "
                         "each sums hundreds of channels, so they change the output fast.")
+    p.add_argument("--warmup_steps", type=int, default=0,
+                   help="Steps over which every learning rate grows linearly from 0 to its value.")
     p.add_argument("--lambda_l2", type=float, default=1.0)
     p.add_argument("--lambda_lpips", type=float, default=2.0)
     p.add_argument("--lambda_csd", type=float, default=1.0)
@@ -275,10 +277,13 @@ def psnr(mse):
 
 @torch.no_grad()
 def validate(model, ns, branches, net_lpips, val_set, device):
-    """PSNR and LPIPS on the held-out stems, with the empty prompt of inference and fixed random numbers."""
+    """PSNR and LPIPS on the held-out stems, with the empty prompt of inference and fixed random numbers; with
+    branches, also branch_change: the mean over images and blocks of ||change|| / ||features|| made by the branches."""
 
     ns = SimpleNamespace(**{**vars(ns), "null_text_ratio": 0.0})
     py_state = random.getstate()
+    if branches is not None:
+        branches.changes = []
     with torch.random.fork_rng(devices=[device]):
         torch.manual_seed(0)
         mse = lp = 0.0
@@ -291,7 +296,11 @@ def validate(model, ns, branches, net_lpips, val_set, device):
             lp += net_lpips(x.float(), gt).mean().item()
     random.setstate(py_state)
     n = len(val_set)
-    return {"psnr": psnr(mse / n), "lpips": lp / n}
+    result = {"psnr": psnr(mse / n), "lpips": lp / n}
+    if branches is not None:
+        result["branch_change"] = sum(branches.changes) / max(len(branches.changes), 1)
+        branches.changes = None
+    return result
 
 # ---------------------------------------------------------------- state
 
@@ -362,7 +371,8 @@ def check_config(out, args):
     cfg = {k: getattr(args, k) for k in FIXED_ARGS}
     if path.exists():
         old = json.loads(path.read_text())
-        changed = {k: (old.get(k), v) for k, v in cfg.items() if old.get(k) != v}
+        defaults = vars(parse_args(["--output_dir", str(out)]))   # settings added after the run started
+        changed = {k: (old.get(k, defaults[k]), v) for k, v in cfg.items() if old.get(k, defaults[k]) != v}
         if changed:
             raise SystemExit(f"Settings differ from the run in {out} (old, new): {changed}")
     else:
@@ -414,6 +424,9 @@ def main(argv=None):
             for k, v in parts.items():
                 sums[k] = sums.get(k, 0.0) + v
             n_sums += 1
+        warmup = min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else 1.0
+        for group in optimizer.param_groups:
+            group["lr"] = group.setdefault("base_lr", group["lr"]) * warmup   # base_lr is kept in the optimizer state
         scaler.unscale_(optimizer)
         grad_norm = torch.nn.utils.clip_grad_norm_(trainable, 1.0).item()
         scaler.step(optimizer)

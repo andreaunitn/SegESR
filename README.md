@@ -83,12 +83,14 @@ RUN=full sbatch cluster/onestep_train.sh                                        
 RUN=image_only TRAIN_ARGS="--no_mask" sbatch cluster/onestep_train.sh              # SICA only: no masks at inference
 RUN=no_samloss TRAIN_ARGS="--lambda_sam 0" sbatch cluster/onestep_train.sh         # without the SAM 2 loss
 RUN=samloss_lora TRAIN_ARGS="--mode lora" sbatch cluster/onestep_train.sh          # SAM 2 loss only (semantic LoRA): no SAM 2 at inference
+RUN=zero_lr5e5 TRAIN_ARGS="--zero_init_lr 5e-5 --warmup_steps 250" sbatch cluster/onestep_train.sh   # faster zero convs
 RUN=smoke TRAIN_ARGS="--max_steps 20 --val_count 8 --val_every 10 --save_every 10 --log_every 2" sbatch cluster/onestep_train.sh
 ```
 
 Outputs in `preset/train_output/freqortho_sam/<run>/`: `checkpoints/sam_branches_<step>.pt` (or `model_<step>.pkl` with
 `--mode lora`, in the FreqOrtho-SR format), `log.jsonl` (losses, gradient norm, how far the zero convs moved, speed,
-peak memory), `val.jsonl` (PSNR and LPIPS on the held-out images), `config.json`. A run past the 1-day limit saves its
+peak memory), `val.jsonl` (PSNR and LPIPS on the held-out images, and `branch_change`: how much the branches change the UNet
+features, ‖Δh‖/‖h‖ averaged over images and blocks), `config.json`. A run past the 1-day limit saves its
 state and resubmits itself; it refuses to resume with another code revision. All flags: `python train.py --help`.
 
 Checkpoints are chosen on `val.jsonl`, never on the test sets.

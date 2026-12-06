@@ -149,6 +149,7 @@ class SamBranches(nn.Module):
         self._handles = []
         self._tokens = None
         self._mask_map = None
+        self.changes = None   # a list: forward_branch appends ||change|| / ||features|| of each block to it
 
     def attach(self, unet):
         """Adds the branches to the forward pass of `unet` (a UNet with the structure given at construction)."""
@@ -210,6 +211,7 @@ class SamBranches(nn.Module):
 
         dtype = hidden_states.dtype
         hidden_states = hidden_states.float()
+        before = hidden_states.detach() if self.changes is not None else None
         if self.use_image:
             tokens = self._tokens.float()
             if tokens.shape[0] != hidden_states.shape[0]:   # e.g. the conditional and unconditional halves of CFG
@@ -221,6 +223,8 @@ class SamBranches(nn.Module):
             if mask_map.shape[0] != hidden_states.shape[0]:
                 mask_map = mask_map.repeat(hidden_states.shape[0] // mask_map.shape[0], 1, 1)
             hidden_states = self.mask_modulations[index](hidden_states, mask_map).float()
+        if before is not None:
+            self.changes.append(((hidden_states.detach() - before).norm() / before.norm().clamp_min(1e-12)).item())
         return hidden_states.to(dtype)
 
     def config(self):
