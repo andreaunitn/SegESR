@@ -170,11 +170,12 @@ function valChart(val) {
       <text x="${labelX}" y="${H - B}" text-anchor="${anchor}">${lo.toFixed(digits)}</text>`;
   }
   const best = val.reduce((b, v) => (v.psnr ?? -1e9) > (b.psnr ?? -1e9) ? v : b, val[0]);
+  const bestLpips = val.reduce((b, v) => (v.lpips ?? 1e9) < (b.lpips ?? 1e9) ? v : b, val[0]);
   const rows = [...val].sort((a, b) => a.step - b.step);
   return `<svg class="val-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Validation PSNR e LPIPS">${svg}</svg>
     <div class="val-legend"><span><i style="background:var(--accent)"></i>PSNR ↑</span><span><i style="background:var(--pend)"></i>LPIPS ↓</span></div>
     <table class="val"><tr><th class="num">Step</th><th class="num">PSNR</th><th class="num">LPIPS</th></tr>
-    ${rows.map(v => `<tr><td class="num">${v.step}</td><td class="num${v === best ? " best" : ""}">${fmt(v.psnr, 3)}</td><td class="num">${fmt(v.lpips, 4)}</td></tr>`).join("")}</table>`;
+    ${rows.map(v => `<tr><td class="num">${v.step}</td><td class="num${v === best ? " best" : ""}">${fmt(v.psnr, 3)}</td><td class="num${v === bestLpips ? " best" : ""}">${fmt(v.lpips, 4)}</td></tr>`).join("")}</table>`;
 }
 
 function runCard(r) {
