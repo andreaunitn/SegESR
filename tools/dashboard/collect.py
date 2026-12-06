@@ -379,14 +379,13 @@ def testing_runs(all_jobs):
 
 
 ONESTEP_SECTION_RE = re.compile(r"^## (\S+) on (\S+): (generating|outputs already collected)", re.M)
-ONESTEP_RAW_DIR = "preset/datasets/external_raw"
 
 
 def onestep_testing_runs(all_jobs):
     """One entry per model tested by cluster/onestep_baselines.sh, one row per dataset, from the logs.
 
-    The script prints "## <model> on <dataset>: generating" (raw images in preset/datasets/external_raw/<model>/
-    <dataset>, one per LR image) or "...: outputs already collected", then the metrics print "Image i/N"."""
+    The script prints "## <model> on <dataset>: generating" (raw images in preset/datasets/output/<model>/<dataset>/raw,
+    one per LR image) or "...: outputs already collected", then the metrics print "Image i/N"."""
     runs = {}
     for job in all_jobs:
         script, _ = submit_args(job)
@@ -425,7 +424,10 @@ def onestep_testing_runs(all_jobs):
                         row["sec_per_item"] = (time.time() - started) / row["done"]
                 else:
                     row["phase"] = "generation"
-                    times = sorted(m for _, m in output_files(os.path.join(ONESTEP_RAW_DIR, model, dataset)))
+                    raw = os.path.join("preset/datasets/output", model, dataset, "raw")
+                    if not os.path.isdir(raw):   # tests started before the outputs moved to output/
+                        raw = os.path.join("preset/datasets/external_raw", model, dataset)
+                    times = sorted(m for _, m in output_files(raw))
                     row["done"], row["total"] = len(times), total
                     latest = times[-50:]
                     if len(latest) > 1 and latest[-1] > latest[0]:

@@ -78,10 +78,10 @@ resume with another code revision).
     MODELS="freqortho_sam_full=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_4000.pt" \
         DATASETS="RealSR DRealSR" sbatch cluster/onestep_baselines.sh
     # one job per dataset: DATASETS=DIV2K ..., DATASETS=RealLR200 ...
-    # baselines: MODELS="freqortho pisasr osediff fidesr" sbatch cluster/onestep_baselines.sh
+    # baseline: MODELS=freqortho sbatch cluster/onestep_baselines.sh   (PiSA-SR, OSEDiff, FiDeSR: archived, see docs/ARCHIVE.md)
 
     Interrupted test jobs: submit the same command again; images already generated are skipped.
-    Outputs:  preset/datasets/output/<name>/<dataset>/sample00/
+    Outputs:  preset/datasets/output/<name>/<dataset>/sample00/   (raw/ next to it while generating)
     Metrics:  metrics/<dataset>/results_<name>.json
     SAM 2 inputs of the test sets (computed once): preset/datasets/sam_cache/<dataset>/
 

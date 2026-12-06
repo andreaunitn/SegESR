@@ -5,16 +5,18 @@
 #SBATCH --mem=32G
 #SBATCH --output=slurm_logs/%x_%j.log
 #
-# The one-step models PiSA-SR, OSEDiff (step O.0), FreqOrtho-SR (step M.0) and FiDeSR (step R.0) with their official
-# weights and test scripts, scored with our protocol. Needs cluster/setup_onestep.sh first, and
-# cluster/setup_fidesr.sh for FiDeSR.
+# FreqOrtho-SR and SegESR on it (test.py), scored with our protocol. Needs cluster/setup_onestep.sh first.
+# The other one-step baselines (PiSA-SR, OSEDiff, FiDeSR) still have their cases below, but their code and weights are
+# archived in preset/archive/{external,models}: move them back to preset/external and preset/models to run them
+# (cluster/setup_fidesr.sh for FiDeSR).
 # FiDeSR runs through data_tools/fidesr_test.py (the official script with a choice of prompt): `fidesr` with the
 # official empty prompt, `fidesr_ramlr` with RAM tags of the LR, `fidesr_ramhr` with RAM tags of the GT (an oracle).
-#   1. the official test script (one-step environment) writes to preset/datasets/external_raw/<model>/<dataset>;
+#   1. the test script (one-step environment) writes to preset/datasets/output/<model>/<dataset>/raw;
 #   2. data_tools/collect_sr.py brings the outputs to preset/datasets/output/<model>/<dataset>/sample00, at 4x the
-#      LR size (the scripts round it down to a multiple of 8);
+#      LR size (the scripts round it down to a multiple of 8), then raw/ is removed;
 #   3. data_tools/metrics.py and data_tools/fine_structure.py.
-# A model and dataset whose outputs are all collected already is not generated again.
+# A model and dataset whose outputs are all collected already is not generated again; an interrupted generation
+# resumes from the images in raw/.
 # A MODELS entry <name>=<weights> runs a model with other weights and scores it as <name>: PiSA-SR for a .pkl
 # (e.g. a checkpoint of the archived bibandsr/train.py), FreqOrtho-SR for a .pkl of preset/train_output/freqortho_sam/
 # (train.py --mode lora), FreqOrtho-SR with the SAM 2 branches for a sam_branches_<step>.pt
@@ -23,26 +25,23 @@
 # mode, once per value of lambda_sem (lambda_pix = LAMBDA_PIX, default 1), scored as <name>_ls<value>.
 #
 # Usage (from the repository root):
-#   sbatch cluster/onestep_baselines.sh
-#   MODELS=pisasr DATASETS=RealSR sbatch cluster/onestep_baselines.sh
-#   MODELS="o1_split=preset/archive/bibandsr/train_output/bibandsr/o1_split/checkpoints/model_2000.pkl" sbatch cluster/onestep_baselines.sh
+#   sbatch cluster/onestep_baselines.sh                                    # FreqOrtho-SR on RealSR, DRealSR, DIV2K
+#   MODELS=freqortho DATASETS=RealLR200 sbatch cluster/onestep_baselines.sh
 #   MODELS=freqortho LAMBDA_SEM="0 0.5 1 1.5" sbatch cluster/onestep_baselines.sh
 #   MODELS="freqortho_sam_full=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_4000.pt" sbatch cluster/onestep_baselines.sh
-#   MODELS="fidesr fidesr_ramlr fidesr_ramhr" sbatch cluster/onestep_baselines.sh
-# Results: python3 data_tools/results_table.py pisasr osediff; ... --prefix finestruct
+# Results: python3 data_tools/results_table.py freqortho freqortho_sam_full; ... --prefix finestruct
 
 set -euo pipefail
 
 cd "$SLURM_SUBMIT_DIR"
 source cluster/env.sh
 
-read -r -a models <<< "${MODELS:-pisasr osediff}"
+read -r -a models <<< "${MODELS:-freqortho}"
 read -r -a datasets <<< "${DATASETS:-RealSR DRealSR DIV2K}"
 read -r -a lambdas <<< "${LAMBDA_SEM:-}"
 ROOT="$PWD"
 MODELS_DIR="$ROOT/preset/models"
 OUTPUT_DIR="preset/datasets/output"
-RAW_DIR="preset/datasets/external_raw"
 
 generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags...>, all paths absolute
     local kind="$1" weights="$2" lr="$3" out="$4"
@@ -125,10 +124,11 @@ for dataset in "${datasets[@]}"; do
             echo "## $model on $dataset: outputs already collected"
         else
             echo "## $model on $dataset: generating"
-            mkdir -p "$RAW_DIR/$model/$dataset"
-            generate "$kind" "$weights" "$ROOT/$data_dir/test_LR" "$ROOT/$RAW_DIR/$model/$dataset" "${mode[@]}"
-            in_container python data_tools/collect_sr.py --src_dir "$RAW_DIR/$model/$dataset" \
+            mkdir -p "$out_dir/raw"
+            generate "$kind" "$weights" "$ROOT/$data_dir/test_LR" "$ROOT/$out_dir/raw" "${mode[@]}"
+            in_container python data_tools/collect_sr.py --src_dir "$out_dir/raw" \
                 --lr_dir "$data_dir/test_LR" --output_dir "$out_dir"
+            rm -rf "$out_dir/raw"   # collect_sr.py exits with an error if an output is missing, so raw/ is kept then
         fi
         in_container python -W ignore data_tools/metrics.py --sr_dir "$out_dir" --gt_dir "$data_dir/test_HR" \
             --dataset "$dataset" --name "$model"

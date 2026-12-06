@@ -101,7 +101,15 @@ FreqOrtho-SR (ECCV 2026) on the branch `freqortho-sam`, where `train.py` and `te
   `segesr/losses/`), the SeeSR utilities of `segesr/utils/`, `data_tools/make_dape_embeds.py` (DAPE embeddings of the
   training data), their tests, the old `README.md`, `commands.txt` and `requirements.txt` (local install). `SpatialMaskModulation` and `ZeroConv` stay
   active in `segesr/models/sam_layers.py`; `segesr/utils/sam_utils.py` stays active.
-- Data: still in `preset/` (`train_output/segesr*`, `train_output/seesr*`, `datasets/output/segesr*`, the DAPE
-  embeddings of the training data, `models/seesr`, `models/DAPE.pth`, `models/tiny_vae`), to be moved to
-  `preset/archive/segesr_seesr/` once its last evaluations have finished.
+- Data, in `preset/archive/segesr_seesr/` with the same layout as `preset/`: `train_output/segesr*`,
+  `datasets/output/{seesr,segesr_*}`, `datasets/train_datasets/LSDIR/dape_embeds`, `models/seesr`,
+  `models/stable-diffusion-2-base`, `models/tiny_vae` (`models/DAPE.pth` is with the one-step baselines, below).
+  The metrics stay in `metrics/`. The outputs of the BiBandSR runs (`external_raw/o1_*`) are in
+  `preset/archive/bibandsr/external_raw/`.
+- One-step baselines: the code of PiSA-SR, OSEDiff and FiDeSR is in `preset/archive/external/`, their weights
+  (`pisasr/`, `osediff/`, `DAPE.pth`) in `preset/archive/models/`, and their raw outputs, with those of FreqOrtho-SR (also
+  in `preset/datasets/output/freqortho/`) and of the SegESR checks `freqortho_sam_smoke` and `freqortho_sam_zero`, in
+  `preset/archive/external_raw/`; their metrics stay in `metrics/`. To run those baselines again with
+  `cluster/onestep_baselines.sh`, move their code and weights back to `preset/external/` and `preset/models/`.
+  `cluster/setup_onestep.sh` now sets up FreqOrtho-SR only.
 

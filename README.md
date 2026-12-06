@@ -51,8 +51,8 @@ GPUs lack bf16), gradient checkpointing (peak 21 GB without it).
 Two virtual environments on the same container (`pytorch/pytorch:2.6.0-cuda12.6-cudnn9-devel`):
 
 * `~/venvs/onestep` (`requirements-onestep.txt`, diffusers 0.25, peft, SAM 2): FreqOrtho-SR, `train.py`, `test.py`
-  and the one-step baselines. `sbatch cluster/setup_onestep.sh` builds it, fetches the code of the baselines into
-  `preset/external/` and their weights into `preset/models/`, and runs the tests.
+  and the metrics of the one-step baselines. `sbatch cluster/setup_onestep.sh` builds it, fetches the code of
+  FreqOrtho-SR into `preset/external/` and its weights and SD 2.1-base into `preset/models/`, and runs the tests.
 * `~/venvs/segesr` (`requirements-cluster.txt`): the metrics and the data preparation. `sbatch cluster/setup_env.sh`.
 
 SAM 2.1 weights come from the Hugging Face Hub (`facebook/sam2.1-hiera-large`) on first use.
@@ -105,9 +105,10 @@ MODELS="freqortho_sam_full=preset/train_output/freqortho_sam/full/checkpoints/sa
 `test.py` keeps everything of the FreqOrtho-SR test script (preprocessing, one-pass mode, empty prompt, latent and VAE
 tiling, AdaIN color fix), so the outputs compare with the `freqortho` baseline; each latent tile reads its part of the
 SAM 2 inputs, which are computed once per test set and cached in `preset/datasets/sam_cache/<dataset>/`.
-`cluster/onestep_baselines.sh` then collects the outputs in `preset/datasets/output/<name>/<dataset>/sample00/` and
-writes the metrics to `metrics/<dataset>/results_<name>.json`. The same script runs the baselines (`MODELS="freqortho
-pisasr osediff fidesr"`).
+`cluster/onestep_baselines.sh` writes the outputs to `preset/datasets/output/<name>/<dataset>/sample00/` (through a
+temporary `raw/` next to it) and the metrics to `metrics/<dataset>/results_<name>.json`. The same script runs the
+`freqortho` baseline (`MODELS=freqortho`); the code and weights of the other one-step baselines (PiSA-SR, OSEDiff,
+FiDeSR) are archived in `preset/archive/` (see `docs/ARCHIVE.md`), their metrics stay in `metrics/`.
 
 Results: `python3 data_tools/results_table.py freqortho freqortho_sam_full` (one table per dataset).
 
@@ -130,7 +131,7 @@ history, collected over SSH every minute.
 | `segesr/onestep/sam2_inputs.py` | SAM 2 generator, perceptual-loss encoder and conditions, with the settings of the training data |
 | `segesr/models/sam_layers.py`, `segesr/utils/sam_utils.py` | Spatial modulation and zero conv; SAM 2 loading, conditions, mask aggregation |
 | `cluster/onestep_train.sh` | Training job (resubmits itself past the time limit) |
-| `cluster/onestep_baselines.sh` | Generation and metrics of the one-step models (FreqOrtho-SR, SegESR on it, PiSA-SR, OSEDiff, FiDeSR) |
+| `cluster/onestep_baselines.sh` | Generation and metrics of FreqOrtho-SR and SegESR on it (and of the archived one-step baselines) |
 | `data_tools/metrics.py`, `data_tools/fine_structure.py` | Full- and no-reference metrics; per-band and edge metrics |
 | `data_tools/results_table.py` | One table per dataset from the metric files (standard library only) |
 | `data_tools/collect_sr.py` | Brings the outputs of the one-step test scripts to the layout the metrics read |
