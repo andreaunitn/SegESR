@@ -184,7 +184,93 @@ def training_runs(all_jobs):
         states = [j["state"] for j in run_info["jobs"]]
         run_info["state"] = ("RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states
                              else states[-1] if states else "")
-    return sorted(runs.values(), key=lambda r: int(r["jobs"][-1]["jobid"].split("_")[0]), reverse=True)
+    for run_info in runs.values():
+        run_info["sort"] = int(run_info["jobs"][-1]["jobid"].split("_")[0])
+    return list(runs.values())
+
+
+ONESTEP_OUT = "preset/train_output/freqortho_sam"
+ONESTEP_HEAD_RE = re.compile(r"^Run (\S+) \((.*?)\), segment (\d+)/(\d+), code (\S+), node (\S+)", re.M)
+ONESTEP_DEFAULT_STEPS = 4000  # default of --max_steps in train.py
+
+
+def read_jsonl(path, tail_bytes=None):
+    text = read_tail(path, tail_bytes) if tail_bytes else read_head(path, 16 * 1024 * 1024)
+    records = []
+    for line in text.splitlines():
+        try:
+            records.append(json.loads(line))
+        except ValueError:
+            pass  # the first line of a tail can be cut
+    return records
+
+
+def clock(seconds):
+    seconds = int(max(0, seconds))
+    return f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def onestep_runs(all_jobs):
+    """One entry per folder of preset/train_output/freqortho_sam (train.py on FreqOrtho-SR).
+
+    The run of a job comes from the first line of its log ("Run <name> (<TRAIN_ARGS>), segment ..."); a job that
+    resubmits itself prints "Submitted batch job <id>", so the next segment is attributed even while it waits."""
+    by_id = {j["jobid"]: j for j in all_jobs}
+    job_run, train_args = {}, {}
+    for job in all_jobs:
+        if job.get("jobname") != "onestep_train":
+            continue
+        head = read_head(job["log"], 4096)
+        m = ONESTEP_HEAD_RE.search(head)
+        if m:
+            job_run[job["jobid"]] = m.group(1)
+            train_args[m.group(1)] = m.group(2)
+        if job["jobid"] in job_run:
+            for child in re.findall(r"Submitted batch job (\d+)", read_tail(job["log"], 8192)):
+                job_run.setdefault(child, job_run[job["jobid"]])
+    try:
+        names = sorted(e for e in os.listdir(ONESTEP_OUT) if os.path.isdir(os.path.join(ONESTEP_OUT, e)))
+    except OSError:
+        names = []
+    names += [n for n in set(job_run.values()) if n not in names]
+
+    runs = []
+    for name in names:
+        out = os.path.join(ONESTEP_OUT, name)
+        run_jobs = [{k: by_id[i].get(k) for k in ("jobid", "state", "elapsed", "start", "end", "nodelist", "reason")}
+                    for i in sorted(job_run, key=int) if job_run[i] == name and i in by_id]
+        args = shlex.split(train_args.get(name, ""))
+        total = int(flag(args, "max_steps") or ONESTEP_DEFAULT_STEPS)
+        log_path = os.path.join(out, "log.jsonl")
+        logs = read_jsonl(log_path, 64 * 1024)
+        finished = os.path.exists(os.path.join(out, "FINISHED"))
+        progress = None
+        if logs:
+            last = logs[-1]
+            recent = [r["sec_per_step"] for r in logs[-10:] if r.get("sec_per_step")]
+            rate = sum(recent) / len(recent) if recent else None
+            progress = {
+                "step": last.get("step", 0), "total": total, "sec_per_it": rate, "jobid": run_jobs[-1]["jobid"] if run_jobs else None,
+                "eta": clock((total - last.get("step", 0)) * rate) if rate else "—",
+                "losses": {k: last[k] for k in ("l2", "lpips", "csd", "sam") if isinstance(last.get(k), (int, float))},
+                "log_age_s": time.time() - os.path.getmtime(log_path),
+                "extra": {k: last.get(k) for k in ("grad_norm", "peak_mem_gb", "image_out_abs", "mask_gamma_abs")},
+            }
+        try:
+            checkpoints = sorted((e for e in os.listdir(os.path.join(out, "checkpoints"))), key=lambda e: int(re.sub(r"\D", "", e) or 0))
+        except OSError:
+            checkpoints = []
+        states = [j["state"] for j in run_jobs]
+        state = ("RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states
+                 else "COMPLETED" if finished else states[-1] if states else "STOPPED")
+        runs.append({
+            "output_dir": out, "name": f"freqortho_sam/{name}", "kind": "onestep", "train_args": train_args.get(name),
+            "jobs": run_jobs, "progress": progress, "checkpoints": checkpoints, "final_model": finished,
+            "samples": [], "val": read_jsonl(os.path.join(out, "val.jsonl")), "state": state,
+            "sort": max([int(j["jobid"].split("_")[0]) for j in run_jobs] or [0]),
+            "mtime": os.path.getmtime(out) if os.path.isdir(out) else 0,
+        })
+    return runs
 
 
 def evaluations():
@@ -339,8 +425,10 @@ def main():
         print(json.dumps(disk_usage()))
         return
     all_jobs = jobs(args.days)
+    runs = sorted(training_runs(all_jobs) + onestep_runs(all_jobs), key=lambda r: (r["sort"], r.get("mtime", 0)),
+                  reverse=True)
     print(json.dumps({
-        "time": time.time(), "host": os.uname().nodename, "jobs": all_jobs, "runs": training_runs(all_jobs),
+        "time": time.time(), "host": os.uname().nodename, "jobs": all_jobs, "runs": runs,
         "evaluations": evaluations(), "tests": testing_runs(all_jobs), "errors": errors(all_jobs),
     }))
 

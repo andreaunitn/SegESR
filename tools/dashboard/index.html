@@ -54,6 +54,17 @@ td.num, th.num { text-align: right; }
 .thumb img { width: 100%; aspect-ratio: 1; height: auto; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
 .thumb select { width: 100%; margin-top: 6px; font-size: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px; }
 .run.test { grid-template-columns: minmax(0, 1fr); }
+/* One-step runs take a whole row: text on the left, the validation chart in its own panel on the right */
+.run.onestep { grid-column: 1 / -1; grid-template-columns: minmax(260px, 1fr) minmax(0, 560px); gap: 24px; }
+.run.onestep .thumb { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; }
+@media (max-width: 1000px) { .run.onestep { grid-template-columns: minmax(0, 1fr); } }
+.val-chart { width: 100%; height: auto; display: block; }
+.val-chart text { fill: var(--muted); font-size: 11px; }
+.val-chart .grid { stroke: var(--border); }
+.val-legend { display: flex; justify-content: center; gap: 12px; font-size: 13px; }
+.val-legend i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; }
+table.val { font-size: 13px; margin-top: 6px; }
+table.val td, table.val th { padding: 1px 6px; }
 .test-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .test-row:last-child { border-bottom: 0; }
 .test-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -73,7 +84,7 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 #lightbox div { position: absolute; top: 10px; left: 16px; color: #fff; font-size: 15px; }
 @media (max-width: 760px) {
   .runs { grid-template-columns: minmax(0, 1fr); }
-  .run { grid-template-columns: 1fr; }
+  .run, .run.onestep { grid-template-columns: 1fr; gap: 12px; }
   .thumb, .thumb img { width: 100%; height: auto; }
 }
 </style>
@@ -138,8 +149,37 @@ function renderJobs(jobs) {
       <td>${j.state === "RUNNING" ? short(j.start) : "—"}</td></tr>`).join("")}</table>`;
 }
 
+// Held-out PSNR (higher is better) and LPIPS (lower is better) over the steps, each on its own scale
+function valChart(val) {
+  const W = 320, H = 170, L = 34, R = 40, T = 8, B = 22;
+  const xs = val.map(v => v.step), xMax = Math.max(...xs, 1);
+  const x = s => L + (W - L - R) * s / xMax;
+  const series = [["psnr", "var(--accent)", 2, L - 4, "end"], ["lpips", "var(--pend)", 3, W - R + 4, "start"]];
+  let svg = `<line class="grid" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+    <text x="${L}" y="${H - 6}">0</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${xMax}</text>`;
+  for (const [key, color, digits, labelX, anchor] of series) {
+    const vs = val.map(v => v[key]).filter(v => typeof v === "number");
+    if (!vs.length) continue;
+    let lo = Math.min(...vs), hi = Math.max(...vs);
+    if (hi - lo < 1e-9) { lo -= 1e-3; hi += 1e-3; }
+    const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    const pts = val.filter(v => typeof v[key] === "number").map(v => `${x(v.step).toFixed(1)},${y(v[key]).toFixed(1)}`);
+    svg += `<polyline fill="none" stroke="${color}" stroke-width="2" points="${pts.join(" ")}"/>
+      ${pts.map(pt => `<circle r="2.5" fill="${color}" cx="${pt.split(",")[0]}" cy="${pt.split(",")[1]}"/>`).join("")}
+      <text x="${labelX}" y="${T + 10}" text-anchor="${anchor}">${hi.toFixed(digits)}</text>
+      <text x="${labelX}" y="${H - B}" text-anchor="${anchor}">${lo.toFixed(digits)}</text>`;
+  }
+  const best = val.reduce((b, v) => (v.psnr ?? -1e9) > (b.psnr ?? -1e9) ? v : b, val[0]);
+  const rows = [...val].sort((a, b) => a.step - b.step);
+  return `<svg class="val-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Validation PSNR e LPIPS">${svg}</svg>
+    <div class="val-legend"><span><i style="background:var(--accent)"></i>PSNR ↑</span><span><i style="background:var(--pend)"></i>LPIPS ↓</span></div>
+    <table class="val"><tr><th class="num">Step</th><th class="num">PSNR</th><th class="num">LPIPS</th></tr>
+    ${rows.map(v => `<tr><td class="num">${v.step}</td><td class="num${v === best ? " best" : ""}">${fmt(v.psnr, 3)}</td><td class="num">${fmt(v.lpips, 4)}</td></tr>`).join("")}</table>`;
+}
+
 function runCard(r) {
   const p = r.progress;
+  const onestep = r.kind === "onestep";
   const pct = p ? Math.min(100, 100 * p.step / p.total) : 0;
   const samples = r.samples || [];
   const chosen = samples.includes(selectedSample[r.name]) ? selectedSample[r.name] : samples[samples.length - 1];
@@ -147,7 +187,7 @@ function runCard(r) {
   const losses = p ? Object.entries(p.losses).map(([k, v]) => `${k} ${v.toFixed(4)}`).join(" · ") : "—";
   const eta = p && r.state === "RUNNING" ? (() => { const end = new Date(Date.now() + (p.total - p.step) * p.sec_per_it * 1000); return `${p.eta} (≈ ${end.toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" })})`; })() : "—";
   const imgPath = chosen ? `${r.output_dir}/validation_samples/${chosen}` : null;
-  return `<div class="run">
+  return `<div class="run${onestep ? " onestep" : ""}">
     <div>
       <h3>${esc(r.name)} ${badge(r.state)}</h3>
       ${p ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
@@ -157,11 +197,13 @@ function runCard(r) {
         <span>Fine stimata</span><span>${eta}</span>
         <span>Loss</span><span>${esc(losses)}</span>
         ${stalled ? `<span>Attenzione</span><span style="color:var(--fail)">log fermo da ${Math.round(p.log_age_s / 60)} min</span>` : ""}
-        <span>Modello finale</span><span>${r.final_model ? "sì (unet + controlnet)" : "no"}</span>
+        ${onestep && p ? `<span>Memoria (picco)</span><span>${fmt(p.extra.peak_mem_gb, 1)} GB</span>` : ""}
+        ${onestep ? "" : `<span>Modello finale</span><span>${r.final_model ? "sì (unet + controlnet)" : "no"}</span>`}
+        <span>Job</span><span>${(r.jobs || []).map(j => esc(j.jobid)).join(", ") || "—"}</span>
       </div>
-      <div class="chips">${(r.checkpoints || []).map(c => `<span class="chip">${esc(c)}</span>`).join("") || `<span class="muted">nessun checkpoint</span>`}</div>
+      <div class="chips">${(r.checkpoints || []).map(c => `<span class="chip">${esc(onestep ? "step " + stepOf(c) : c)}</span>`).join("") || `<span class="muted">nessun checkpoint</span>`}</div>
     </div>
-    <div class="thumb">${imgPath ? `<img loading="lazy" src="/image?path=${encodeURIComponent(imgPath)}" data-title="${esc(r.name)} · ${esc(chosen)}" alt="${esc(chosen)}">
+    <div class="thumb">${onestep ? (r.val && r.val.length ? valChart(r.val) : "nessuna validation") : imgPath ? `<img loading="lazy" src="/image?path=${encodeURIComponent(imgPath)}" data-title="${esc(r.name)} · ${esc(chosen)}" alt="${esc(chosen)}">
       <select data-run="${esc(r.name)}">${samples.map(s => `<option ${s === chosen ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>` : "nessuna validation"}</div>
   </div>`;
 }
