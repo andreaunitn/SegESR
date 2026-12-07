@@ -451,7 +451,8 @@ def main(argv=None):
                    "peak_mem_gb": torch.cuda.max_memory_allocated() / 2 ** 30}
             if branches is not None:   # how far the zero-initialized convs have moved
                 rec["image_out_abs"] = (sum(c.weight.abs().mean().item() for c in branches.image_out) / len(branches.image_out)) if branches.use_image else None
-                rec["mask_gamma_abs"] = (sum(m.to_gamma.weight.abs().mean().item() for m in branches.mask_modulations) / len(branches.mask_modulations)) if branches.use_mask else None
+                modulations = [branches.mask_modulations[i] for i in branches.mask_blocks]   # blocks with the SMCA
+                rec["mask_gamma_abs"] = (sum(m.to_gamma.weight.abs().mean().item() for m in modulations) / len(modulations)) if modulations else None
             append_json(out / "log.jsonl", rec)
             print(json.dumps(rec), flush=True)
             sums, n_sums, t_log = {}, 0, time.time()
