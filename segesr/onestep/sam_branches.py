@@ -9,6 +9,10 @@ The branches sit after each Transformer2DModel of the UNet (16 in SD 2.1), whose
 The ZeroConv and the gamma/beta convs start at zero, so with the branches attached the model gives exactly the
 output of the base model; the base model stays frozen and only the branches are trained.
 
+Two options change the SMCA (both off by default): `mask_min_channels` keeps it only on the transformers with at
+least that many channels (1280 in SD 2.1: the 6 coarse blocks, at 1/4 and 1/8 of the latent resolution), and
+`mask_beta=False` drops beta, so the masks only rescale the features.
+
 The branches are a separate module: they are attached to the UNet with forward hooks, so the UNet, its LoRA
 adapters (PEFT) and its checkpoints stay as they are. The SAM 2 inputs are given for each forward pass with
 `condition` (they do not go through the UNet arguments):
@@ -131,20 +135,29 @@ class SamBranches(nn.Module):
         unet: the UNet the branches are built for (only its structure is read).
         use_image: SICA, from the SAM 2 image embeddings.
         use_mask: spatial SMCA, from the SAM 2 mask logits.
+        mask_min_channels: the SMCA only on the transformers with at least this many channels (0: on all of them).
+        mask_beta: False leaves beta out of the SMCA (h * (1 + gamma)).
     """
 
-    def __init__(self, unet, use_image=True, use_mask=True, sam_dim=SAM_IMAGE_DIM):
+    def __init__(self, unet, use_image=True, use_mask=True, mask_min_channels=0, mask_beta=True, sam_dim=SAM_IMAGE_DIM):
         super().__init__()
         if not (use_image or use_mask):
             raise ValueError("SamBranches needs at least one of use_image and use_mask.")
         self.use_image, self.use_mask = use_image, use_mask
+        self.mask_min_channels, self.mask_beta = mask_min_channels, mask_beta
         modules = dict(unet.named_modules())
         self.targets = transformer_names(unet)
         channels = [modules[name].config.in_channels for name in self.targets]
+        # Blocks without the SMCA hold an Identity, so the indices (and the checkpoint keys) stay those of the blocks
+        self.mask_blocks = [i for i, c in enumerate(channels) if c >= mask_min_channels] if use_mask else []
+        if use_mask and not self.mask_blocks:
+            raise ValueError(f"No transformer has {mask_min_channels} channels or more (they have {sorted(set(channels))}).")
 
         self.image_attentions = nn.ModuleList([SamImageAttention(c, sam_dim) for c in channels]) if use_image else None
         self.image_out = nn.ModuleList([ZeroConv(c) for c in channels]) if use_image else None
-        self.mask_modulations = nn.ModuleList([SpatialMaskModulation(c) for c in channels]) if use_mask else None
+        self.mask_modulations = nn.ModuleList([
+            SpatialMaskModulation(c, use_beta=mask_beta) if i in self.mask_blocks else nn.Identity()
+            for i, c in enumerate(channels)]) if use_mask else None
 
         self._handles = []
         self._tokens = None
@@ -218,7 +231,7 @@ class SamBranches(nn.Module):
                 tokens = tokens.repeat(hidden_states.shape[0] // tokens.shape[0], 1, 1)
             change = self.image_attentions[index](hidden_states, tokens)
             hidden_states = hidden_states + self.image_out[index](change).float()
-        if self.use_mask:
+        if self.use_mask and index in self.mask_blocks:
             mask_map = self._mask_map
             if mask_map.shape[0] != hidden_states.shape[0]:
                 mask_map = mask_map.repeat(hidden_states.shape[0] // mask_map.shape[0], 1, 1)
@@ -230,7 +243,8 @@ class SamBranches(nn.Module):
     def config(self):
         """What is needed, with the state dict, to build the branches again (see `load_branches`)."""
 
-        return {"use_image": self.use_image, "use_mask": self.use_mask, "targets": self.targets}
+        return {"use_image": self.use_image, "use_mask": self.use_mask, "mask_min_channels": self.mask_min_channels,
+                "mask_beta": self.mask_beta, "targets": self.targets}
 
 def save_branches(branches, path):
     torch.save({"config": branches.config(), "state_dict": {k: v.detach().cpu() for k, v in branches.state_dict().items()}}, path)
@@ -240,7 +254,9 @@ def load_branches(path, unet, map_location="cpu"):
 
     saved = torch.load(path, map_location=map_location, weights_only=True)
     config = saved["config"]
-    branches = SamBranches(unet, use_image=config["use_image"], use_mask=config["use_mask"])
+    # Checkpoints saved before mask_min_channels and mask_beta have the SMCA on every block, with beta
+    branches = SamBranches(unet, use_image=config["use_image"], use_mask=config["use_mask"],
+                           mask_min_channels=config.get("mask_min_channels", 0), mask_beta=config.get("mask_beta", True))
     if branches.targets != config["targets"]:
         raise ValueError(f"{path} was saved for a UNet with a different structure.")
     branches.load_state_dict(saved["state_dict"])

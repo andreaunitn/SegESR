@@ -84,6 +84,8 @@ RUN=image_only TRAIN_ARGS="--no_mask" sbatch cluster/onestep_train.sh           
 RUN=no_samloss TRAIN_ARGS="--lambda_sam 0" sbatch cluster/onestep_train.sh         # without the SAM 2 loss
 RUN=samloss_lora TRAIN_ARGS="--mode lora" sbatch cluster/onestep_train.sh          # SAM 2 loss only (semantic LoRA): no SAM 2 at inference
 RUN=zero_lr5e5 TRAIN_ARGS="--zero_init_lr 5e-5 --warmup_steps 250" sbatch cluster/onestep_train.sh   # faster zero convs
+RUN=mask_coarse TRAIN_ARGS="--mask_min_channels 1280" sbatch cluster/onestep_train.sh     # SMCA on the 6 coarse blocks only
+RUN=mask_nobeta TRAIN_ARGS="--no_mask_beta" sbatch cluster/onestep_train.sh              # SMCA without beta: h * (1 + gamma)
 RUN=smoke TRAIN_ARGS="--max_steps 20 --val_count 8 --val_every 10 --save_every 10 --log_every 2" sbatch cluster/onestep_train.sh
 ```
 

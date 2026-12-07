@@ -5,7 +5,8 @@ Modes:
   --mode branches   FreqOrtho-SR stays frozen (both LoRAs active, as at inference) and only the SAM 2 branches are
                     trained: SICA and the spatial SMCA after each transformer of the UNet, behind zero-initialized
                     convs (segesr/onestep/sam_branches.py), so the model starts exactly as FreqOrtho-SR.
-                    --no_image / --no_mask leave out one of the two.
+                    --no_image / --no_mask leave out one of the two; --mask_min_channels keeps the SMCA on the
+                    coarse blocks only, --no_mask_beta leaves out its beta.
   --mode lora       No branches: the semantic LoRA of FreqOrtho-SR is trained, as in its semantic phase. With the
                     SAM 2 loss this uses SAM 2 in training only, so it is not needed at inference.
 
@@ -55,7 +56,7 @@ SEM_ADAPTERS = ["default_encoder_sem", "default_decoder_sem", "default_others_se
 ALL_ADAPTERS = ["default_encoder_pix", "default_decoder_pix", "default_others_pix"] + SEM_ADAPTERS
 
 # Arguments that must not change when a run is resumed
-FIXED_ARGS = ["mode", "no_image", "no_mask", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "zero_init_lr", "warmup_steps",
+FIXED_ARGS = ["mode", "no_image", "no_mask", "mask_min_channels", "no_mask_beta", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "zero_init_lr", "warmup_steps",
               "lambda_l2", "lambda_lpips", "lambda_csd", "lambda_sam", "cfg_csd", "min_dm_step_ratio",
               "max_dm_step_ratio", "null_text_ratio", "val_count", "seed", "sam_model_size"]
 
@@ -65,6 +66,10 @@ def parse_args(argv=None):
     p.add_argument("--mode", choices=["branches", "lora"], default="branches")
     p.add_argument("--no_image", action="store_true", help="Branches without SICA.")
     p.add_argument("--no_mask", action="store_true", help="Branches without the spatial SMCA.")
+    p.add_argument("--mask_min_channels", type=int, default=0,
+                   help="The SMCA only on the transformers with at least this many channels (1280: the 6 coarse blocks "
+                        "of SD 2.1, at 1/4 and 1/8 of the latent resolution); 0 puts it on all of them.")
+    p.add_argument("--no_mask_beta", action="store_true", help="SMCA without beta: the masks only rescale the features.")
     p.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
     p.add_argument("--init_weights", default="preset/models/freqortho/freqortho_sr.pkl")
     p.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
@@ -99,6 +104,10 @@ def parse_args(argv=None):
     args = p.parse_args(argv)
     if args.mode == "lora" and (args.no_image or args.no_mask):
         p.error("--no_image and --no_mask are options of --mode branches.")
+    if args.no_mask and (args.mask_min_channels or args.no_mask_beta):
+        p.error("--mask_min_channels and --no_mask_beta change the SMCA, which --no_mask leaves out.")
+    if args.mode == "lora" and (args.mask_min_channels or args.no_mask_beta):
+        p.error("--mask_min_channels and --no_mask_beta are options of --mode branches.")
     if args.no_image and args.no_mask:
         p.error("--no_image and --no_mask together leave no branch: use --mode lora.")
     return args
@@ -211,7 +220,8 @@ def build_models(args, device):
 
     branches = None
     if args.mode == "branches":
-        branches = SamBranches(model.unet, use_image=not args.no_image, use_mask=not args.no_mask).to(device)
+        branches = SamBranches(model.unet, use_image=not args.no_image, use_mask=not args.no_mask,
+                               mask_min_channels=args.mask_min_channels, mask_beta=not args.no_mask_beta).to(device)
         branches.attach(model.unet)
         trainable = list(branches.parameters())
     else:
@@ -401,7 +411,8 @@ def main(argv=None):
     train_names, val_names = names[:-args.val_count], names[-args.val_count:]
     dataset = PairedSet(args.data_dir, train_names, flip=True)
     val_set = PairedSet(args.data_dir, val_names)
-    print(f"Mode {args.mode} (image: {not args.no_image}, mask: {not args.no_mask}); {len(train_names)} training "
+    print(f"Mode {args.mode} (image: {not args.no_image}, mask: {not args.no_mask}, mask min channels: "
+          f"{args.mask_min_channels}, mask beta: {not args.no_mask_beta}); {len(train_names)} training "
           f"images, {len(val_names)} validation images; {sum(p.numel() for p in trainable):,} trainable parameters",
           flush=True)
 

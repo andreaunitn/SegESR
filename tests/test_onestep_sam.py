@@ -300,3 +300,64 @@ def test_disabling_a_branch_at_inference():
         assert torch.equal(run(unet, branches, img, seg), image_only)
     with pytest.raises(SystemExit):
         disable_branches(branches, ["image"])   # nothing left
+
+def test_mask_modulation_on_the_coarse_blocks_only(tmp_path):
+    unet = make_unet().eval()
+    branches = SamBranches(unet, use_image=False, mask_min_channels=64)
+    # The tiny UNet has transformers with 32 channels (down, up) and 64 (mid): only the mid one gets the SMCA
+    channels = [dict(unet.named_modules())[name].config.in_channels for name in branches.targets]
+    assert branches.mask_blocks == [i for i, c in enumerate(channels) if c == 64] and len(branches.mask_blocks) == 1
+    assert all(isinstance(m, torch.nn.Identity) == (i not in branches.mask_blocks)
+               for i, m in enumerate(branches.mask_modulations))
+    with pytest.raises(ValueError):
+        SamBranches(unet, mask_min_channels=128)
+
+    img, seg = sam_inputs()
+    with torch.no_grad():
+        base = run(unet)
+        branches.attach(unet)
+        assert torch.equal(run(unet, branches, img, seg), base)   # starts as the base model
+        for p in branches.parameters():
+            p.add_(torch.randn_like(p) * 0.01)
+        trained = run(unet, branches, img, seg)
+        assert not torch.equal(trained, base)
+        branches.detach()
+    path = tmp_path / "sam_branches.pt"
+    save_branches(branches, path)
+    loaded = load_branches(path, unet)
+    assert loaded.config() == branches.config() and loaded.mask_blocks == branches.mask_blocks
+    loaded.attach(unet)
+    with torch.no_grad():
+        assert torch.equal(run(unet, loaded, img, seg), trained)
+
+def test_mask_modulation_without_beta():
+    unet = make_unet().eval()
+    branches = SamBranches(unet, use_image=False, mask_beta=False)
+    assert all(m.to_beta is None for m in branches.mask_modulations)
+    img, seg = sam_inputs()
+    with torch.no_grad():
+        base = run(unet)
+        branches.attach(unet)
+        assert torch.equal(run(unet, branches, img, seg), base)
+        for m in branches.mask_modulations:
+            torch.nn.init.normal_(m.to_gamma.weight, std=0.01)
+        assert not torch.equal(run(unet, branches, img, seg), base)
+
+def test_checkpoints_saved_before_the_mask_options_load(tmp_path):
+    unet = make_unet().eval()
+    branches = SamBranches(unet)
+    config = branches.config()
+    del config["mask_min_channels"], config["mask_beta"]
+    path = tmp_path / "old.pt"
+    torch.save({"config": config, "state_dict": branches.state_dict()}, path)
+    loaded = load_branches(path, unet)
+    assert loaded.mask_blocks == list(range(len(loaded.targets))) and loaded.mask_beta
+
+def test_mask_options_need_the_mask_branch(tmp_path):
+    from train import parse_args
+
+    for flags in (["--no_mask", "--no_mask_beta"], ["--no_mask", "--mask_min_channels", "1280"], ["--mode", "lora", "--no_mask_beta"]):
+        with pytest.raises(SystemExit):
+            parse_args(["--output_dir", str(tmp_path)] + flags)
+    args = parse_args(["--output_dir", str(tmp_path), "--mask_min_channels", "1280", "--no_mask_beta"])
+    assert args.mask_min_channels == 1280 and args.no_mask_beta
