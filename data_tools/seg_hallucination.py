@@ -191,6 +191,7 @@ def main(argv=None):
         else:
             names.append(name)
 
+    print(f"## seghall {args.dataset}: {' '.join(names)}", flush=True)
     per_image = {name: [{"image": image} for image in images] for name in names}
     for kind in args.segmenters:
         segmenter = (Sam2Segmenter(args.device, args.points_per_side) if kind == "sam2"
@@ -201,7 +202,7 @@ def main(argv=None):
             for name in names:
                 sr = segmenter(load_rgb(Path(args.output_root) / name / args.dataset / args.sample / image))
                 per_image[name][i].update(segmenter.metrics(gt, sr, iou_threshold=args.iou, min_area=args.min_area))
-            if (i + 1) % 25 == 0:
+            if (i + 1) % 10 == 0 or i + 1 == len(images):
                 print(f"{kind}: {i + 1}/{len(images)}", flush=True)
         del segmenter
 

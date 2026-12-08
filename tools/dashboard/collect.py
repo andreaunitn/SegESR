@@ -274,7 +274,8 @@ def onestep_runs(all_jobs):
 
 
 def evaluations():
-    """metrics/<dataset>/results_<model>.json -> {dataset: {model: {metric: value}}}, plus file times."""
+    """metrics/<dataset>/results_<model>.json and seghall_<model>.json (data_tools/seg_hallucination.py) ->
+    {dataset: {model: {metric: value}}}, plus file times."""
     result, mtimes = {}, {}
     if not os.path.isdir("metrics"):
         return {"results": result, "mtimes": mtimes}
@@ -283,9 +284,10 @@ def evaluations():
         if not os.path.isdir(folder):
             continue
         for name in sorted(os.listdir(folder)):
-            if not (name.startswith("results_") and name.endswith(".json")):
+            prefix = next((p for p in ("results_", "seghall_") if name.startswith(p)), None)
+            if prefix is None or not name.endswith(".json"):
                 continue
-            model = name[len("results_"):-len(".json")]
+            model = name[len(prefix):-len(".json")]
             path = os.path.join(folder, name)
             try:
                 with open(path) as f:
@@ -297,7 +299,7 @@ def evaluations():
             for pair in pairs:
                 if isinstance(pair, (list, tuple)) and len(pair) == 2 and isinstance(pair[1], (int, float)):
                     values[str(pair[0]).lower()] = pair[1]
-            result.setdefault(dataset, {})[model] = values
+            result.setdefault(dataset, {}).setdefault(model, {}).update(values)
             mtimes[model] = max(mtimes.get(model, 0), os.path.getmtime(path))
     return {"results": result, "mtimes": mtimes}
 
@@ -441,6 +443,74 @@ def onestep_testing_runs(all_jobs):
             for r in runs.values()]
 
 
+SEGHALL_HEAD_RE = re.compile(r"^## seghall (\S+): (.+)$", re.M)
+SEGHALL_PROGRESS_RE = re.compile(r"^(sam2|m2f): (\d+)/(\d+)", re.M)
+SEGHALL_DONE_RE = re.compile(r"^(\S+) on (\S+) \(\d+ images\):", re.M)
+
+
+def seconds(elapsed):
+    """Slurm elapsed time ([D-]HH:MM:SS or MM:SS) in seconds."""
+    days, _, clock_text = (elapsed or "").rpartition("-")
+    parts = [int(x) for x in clock_text.split(":") if x.isdigit()]
+    total = 0
+    for part in parts:
+        total = total * 60 + part
+    return total + (int(days) * 86400 if days.isdigit() else 0)
+
+
+def seghall_runs(all_jobs):
+    """Jobs of cluster/seg_hallucination.sh (data_tools/seg_hallucination.py), one row per dataset (the latest job
+    wins). The script prints "## seghall <dataset>: <models>", then "<segmenter>: i/N", then "<model> on <dataset>".
+    Logs written before the header line existed give the dataset from the number of images."""
+    by_count = {}
+    for dataset in ("RealSR", "DRealSR", "DIV2K"):
+        try:
+            by_count[len(os.listdir(os.path.join("preset/datasets/test_datasets", dataset, "test_HR")))] = dataset
+        except OSError:
+            pass
+    rows = {}
+    for job in sorted(all_jobs, key=lambda j: int(re.sub(r"\D.*", "", j["jobid"]) or 0)):
+        script, _ = submit_args(job)
+        if script != "cluster/seg_hallucination.sh":
+            continue
+        text = read_tail(job["log"], 256 * 1024) if job["state"] != "PENDING" else ""
+        heads, progress = SEGHALL_HEAD_RE.findall(text), SEGHALL_PROGRESS_RE.findall(text)
+        finished = SEGHALL_DONE_RE.findall(text)
+        if heads:
+            dataset, models = heads[-1][0], heads[-1][1].split()
+        elif finished:
+            dataset, models = finished[-1][1], [m for m, d in finished if d == finished[-1][1]]
+        else:
+            dataset, models = (by_count.get(int(progress[-1][2]), "—") if progress else "—"), []
+        if dataset == "—" and job["state"] not in ("RUNNING", "PENDING"):
+            continue   # stopped before its first progress line
+        row = {"jobid": job["jobid"], "dataset": dataset, "model": None, "kind": "seghall", "models": models,
+               "state": job["state"], "elapsed": job.get("elapsed"), "phase": None, "done": None, "total": None,
+               "sec_per_item": None}
+        if job["state"] == "COMPLETED":
+            row["phase"] = "done"
+        elif job["state"] == "PENDING":
+            row["phase"] = "queued"
+        elif job["state"] != "RUNNING":
+            row["phase"] = "stopped"
+        elif progress:
+            kind, done, total = progress[-1]
+            row.update(phase=kind, done=int(done), total=int(total))
+            if kind == "sam2" and int(done):
+                row["sec_per_item"] = seconds(job.get("elapsed")) / int(done)
+        else:
+            row["phase"] = "loading"
+        row["metrics"] = bool(models) and all(
+            os.path.exists(os.path.join("metrics", dataset, f"seghall_{m}.json")) for m in models)
+        rows[dataset] = row
+    if not rows:
+        return []
+    states = [r["state"] for r in rows.values()]
+    return [{"name": "Metrica allucinazioni", "rows": list(rows.values()),
+             "state": "RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states else "COMPLETED",
+             "last_jobid": max(int(re.sub(r"\D.*", "", r["jobid"]) or 0) for r in rows.values())}]
+
+
 def errors(all_jobs):
     """Traceback of the failed jobs and of the running ones (a crash before the job ends). Cancelled jobs are
     left out: they were stopped on purpose."""
@@ -492,7 +562,7 @@ def main():
                   reverse=True)
     print(json.dumps({
         "time": time.time(), "host": os.uname().nodename, "jobs": all_jobs, "runs": runs,
-        "evaluations": evaluations(), "tests": sorted(testing_runs(all_jobs) + onestep_testing_runs(all_jobs), key=lambda r: r["last_jobid"], reverse=True), "errors": errors(all_jobs),
+        "evaluations": evaluations(), "tests": sorted(testing_runs(all_jobs) + onestep_testing_runs(all_jobs) + seghall_runs(all_jobs), key=lambda r: r["last_jobid"], reverse=True), "errors": errors(all_jobs),
     }))
 
 

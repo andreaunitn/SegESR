@@ -114,6 +114,10 @@ const METRICS = [
   ["psnr", "PSNR", 1, 2], ["ssim", "SSIM", 1, 4], ["lpips", "LPIPS", -1, 4], ["dists", "DISTS", -1, 4],
   ["fid", "FID", -1, 2], ["niqe", "NIQE", -1, 4], ["maniqa", "MANIQA", 1, 4], ["musiq", "MUSIQ", 1, 2],
   ["clipiqa", "CLIPIQA", 1, 4],
+  // data_tools/seg_hallucination.py
+  ["invented_area", "Area inventata", -1, 4], ["lost_area", "Area persa", -1, 4], ["seg_f", "Segmenti F", 1, 4],
+  ["seg_precision", "Segmenti precision", 1, 4], ["seg_recall", "Segmenti recall", 1, 4], ["covering", "Covering", 1, 4],
+  ["sem_acc", "Classi uguali", 1, 4], ["sem_miou", "Classi mIoU", 1, 4],
 ];
 const DATASETS = ["DIV2K", "RealSR", "DRealSR", "RealLR200"];
 const ACTIVE = new Set(["RUNNING", "PENDING"]);
@@ -224,7 +228,8 @@ const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-150
 const isOurModel = m => (m === "seesr" || m.startsWith("segesr") || m === "freqortho" || m.startsWith("freqortho_sam"))
   && !HIDDEN_MODELS.has(m);
 
-const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto" };
+const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto",
+  sam2: "SAM 2", m2f: "Mask2Former", loading: "Avvio" };
 const endTime = seconds => new Date(Date.now() + seconds * 1000).toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 const duration = seconds => { const m = Math.round(seconds / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 
@@ -233,13 +238,14 @@ const checkpointOf = row => ((row.model || "").match(/checkpoint-\d+/) || [""])[
 function testRow(row, showCheckpoint) {
   const checkpoint = showCheckpoint && checkpointOf(row);
   const pct = row.total ? Math.min(100, 100 * row.done / row.total) : 0;
-  const active = row.phase === "generation" || row.phase === "metrics";
+  const active = ["generation", "metrics", "sam2", "m2f"].includes(row.phase);
   const left = active && row.sec_per_item ? (row.total - row.done) * row.sec_per_item : null;
   let detail = PHASES[row.phase] || "—";
   if (active) detail += ` ${row.done.toLocaleString("it-IT")} / ${(row.total || 0).toLocaleString("it-IT")}`
     + (row.sec_per_item ? ` · ${row.sec_per_item.toFixed(1)} s/img` : "")
     + (left !== null ? ` · fine fase ≈ ${endTime(left)} (${duration(left)})` : "");
   else if (row.phase === "done") detail += row.metrics ? " · metriche salvate" : "";
+  if (row.models && row.models.length) detail += ` · ${row.models.join(", ")}`;
   return `<div class="test-row">
     <div class="test-head"><b>${esc(row.dataset)}</b> ${badge(row.state)} ${checkpoint ? `<span class="muted">${esc(checkpoint)}</span>` : ""}</div>
     ${active ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
@@ -261,7 +267,7 @@ function testCard(t) {
 
 function renderTesting(allTests) {
   // Same models as the Valutazioni section; rows of a job not started yet have no model
-  const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.model ? isOurModel(r.model) : ACTIVE.has(r.state)) }))
+  const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.kind === "seghall" || (r.model ? isOurModel(r.model) : ACTIVE.has(r.state))) }))
     .filter(t => t.rows.length);
   const active = tests.filter(t => ACTIVE.has(t.state));
   const done = tests.filter(t => !ACTIVE.has(t.state));
