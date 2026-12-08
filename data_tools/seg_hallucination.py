@@ -34,9 +34,16 @@ Usage (one-step environment, GPU):
 import argparse
 import json
 import os
+import sys
 from pathlib import Path
 
 import numpy as np
+
+# Make `segesr` and the vendored packages importable without installation
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+for _path in (PROJECT_ROOT, PROJECT_ROOT / "third_party"):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
 
 M2F_REPO = "facebook/mask2former-swin-large-ade-semantic"
 
