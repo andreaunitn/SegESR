@@ -88,6 +88,12 @@ resume with another code revision).
     SAM 2 inputs of the test sets (computed once): preset/datasets/sam_cache/<dataset>/
 
 
+    Hallucination metrics (SAM 2 segments + Mask2Former classes of SR vs GT; GT maps cached in preset/datasets/seg_cache/):
+    sbatch cluster/seg_hallucination.sh                                              # default models, RealSR DRealSR
+    NAMES="freqortho freqortho_sam_full" DATASETS=DIV2K LIMIT=500 sbatch cluster/seg_hallucination.sh
+    Metrics:  metrics/<dataset>/seghall_<name>.json  (results_table.py --prefix seghall)
+
+
 6. RESULTS
 ----------
 [CLUSTER]
