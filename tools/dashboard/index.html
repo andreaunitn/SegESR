@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,300..900&display=swap" rel="stylesheet">
 <title>SegESR Monitor</title>
 <style>
 :root {
@@ -87,6 +87,9 @@ table.metrics th { color: var(--text); font-weight: 600; border-bottom: 1px soli
 table.metrics td { border-bottom: none; }
 table.metrics tr.dataset td { border-top: 1px solid var(--text); border-bottom: none; padding-top: 12px;
   font-variant: small-caps; letter-spacing: 0.04em; }
+/* Normal values light and the best one heavy, so that the bold stands out as in a printed table */
+table.metrics td .v { font-weight: 350; }
+table.metrics td.best .v { font-weight: 800; }
 table.metrics td.second .v { text-decoration: underline; text-underline-offset: 3px; }
 table.metrics td.best .delta, table.metrics td.second .delta { text-decoration: none; }
 .legend { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
