@@ -75,9 +75,17 @@ table.val td, table.val th { padding: 1px 6px; }
 details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 .models { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; font-size: 15px; }
 .models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
-table.metrics { width: auto; }
+/* Results table in the style of a paper (booktabs): rules above, below and between the datasets, no cell lines;
+   best value in bold, second best underlined */
+table.metrics { width: auto; border-top: 2px solid var(--text); border-bottom: 2px solid var(--text); }
+table.metrics th { color: var(--text); font-weight: 600; border-bottom: 1px solid var(--text); }
+table.metrics td { border-bottom: none; }
+table.metrics tr.dataset td { border-top: 1px solid var(--text); border-bottom: none; padding-top: 12px;
+  font-variant: small-caps; letter-spacing: 0.04em; font-size: 15px; }
+table.metrics td.second { text-decoration: underline; text-underline-offset: 3px; }
+.legend { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
 table.metrics td.num, table.metrics th.num { min-width: 90px; }
-td.best { background: var(--best); font-weight: 700; }
+td.best { font-weight: 700; }
 .delta { display: block; font-size: 12px; font-weight: 400; }
 .delta.up { color: var(--up); } .delta.down { color: var(--down); } .delta.same { color: var(--muted); }
 tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid var(--border); }
@@ -302,6 +310,9 @@ function renderEval(evaluations) {
       const values = chosen.map(m => results[d][m]?.[key]).map(v => v === undefined ? v : Number(Number(v).toFixed(digits)));
       const valid = values.filter(v => v !== undefined);
       const best = valid.length > 1 ? (dir > 0 ? Math.max(...valid) : Math.min(...valid)) : null;
+      // Second best (underlined), only with three models or more, as in papers
+      const ranked = [...new Set(valid)].sort((a, b) => dir > 0 ? b - a : a - b);
+      const second = valid.length > 2 && ranked.length > 1 ? ranked[1] : null;
       // Difference from the baseline (freqortho, when it is shown and has the metric): green better, red worse
       const base = chosen.includes(BASELINE) ? values[chosen.indexOf(BASELINE)] : undefined;
       const delta = (m, v) => {
@@ -310,11 +321,12 @@ function renderEval(evaluations) {
         const cls = d === 0 ? "same" : (d * dir > 0 ? "up" : "down");
         return `<span class="delta ${cls}">${d === 0 ? "=" : (d > 0 ? "+" : "") + d.toFixed(digits)}</span>`;
       };
-      rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map((v, i) => `<td class="num ${v !== undefined && v === best ? "best" : ""}">${fmt(v, digits)}${delta(chosen[i], v)}</td>`).join("")}</tr>`;
+      rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map((v, i) => `<td class="num ${v !== undefined && v === best ? "best" : v !== undefined && v === second ? "second" : ""}">${fmt(v, digits)}${delta(chosen[i], v)}</td>`).join("")}</tr>`;
     }
   }
   body("eval").innerHTML = `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
-    + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>` : `<p class="muted">Seleziona almeno un modello.</p>`);
+    + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>`
+      + `<p class="legend"><b>grassetto</b>: migliore · <u>sottolineato</u>: secondo · sotto ogni valore la differenza da ${esc(BASELINE)}</p>` : `<p class="muted">Seleziona almeno un modello.</p>`);
 }
 
 function renderErrors(errors) {
