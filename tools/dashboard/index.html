@@ -297,7 +297,8 @@ function renderEval(evaluations) {
     if (!metrics.length) continue;
     rows += `<tr class="dataset"><td colspan="${chosen.length + 1}">${esc(d)}</td></tr>`;
     for (const [key, label, dir, digits] of metrics) {
-      const values = chosen.map(m => results[d][m]?.[key]);
+      // Compared at the shown precision, so that values that look the same are all marked as best
+      const values = chosen.map(m => results[d][m]?.[key]).map(v => v === undefined ? v : Number(Number(v).toFixed(digits)));
       const valid = values.filter(v => v !== undefined);
       const best = valid.length > 1 ? (dir > 0 ? Math.max(...valid) : Math.min(...valid)) : null;
       rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map(v => `<td class="num ${v !== undefined && v === best ? "best" : ""}">${fmt(v, digits)}</td>`).join("")}</tr>`;
