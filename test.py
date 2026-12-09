@@ -45,6 +45,9 @@ def build_model(args):
             self.sam_inputs = None
 
         def _run(self, latents, prompt_embeds, default, region=None):
+            if getattr(self.branches, "kind", None) == "guide":   # sam_inputs holds the LR feature pyramid
+                with self.branches.condition(self.sam_inputs, region):
+                    return PiSASR_eval._predict_no_tiling(self, latents, prompt_embeds, default)
             img, mask_map = self.sam_inputs
             with self.branches.condition(img, mask_map, region):
                 return PiSASR_eval._predict_no_tiling(self, latents, prompt_embeds, default)
@@ -75,6 +78,8 @@ def build_model(args):
 def disable_branches(branches, names):
     """Turns off trained branches at inference ("image": SICA, "mask": the spatial SMCA), to see what each one does."""
 
+    if names and getattr(branches, "kind", None) == "guide":
+        raise SystemExit("--disable_branch is for the SAM 2 branches.")
     for name in names or []:
         if not getattr(branches, f"use_{name}"):
             raise SystemExit(f"The checkpoint has no {name} branch.")
@@ -151,9 +156,12 @@ def main(argv=None):
         if os.path.exists(out_path):
             continue
         image, original_size = preprocess(name, args.process_size, args.upscale)
-        model.sam_inputs = sam_inputs(image, name, args.sam_cache, generator, model.device, torch.float32)
         with torch.no_grad():
             c_t = TF.to_tensor(image).unsqueeze(0).to(model.device) * 2 - 1
+            if getattr(model.branches, "kind", None) == "guide":   # the LR guidance branch: no SAM 2 inputs
+                model.sam_inputs = model.branches.encode(c_t)
+            else:
+                model.sam_inputs = sam_inputs(image, name, args.sam_cache, generator, model.device, torch.float32)
             seconds, output = model(args.default, c_t, prompt="")
         output = transforms.ToPILImage()(torch.clip(output * 0.5 + 0.5, 0, 1)[0].float().cpu())
         if args.align_method == "adain":

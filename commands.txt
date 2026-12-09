@@ -68,6 +68,7 @@ resume with another code revision).
     RUN=zero_lr5e5 TRAIN_ARGS="--zero_init_lr 5e-5 --warmup_steps 250" sbatch cluster/onestep_train.sh   # faster zero convs
     RUN=mask_coarse TRAIN_ARGS="--mask_min_channels 1280" sbatch cluster/onestep_train.sh     # SMCA on the 6 coarse blocks only
     RUN=mask_nobeta TRAIN_ARGS="--no_mask_beta" sbatch cluster/onestep_train.sh              # SMCA without beta: h * (1 + gamma)
+    RUN=lr_guide TRAIN_ARGS="--mode guide --lambda_sam 0 --no-gradient_checkpointing" sbatch cluster/onestep_train.sh   # LR guidance branch (GuideSR-like), no SAM
 
     Progress: preset/train_output/freqortho_sam/<run>/log.jsonl (losses) and val.jsonl (held-out PSNR / LPIPS)
         tail -3 preset/train_output/freqortho_sam/full/val.jsonl

@@ -250,10 +250,18 @@ def save_branches(branches, path):
     torch.save({"config": branches.config(), "state_dict": {k: v.detach().cpu() for k, v in branches.state_dict().items()}}, path)
 
 def load_branches(path, unet, map_location="cpu"):
-    """Builds the branches saved in `path` for `unet` and loads their weights (not attached)."""
+    """Builds the branches saved in `path` for `unet` (SamBranches, or a GuideBranch) and loads their weights (not
+    attached)."""
 
     saved = torch.load(path, map_location=map_location, weights_only=True)
     config = saved["config"]
+    if config.get("kind") == "guide":   # the LR guidance branch (segesr/onestep/guide_branch.py)
+        from segesr.onestep.guide_branch import GuideBranch
+        branches = GuideBranch(unet, width=config["width"], blocks=config["blocks"])
+        if branches.targets != config["targets"]:
+            raise ValueError(f"{path} was saved for a UNet with a different structure.")
+        branches.load_state_dict(saved["state_dict"])
+        return branches
     # Checkpoints saved before mask_min_channels and mask_beta have the SMCA on every block, with beta
     branches = SamBranches(unet, use_image=config["use_image"], use_mask=config["use_mask"],
                            mask_min_channels=config.get("mask_min_channels", 0), mask_beta=config.get("mask_beta", True))

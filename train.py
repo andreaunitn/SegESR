@@ -63,7 +63,9 @@ FIXED_ARGS = ["mode", "no_image", "no_mask", "mask_min_channels", "no_mask_beta"
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--output_dir", required=True)
-    p.add_argument("--mode", choices=["branches", "lora"], default="branches")
+    p.add_argument("--mode", choices=["branches", "lora", "guide"], default="branches",
+                   help="branches: the SAM 2 branches; lora: the semantic LoRA; guide: the LR guidance branch "
+                        "(segesr/onestep/guide_branch.py, needs --no-gradient_checkpointing).")
     p.add_argument("--no_image", action="store_true", help="Branches without SICA.")
     p.add_argument("--no_mask", action="store_true", help="Branches without the spatial SMCA.")
     p.add_argument("--mask_min_channels", type=int, default=0,
@@ -102,14 +104,16 @@ def parse_args(argv=None):
     p.add_argument("--num_workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=123)
     args = p.parse_args(argv)
-    if args.mode == "lora" and (args.no_image or args.no_mask):
+    if args.mode != "branches" and (args.no_image or args.no_mask):
         p.error("--no_image and --no_mask are options of --mode branches.")
     if args.no_mask and (args.mask_min_channels or args.no_mask_beta):
         p.error("--mask_min_channels and --no_mask_beta change the SMCA, which --no_mask leaves out.")
-    if args.mode == "lora" and (args.mask_min_channels or args.no_mask_beta):
+    if args.mode != "branches" and (args.mask_min_channels or args.no_mask_beta):
         p.error("--mask_min_channels and --no_mask_beta are options of --mode branches.")
     if args.no_image and args.no_mask:
         p.error("--no_image and --no_mask together leave no branch: use --mode lora.")
+    if args.mode == "guide" and args.gradient_checkpointing:
+        p.error("--mode guide needs --no-gradient_checkpointing: its features are computed outside the UNet blocks.")
     return args
 
 # ---------------------------------------------------------------- data
@@ -196,6 +200,7 @@ def build_models(args, device):
     sys.path.insert(0, str(FREQORTHO_DIR))   # pisasr.py puts its vendored peft first on the path itself
     from pisasr import CSDLoss, PiSASR
     import lpips
+    from segesr.onestep.guide_branch import GuideBranch
     from segesr.onestep.sam_branches import SamBranches
     from segesr.onestep.sam2_inputs import load_encoder
 
@@ -224,6 +229,10 @@ def build_models(args, device):
                                mask_min_channels=args.mask_min_channels, mask_beta=not args.no_mask_beta).to(device)
         branches.attach(model.unet)
         trainable = list(branches.parameters())
+    elif args.mode == "guide":
+        branches = GuideBranch(model.unet).to(device)
+        branches.attach(model.unet)
+        trainable = list(branches.parameters())
     else:
         for n, p in model.unet.named_parameters():
             if "lora" in n and "sem" in n:
@@ -245,6 +254,9 @@ def forward(model, ns, branches, batch, prompts, device):
     text = {"prompt": prompts, "neg_prompt": [NEG_PROMPT] * len(prompts), "null_prompt": [""] * len(prompts)}
     if branches is None:
         out = model(lq, gt, batch=text, args=ns)
+    elif getattr(branches, "kind", None) == "guide":
+        with branches.condition(branches.encode(lq)):
+            out = model(lq, gt, batch=text, args=ns)
     else:
         with branches.condition(batch["sam_img"].to(device), batch["sam_seg"].to(device)):
             out = model(lq, gt, batch=text, args=ns)
@@ -339,9 +351,10 @@ def parameter_groups(branches, trainable, args):
             if group["params"]]
 
 def is_zero_init(name):
-    """Parameters of the branches that start at zero: the ZeroConv after SICA, the gamma and beta convs of the SMCA."""
+    """Parameters of the branches that start at zero: the ZeroConv after SICA, the gamma and beta convs of the SMCA,
+    the output projections of the LR guidance branch."""
 
-    return name.startswith("image_out.") or ".to_gamma." in name or ".to_beta." in name
+    return name.startswith(("image_out.", "guide_out.")) or ".to_gamma." in name or ".to_beta." in name
 
 def save_checkpoint(out, model, branches, step):
     if branches is not None:
@@ -412,7 +425,7 @@ def main(argv=None):
     dataset = PairedSet(args.data_dir, train_names, flip=True)
     val_set = PairedSet(args.data_dir, val_names)
     print(f"Mode {args.mode} (image: {not args.no_image}, mask: {not args.no_mask}, mask min channels: "
-          f"{args.mask_min_channels}, mask beta: {not args.no_mask_beta}); {len(train_names)} training "
+          f"{args.mask_min_channels}, mask beta: {not args.no_mask_beta}, lambda_sam: {args.lambda_sam}); {len(train_names)} training "
           f"images, {len(val_names)} validation images; {sum(p.numel() for p in trainable):,} trainable parameters",
           flush=True)
 
@@ -449,7 +462,9 @@ def main(argv=None):
             rec = {"step": step, **{k: v / n_sums for k, v in sums.items()}, "grad_norm": grad_norm,
                    "sec_per_step": (time.time() - t_log) / args.log_every,
                    "peak_mem_gb": torch.cuda.max_memory_allocated() / 2 ** 30}
-            if branches is not None:   # how far the zero-initialized convs have moved
+            if getattr(branches, "kind", None) == "guide":   # how far the zero-initialized convs have moved
+                rec["guide_out_abs"] = sum(c.weight.abs().mean().item() for c in branches.guide_out) / len(branches.guide_out)
+            elif branches is not None:
                 rec["image_out_abs"] = (sum(c.weight.abs().mean().item() for c in branches.image_out) / len(branches.image_out)) if branches.use_image else None
                 modulations = [branches.mask_modulations[i] for i in branches.mask_blocks]   # blocks with the SMCA
                 rec["mask_gamma_abs"] = (sum(m.to_gamma.weight.abs().mean().item() for m in modulations) / len(modulations)) if modulations else None

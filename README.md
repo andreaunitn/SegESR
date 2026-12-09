@@ -86,6 +86,7 @@ RUN=samloss_lora TRAIN_ARGS="--mode lora" sbatch cluster/onestep_train.sh       
 RUN=zero_lr5e5 TRAIN_ARGS="--zero_init_lr 5e-5 --warmup_steps 250" sbatch cluster/onestep_train.sh   # faster zero convs
 RUN=mask_coarse TRAIN_ARGS="--mask_min_channels 1280" sbatch cluster/onestep_train.sh     # SMCA on the 6 coarse blocks only
 RUN=mask_nobeta TRAIN_ARGS="--no_mask_beta" sbatch cluster/onestep_train.sh              # SMCA without beta: h * (1 + gamma)
+RUN=lr_guide TRAIN_ARGS="--mode guide --lambda_sam 0 --no-gradient_checkpointing" sbatch cluster/onestep_train.sh   # LR guidance branch (GuideSR-like), no SAM
 RUN=smoke TRAIN_ARGS="--max_steps 20 --val_count 8 --val_every 10 --save_every 10 --log_every 2" sbatch cluster/onestep_train.sh
 ```
 
