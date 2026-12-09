@@ -274,8 +274,7 @@ def onestep_runs(all_jobs):
 
 
 def evaluations():
-    """metrics/<dataset>/results_<model>.json and seghall_<model>.json (data_tools/seg_hallucination.py) ->
-    {dataset: {model: {metric: value}}}, plus file times."""
+    """metrics/<dataset>/results_<model>.json -> {dataset: {model: {metric: value}}}, plus file times."""
     result, mtimes = {}, {}
     if not os.path.isdir("metrics"):
         return {"results": result, "mtimes": mtimes}
@@ -284,7 +283,7 @@ def evaluations():
         if not os.path.isdir(folder):
             continue
         for name in sorted(os.listdir(folder)):
-            prefix = next((p for p in ("results_", "seghall_") if name.startswith(p)), None)
+            prefix = "results_" if name.startswith("results_") else None
             if prefix is None or not name.endswith(".json"):
                 continue
             model = name[len(prefix):-len(".json")]

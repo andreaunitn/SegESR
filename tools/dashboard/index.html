@@ -118,10 +118,6 @@ const METRICS = [
   ["psnr", "PSNR", 1, 2], ["ssim", "SSIM", 1, 4], ["lpips", "LPIPS", -1, 4], ["dists", "DISTS", -1, 4],
   ["fid", "FID", -1, 2], ["niqe", "NIQE", -1, 4], ["maniqa", "MANIQA", 1, 4], ["musiq", "MUSIQ", 1, 2],
   ["clipiqa", "CLIPIQA", 1, 4],
-  // data_tools/seg_hallucination.py
-  ["invented_area", "Area inventata", -1, 4], ["lost_area", "Area persa", -1, 4], ["seg_f", "Segmenti F", 1, 4],
-  ["seg_precision", "Segmenti precision", 1, 4], ["seg_recall", "Segmenti recall", 1, 4], ["covering", "Covering", 1, 4],
-  ["sem_acc", "Classi uguali", 1, 4], ["sem_miou", "Classi mIoU", 1, 4],
 ];
 const DATASETS = ["DIV2K", "RealSR", "DRealSR", "RealLR200"];
 const BASELINE = "freqortho";   // the deltas of the Valutazioni table are against it
