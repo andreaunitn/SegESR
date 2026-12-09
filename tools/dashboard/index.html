@@ -9,12 +9,14 @@
   --bg: #f6f7f9; --panel: #ffffff; --border: #dfe3e8; --text: #1c2127; --muted: #66707c;
   --accent: #2f6fdf; --run: #1f8a4c; --pend: #b7791f; --fail: #c53030; --done: #66707c;
   --best: #e6f4ea; --bar: #e8ecf1;
+  --up: #1a7f37; --down: #c62828;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #111418; --panel: #191d22; --border: #2c323a; --text: #e3e7ec; --muted: #8b95a1;
     --accent: #6ea0ff; --run: #4cc38a; --pend: #e0a84e; --fail: #f07070; --done: #8b95a1;
     --best: #1d3a2a; --bar: #262c34;
+    --up: #4ccb72; --down: #ff7b72;
   }
 }
 * { box-sizing: border-box; }
@@ -76,6 +78,8 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 table.metrics { width: auto; }
 table.metrics td.num, table.metrics th.num { min-width: 90px; }
 td.best { background: var(--best); font-weight: 700; }
+.delta { display: block; font-size: 12px; font-weight: 400; }
+.delta.up { color: var(--up); } .delta.down { color: var(--down); } .delta.same { color: var(--muted); }
 tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid var(--border); }
 .disk-bar { height: 14px; background: var(--bar); border-radius: 7px; overflow: hidden; margin: 6px 0 10px; }
 .disk-bar > div { height: 100%; }
@@ -120,6 +124,7 @@ const METRICS = [
   ["sem_acc", "Classi uguali", 1, 4], ["sem_miou", "Classi mIoU", 1, 4],
 ];
 const DATASETS = ["DIV2K", "RealSR", "DRealSR", "RealLR200"];
+const BASELINE = "freqortho";   // the deltas of the Valutazioni table are against it
 const ACTIVE = new Set(["RUNNING", "PENDING"]);
 const DAY = 86400e3;
 
@@ -301,7 +306,15 @@ function renderEval(evaluations) {
       const values = chosen.map(m => results[d][m]?.[key]).map(v => v === undefined ? v : Number(Number(v).toFixed(digits)));
       const valid = values.filter(v => v !== undefined);
       const best = valid.length > 1 ? (dir > 0 ? Math.max(...valid) : Math.min(...valid)) : null;
-      rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map(v => `<td class="num ${v !== undefined && v === best ? "best" : ""}">${fmt(v, digits)}</td>`).join("")}</tr>`;
+      // Difference from the baseline (freqortho, when it is shown and has the metric): green better, red worse
+      const base = chosen.includes(BASELINE) ? values[chosen.indexOf(BASELINE)] : undefined;
+      const delta = (m, v) => {
+        if (base === undefined || v === undefined || m === BASELINE) return "";
+        const d = Number((v - base).toFixed(digits));
+        const cls = d === 0 ? "same" : (d * dir > 0 ? "up" : "down");
+        return `<span class="delta ${cls}">${d === 0 ? "=" : (d > 0 ? "+" : "") + d.toFixed(digits)}</span>`;
+      };
+      rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map((v, i) => `<td class="num ${v !== undefined && v === best ? "best" : ""}">${fmt(v, digits)}${delta(chosen[i], v)}</td>`).join("")}</tr>`;
     }
   }
   body("eval").innerHTML = `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
