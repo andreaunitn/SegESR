@@ -383,6 +383,24 @@ def testing_runs(all_jobs):
 ONESTEP_SECTION_RE = re.compile(r"^## (\S+) on (\S+): (generating|outputs already collected)", re.M)
 
 
+def section_start(job, dataset, out_dir):
+    """When the current section (model and dataset) of a test job started: the latest of the job start, the time
+    its outputs were collected and the metrics files the job wrote for earlier sections. (The outputs folder alone
+    is days old when the job only recomputes the metrics of outputs generated before.)"""
+    try:
+        job_start = time.mktime(time.strptime(job.get("start") or "", "%Y-%m-%dT%H:%M:%S"))
+    except ValueError:
+        return None
+    times = [job_start]
+    sample = os.path.join(out_dir, "sample00")
+    if os.path.isdir(sample):
+        times.append(os.path.getmtime(sample))
+    folder = os.path.join("metrics", dataset)
+    if os.path.isdir(folder):
+        times += [t for t in (os.path.getmtime(os.path.join(folder, n)) for n in os.listdir(folder)) if t >= job_start]
+    return max(times)
+
+
 def onestep_testing_runs(all_jobs):
     """One entry per model tested by cluster/onestep_baselines.sh, one row per dataset, from the logs.
 
@@ -420,8 +438,7 @@ def onestep_testing_runs(all_jobs):
                 if found:
                     row["phase"] = "metrics"
                     row["done"], row["total"] = int(found[-1][0]), int(found[-1][1])
-                    started = os.path.getmtime(os.path.join("preset/datasets/output", model, dataset, "sample00")) \
-                        if os.path.isdir(os.path.join("preset/datasets/output", model, dataset, "sample00")) else None
+                    started = section_start(job, dataset, os.path.join("preset/datasets/output", model, dataset))
                     if started and row["done"]:
                         row["sec_per_item"] = (time.time() - started) / row["done"]
                 else:
