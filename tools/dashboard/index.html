@@ -245,7 +245,7 @@ function renderTraining(runs) {
 // but not shown
 const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-15000_norefresh", "freqortho_sam_smoke",
   "freqortho_sam_zero"]);
-const isOurModel = m => (m === "seesr" || m.startsWith("segesr") || m === "freqortho" || m.startsWith("freqortho_sam"))
+const isOurModel = m => (m === "seesr" || m.startsWith("segesr") || m === "freqortho" || m.startsWith("freqortho_sam") || m.startsWith("freqortho_guide"))
   && !HIDDEN_MODELS.has(m);
 
 const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto",
