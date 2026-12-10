@@ -78,8 +78,10 @@ def build_model(args):
 def disable_branches(branches, names):
     """Turns off trained branches at inference ("image": SICA, "mask": the spatial SMCA), to see what each one does."""
 
-    if names and getattr(branches, "kind", None) == "guide":
-        raise SystemExit("--disable_branch is for the SAM 2 branches.")
+    if getattr(branches, "kind", None) == "guide":
+        if names:
+            raise SystemExit("--disable_branch is for the SAM 2 branches.")
+        return
     for name in names or []:
         if not getattr(branches, f"use_{name}"):
             raise SystemExit(f"The checkpoint has no {name} branch.")

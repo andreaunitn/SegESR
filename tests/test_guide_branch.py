@@ -136,3 +136,14 @@ def test_guide_mode_needs_no_gradient_checkpointing():
     assert parse_args(["--output_dir", "x", "--mode", "guide", "--no-gradient_checkpointing"]).mode == "guide"
     with pytest.raises(SystemExit):
         parse_args(["--output_dir", "x", "--mode", "guide", "--no-gradient_checkpointing", "--no_mask"])
+
+def test_test_py_accepts_the_guide_branch():
+    import importlib.util, pathlib
+    spec = importlib.util.spec_from_file_location("segesr_test_entry", pathlib.Path(__file__).parents[1] / "test.py")
+    entry = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(entry)
+    branch = GuideBranch(make_unet())
+    entry.disable_branches(branch, None)
+    entry.disable_branches(branch, [])
+    with pytest.raises(SystemExit):
+        entry.disable_branches(branch, ["image"])
