@@ -6,7 +6,8 @@ Everything else is test_pisasr.py of FreqOrtho-SR, so that the outputs compare w
 preprocessing (small inputs enlarged to the process size, x4 bicubic upsampling, multiple of 8), the default one-pass
 mode, the empty prompt, the latent and VAE tiling and the AdaIN color fix. The SAM 2 inputs are computed on the image the
 model receives (the bicubic-upsampled LR, as for the training data) and cached in --sam_cache, since they do not depend
-on the checkpoint; each latent tile reads its part of them.
+on the checkpoint; each latent tile reads its part of them. With --sam_hr_dir they are computed instead on the GT image
+resized to the model input (an oracle of the scene structure, for diagnosis; use a separate --sam_cache).
 
 Usage (from the repository root, one-step environment; on the cluster: cluster/onestep_baselines.sh, which also
 computes the metrics):
@@ -102,8 +103,9 @@ def preprocess(path, process_size, upscale):
     image = image.resize((image.width - image.width % 8, image.height - image.height % 8), Image.LANCZOS)
     return image, ((width, height) if resized else None)
 
-def sam_inputs(image, name, cache_dir, generator_holder, device, dtype):
-    """The cached SAM 2 inputs of one model input, computed (and cached) on first use."""
+def sam_inputs(image, name, cache_dir, generator_holder, device, dtype, hr_dir=None):
+    """The cached SAM 2 inputs of one model input, computed (and cached) on first use. With hr_dir, computed on the GT
+    image of the same name resized to the model input instead (oracle)."""
 
     from segesr.onestep.sam2_inputs import conditions, load_generator
 
@@ -116,7 +118,10 @@ def sam_inputs(image, name, cache_dir, generator_holder, device, dtype):
     else:
         if generator_holder[0] is None:
             generator_holder[0] = load_generator(device=device)
-        img, mask_map = conditions(image, generator_holder[0])
+        source = image
+        if hr_dir is not None:
+            source = Image.open(Path(hr_dir) / Path(name).name).convert("RGB").resize(image.size, Image.BICUBIC)
+        img, mask_map = conditions(source, generator_holder[0])
         path.parent.mkdir(parents=True, exist_ok=True)
         torch.save({"img_embeds": img, "mask_map": mask_map, "size": list(image.size)}, f"{path}.tmp")
         os.replace(f"{path}.tmp", path)
@@ -128,6 +133,8 @@ def main(argv=None):
     parser.add_argument("--output_dir", "-o", required=True)
     parser.add_argument("--branches", required=True, help="sam_branches_<step>.pt of train.py.")
     parser.add_argument("--sam_cache", required=True, help="Folder of the cached SAM 2 inputs of this dataset.")
+    parser.add_argument("--sam_hr_dir", default=None,
+                        help="GT folder: compute the SAM 2 inputs on the GT resized to the model input (oracle diagnosis).")
     parser.add_argument("--pretrained_model_path", default="preset/models/stable-diffusion-2-1-base")
     parser.add_argument("--pretrained_path", default="preset/models/freqortho/freqortho_sr.pkl")
     parser.add_argument("--process_size", type=int, default=512)
@@ -163,7 +170,8 @@ def main(argv=None):
             if getattr(model.branches, "kind", None) == "guide":   # the LR guidance branch: no SAM 2 inputs
                 model.sam_inputs = model.branches.encode(c_t)
             else:
-                model.sam_inputs = sam_inputs(image, name, args.sam_cache, generator, model.device, torch.float32)
+                model.sam_inputs = sam_inputs(image, name, args.sam_cache, generator, model.device, torch.float32,
+                                              args.sam_hr_dir)
             seconds, output = model(args.default, c_t, prompt="")
         output = transforms.ToPILImage()(torch.clip(output * 0.5 + 0.5, 0, 1)[0].float().cpu())
         if args.align_method == "adain":

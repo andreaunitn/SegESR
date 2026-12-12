@@ -21,7 +21,8 @@
 # (e.g. a checkpoint of the archived bibandsr/train.py), FreqOrtho-SR for a .pkl of preset/train_output/freqortho_sam/
 # (train.py --mode lora), FreqOrtho-SR with the SAM 2 branches for a sam_branches_<step>.pt
 # (test.py; the SAM 2 inputs of each dataset are cached in preset/datasets/sam_cache/<dataset>; TEST_ARGS adds flags of
-# test.py, e.g. TEST_ARGS="--disable_branch mask").
+# test.py, e.g. TEST_ARGS="--disable_branch mask"). With SAM_ORACLE=1 the SAM 2 inputs are computed on the GT of each
+# dataset instead (test.py --sam_hr_dir, an oracle of the scene structure), cached in sam_cache/<dataset>_hr.
 # PiSA-SR and FreqOrtho-SR run in their default one-step mode. With LAMBDA_SEM set, they run instead in the adjustable
 # mode, once per value of lambda_sem (lambda_pix = LAMBDA_PIX, default 1), scored as <name>_ls<value>.
 #
@@ -30,6 +31,8 @@
 #   MODELS=freqortho DATASETS=RealLR200 sbatch cluster/onestep_baselines.sh
 #   MODELS=freqortho LAMBDA_SEM="0 0.5 1 1.5" sbatch cluster/onestep_baselines.sh
 #   MODELS="freqortho_sam_full=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_4000.pt" sbatch cluster/onestep_baselines.sh
+#   MODELS="freqortho_sam_hrmask_hrtest=preset/train_output/freqortho_sam/hrmask/checkpoints/sam_branches_4000.pt" \
+#       SAM_ORACLE=1 DATASETS="RealSR DRealSR" sbatch cluster/onestep_baselines.sh
 #   MODELS="freqortho_sam_full_nomask=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_3250.pt" \
 #       TEST_ARGS="--disable_branch mask" DATASETS=RealSR sbatch cluster/onestep_baselines.sh
 # Results: python3 data_tools/results_table.py freqortho freqortho_sam_full; ... --prefix finestruct
@@ -78,10 +81,16 @@ generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags
                 --prompt "$prompt" --process_size 512 --upscale 4 --hf_scale 0.2 --lf_scale 0.2 \
                 -i "$lr" -o "$out" ;;
         freqortho_sam)   # SegESR on FreqOrtho-SR (test.py); the SAM 2 inputs are cached per dataset
+            local oracle_suffix="" oracle_args=""
+            if [ "${SAM_ORACLE:-0}" = 1 ]; then
+                oracle_suffix="_hr"
+                oracle_args="--sam_hr_dir $(dirname "$lr")/test_HR"
+            fi
+            # shellcheck disable=SC2086  # oracle_args holds a flag and its value
             in_onestep python test.py \
                 --pretrained_model_path "$MODELS_DIR/stable-diffusion-2-1-base" \
                 --pretrained_path "$MODELS_DIR/freqortho/freqortho_sr.pkl" --branches "$weights" \
-                --sam_cache "$ROOT/preset/datasets/sam_cache/$dataset" \
+                --sam_cache "$ROOT/preset/datasets/sam_cache/$dataset$oracle_suffix" $oracle_args \
                 --process_size 512 --upscale 4 ${TEST_ARGS:-} -i "$lr" -o "$out" ;;
         *) echo "Unknown model: $kind"; exit 1 ;;
     esac
