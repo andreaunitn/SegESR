@@ -56,7 +56,7 @@ if [ -f "$OUT/FINISHED" ]; then
     fi
 elif [ "$SEGMENT" -lt "$MAX_SEGMENTS" ]; then
     export RUN TRAIN_ARGS   # through the environment: TRAIN_ARGS may hold commas, which --export would split
-    SEGMENT="$((SEGMENT + 1))" sbatch --comment="code:$rev" --job-name="$SLURM_JOB_NAME" --export=ALL \
+    SEGMENT="$((SEGMENT + 1))" sbatch --comment="code:$rev run:$RUN" --job-name="$SLURM_JOB_NAME" --export=ALL \
         cluster/onestep_train.sh
 else
     echo "Not finished after $MAX_SEGMENTS jobs: not resubmitting."

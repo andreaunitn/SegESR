@@ -232,11 +232,34 @@ function runCard(r) {
   </div>`;
 }
 
+// A job that no section knows (data preparation, a training waiting for its dependency...): state and progress bar
+function jobCard(r) {
+  const j = r.jobs[0], p = r.progress;
+  const pct = p ? Math.min(100, 100 * p.step / p.total) : 0;
+  const where = j.state === "RUNNING" ? j.nodelist : j.dependency ? `in attesa di ${j.dependency.replace(/\(unfulfilled\)/g, "")}` : j.reason;
+  const eta = p && p.sec_per_it ? (() => { const end = new Date(Date.now() + (p.total - p.step) * p.sec_per_it * 1000); return `${p.eta} (≈ ${end.toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" })})`; })() : "—";
+  return `<div class="run">
+    <div>
+      <h3>${esc(r.name)} ${badge(r.state)}</h3>
+      ${p ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
+      <div class="kv">
+        ${p ? `<span>${esc(p.desc || "Avanzamento")}</span><span>${p.step.toLocaleString("it-IT")} / ${p.total.toLocaleString("it-IT")} (${pct.toFixed(1)}%)</span>
+        <span>Velocità</span><span>${p.sec_per_it ? p.sec_per_it.toFixed(2) + " s/it" : "—"}</span>
+        <span>Fine stimata</span><span>${eta}</span>` : ""}
+        <span>Script</span><span>${esc(r.script || "—")}</span>
+        <span>Nodo / attesa</span><span>${esc(where || "—")}</span>
+        <span>Tempo</span><span>${esc(j.elapsed || "—")}</span>
+        <span>Job</span><span>${esc(j.jobid)}</span>
+      </div>
+    </div>
+  </div>`;
+}
+
 function renderTraining(runs) {
   // Short tests (no checkpoint saved) are left out once they are over
   const active = runs.filter(r => ACTIVE.has(r.state));
-  const done = runs.filter(r => !ACTIVE.has(r.state) && (r.checkpoints.length || r.final_model));
-  body("training").innerHTML = (active.length ? `<div class="runs">${active.map(runCard).join("")}</div>` : `<p class="muted">Nessun training in corso.</p>`)
+  const done = runs.filter(r => r.kind !== "job" && !ACTIVE.has(r.state) && (r.checkpoints.length || r.final_model));
+  body("training").innerHTML = (active.length ? `<div class="runs">${active.map(r => r.kind === "job" ? jobCard(r) : runCard(r)).join("")}</div>` : `<p class="muted">Nessun training in corso.</p>`)
     + (done.length ? `<details ${doneRunsOpen ? "open" : ""} ontoggle="doneRunsOpen = this.open"><summary>Completati (${done.length})</summary><div class="runs">${done.map(runCard).join("")}</div></details>` : "");
 }
 

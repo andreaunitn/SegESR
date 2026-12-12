@@ -15,9 +15,13 @@ import shlex
 import subprocess
 import time
 
-SACCT_FIELDS = ["JobID", "JobName", "State", "Elapsed", "Timelimit", "Start", "End", "NodeList", "Reason", "SubmitLine"]
+SACCT_FIELDS = ["JobID", "JobName", "State", "Elapsed", "Timelimit", "Start", "End", "NodeList", "Reason", "Comment", "SubmitLine"]
 STEP_RE = re.compile(r"Steps:\s*\d+%\|[^|]*\|\s*(\d+)/(\d+) \[([^<\]]*)<([^,\]]*),\s*([\d.]+)(s/it|it/s)(?:, ([^\]]*))?\]")
 LOG_TAIL_BYTES = 64 * 1024
+# Any tqdm bar: "<desc>: 12%|...| 2104/17740 [1:10:00<8:40:00, 1.99s/it]"
+TQDM_RE = re.compile(r"(?:([^\n:|]{1,60}):\s*)?\d+%\|[^|\n]*\|\s*(\d+)/(\d+) \[([^<\]]*)<([^,\]]*),\s*([\d.]+)(s/it|it/s)")
+# Scripts with their own section: their jobs are not shown again as generic jobs
+KNOWN_SCRIPTS = {"cluster/train.sh", "cluster/test.sh", "cluster/onestep_baselines.sh", "cluster/seg_hallucination.sh"}
 EXCEPTION_RE = re.compile(r"^(?:[A-Za-z_][\w]*\.)*[A-Z]\w*(?:Error|Exception|Interrupt)(?::|$)")
 WRAPPER_EXCEPTIONS = ("torch.distributed.elastic.multiprocessing.errors.ChildFailedError", "subprocess.CalledProcessError")
 
@@ -58,10 +62,12 @@ def jobs(days):
             job = dict(zip([f.lower() for f in SACCT_FIELDS], values))
             job["state"] = job["state"].split()[0]  # "CANCELLED by 123" -> "CANCELLED"
             result[job["jobid"]] = job
-    queue = run(["squeue", "-u", os.environ.get("USER", ""), "-h", "-o", "%i|%T|%M|%R|%E"])
+    # Jobs waiting since before the sacct window may be missing from it: the queue also gives name and comment
+    queue = run(["squeue", "-u", os.environ.get("USER", ""), "-h", "-o", "%i|%T|%M|%R|%E|%j|%k"])
     for line in queue.splitlines():
-        jobid, state, elapsed, reason, dependency = (line.split("|") + [""] * 5)[:5]
-        job = result.setdefault(jobid, {"jobid": jobid, "jobname": "", "submitline": ""})
+        jobid, state, elapsed, reason, dependency, name, comment = (line.split("|", 6) + [""] * 7)[:7]
+        job = result.setdefault(jobid, {"jobid": jobid, "jobname": name, "submitline": "",
+                                        "comment": "" if comment == "(null)" else comment})
         job.update(state=state, elapsed=elapsed, reason=reason, dependency="" if dependency == "(null)" else dependency)
     for job in result.values():
         job["log"] = f"slurm_logs/{job.get('jobname', '')}_{job['jobid']}.log"
@@ -225,6 +231,10 @@ def onestep_runs(all_jobs):
         if m:
             job_run[job["jobid"]] = m.group(1)
             train_args[m.group(1)] = m.group(2)
+        else:   # not started yet: the run is in the environment, but the submission may name it ("run:<name>")
+            c = re.search(r"\brun:(\S+)", job.get("comment", ""))
+            if c:
+                job_run[job["jobid"]] = c.group(1)
         if job["jobid"] in job_run:
             for child in re.findall(r"Submitted batch job (\d+)", read_tail(job["log"], 8192)):
                 job_run.setdefault(child, job_run[job["jobid"]])
@@ -527,6 +537,35 @@ def seghall_runs(all_jobs):
              "last_jobid": max(int(re.sub(r"\D.*", "", r["jobid"]) or 0) for r in rows.values())}]
 
 
+def other_jobs(all_jobs, runs):
+    """The active jobs that no section shows (data preparation, one-off checks, a training waiting for a dependency
+    whose run is unknown...), each with the last progress bar of its log, so that every job is visible."""
+    claimed = {j["jobid"] for r in runs for j in r.get("jobs") or []}
+    result = []
+    for job in all_jobs:
+        if job["state"] not in ("RUNNING", "PENDING") or job["jobid"] in claimed:
+            continue
+        script, _ = submit_args(job)
+        if script in KNOWN_SCRIPTS:
+            continue
+        progress = None
+        if job["state"] == "RUNNING":
+            matches = list(TQDM_RE.finditer(read_tail(job["log"], 16 * 1024).replace("\r", "\n")))
+            if matches:
+                m = matches[-1]
+                rate = float(m.group(6))
+                progress = {"desc": (m.group(1) or "").strip(), "step": int(m.group(2)), "total": int(m.group(3)),
+                            "elapsed": m.group(4), "eta": m.group(5).strip(),
+                            "sec_per_it": rate if m.group(7) == "s/it" else (1 / rate if rate else None), "losses": {}}
+        result.append({
+            "name": job.get("jobname") or job["jobid"], "kind": "job", "state": job["state"], "script": script,
+            "jobs": [{k: job.get(k) for k in ("jobid", "state", "elapsed", "start", "nodelist", "reason", "dependency")}],
+            "progress": progress, "checkpoints": [], "final_model": False, "samples": [],
+            "sort": int(re.sub(r"\D.*", "", job["jobid"]) or 0), "mtime": 0,
+        })
+    return result
+
+
 def errors(all_jobs):
     """Traceback of the failed jobs and of the running ones (a crash before the job ends). Cancelled jobs are
     left out: they were stopped on purpose."""
@@ -574,11 +613,12 @@ def main():
         print(json.dumps(disk_usage()))
         return
     all_jobs = jobs(args.days)
-    runs = sorted(training_runs(all_jobs) + onestep_runs(all_jobs), key=lambda r: (r["sort"], r.get("mtime", 0)),
-                  reverse=True)
+    runs = training_runs(all_jobs) + onestep_runs(all_jobs)
+    tests = testing_runs(all_jobs) + onestep_testing_runs(all_jobs) + seghall_runs(all_jobs)
+    runs = sorted(runs + other_jobs(all_jobs, runs), key=lambda r: (r["sort"], r.get("mtime", 0)), reverse=True)
     print(json.dumps({
         "time": time.time(), "host": os.uname().nodename, "jobs": all_jobs, "runs": runs,
-        "evaluations": evaluations(), "tests": sorted(testing_runs(all_jobs) + onestep_testing_runs(all_jobs) + seghall_runs(all_jobs), key=lambda r: r["last_jobid"], reverse=True), "errors": errors(all_jobs),
+        "evaluations": evaluations(), "tests": sorted(tests, key=lambda r: r["last_jobid"], reverse=True), "errors": errors(all_jobs),
     }))
 
 
