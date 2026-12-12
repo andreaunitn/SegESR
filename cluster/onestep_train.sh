@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=onestep_train
 #SBATCH --partition=department_only
+#SBATCH --exclude=node112
 #SBATCH --gpus=1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=48G

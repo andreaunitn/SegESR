@@ -1,6 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=onestep_baselines
 #SBATCH --partition=department_only
+#SBATCH --exclude=node112
 #SBATCH --gpus=1
 #SBATCH --mem=32G
 #SBATCH --output=slurm_logs/%x_%j.log
