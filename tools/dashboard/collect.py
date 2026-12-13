@@ -283,6 +283,78 @@ def onestep_runs(all_jobs):
     return runs
 
 
+RELIABILITY_OUT = "preset/train_output/reliability_head"
+RELIABILITY_HEAD_RE = re.compile(r"^Run (\S+) \((.*?)\), code (\S+), node (\S+)", re.M)
+RELIABILITY_STEP_RE = re.compile(r"epoch (\d+) step (\d+)/(\d+): loss ([\d.]+) \(bce ([\d.]+), rho ([\d.]+)\)")
+
+
+def read_args(out):
+    try:
+        with open(os.path.join(out, "args.json")) as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def reliability_runs(all_jobs):
+    """One entry per run of train_reliability.py (cluster/reliability_head.sh): progress from the log lines
+    "epoch E step S/T: loss ...", validation from <out>/history.json (one record per epoch)."""
+    by_run = {}
+    for job in all_jobs:
+        if job.get("jobname") != "reliability_head":
+            continue
+        m = RELIABILITY_HEAD_RE.search(read_head(job["log"], 4096))
+        c = re.search(r"\brun:(\S+)", job.get("comment", ""))
+        name = m.group(1) if m else c.group(1) if c else None
+        if name:
+            by_run.setdefault(name, []).append(job)
+    runs = []
+    for name, run_jobs in by_run.items():
+        run_jobs.sort(key=lambda j: int(re.sub(r"\D.*", "", j["jobid"]) or 0))
+        job = run_jobs[-1]
+        out = os.path.join(RELIABILITY_OUT, name)
+        progress = None
+        text = read_tail(job["log"], 64 * 1024)
+        steps = list(RELIABILITY_STEP_RE.finditer(text))
+        if steps:
+            m = steps[-1]
+            step, total = int(m.group(2)), int(m.group(3))
+            resumed = re.search(r"Resumed from epoch \d+, step (\d+)", read_head(job["log"], 8192))
+            first = int(resumed.group(1)) if resumed else 0
+            rate = None
+            try:
+                start = time.mktime(time.strptime(job.get("start") or "", "%Y-%m-%dT%H:%M:%S"))
+                if step > first:
+                    rate = (os.path.getmtime(job["log"]) - start) / (step - first)
+            except (ValueError, OSError):
+                pass
+            progress = {
+                "step": step, "total": total, "sec_per_it": rate, "jobid": job["jobid"],
+                "eta": clock((total - step) * rate) if rate else "—",
+                "losses": {"loss": float(m.group(4)), "bce": float(m.group(5)), "rho": float(m.group(6))},
+                "log_age_s": time.time() - os.path.getmtime(job["log"]) if os.path.exists(job["log"]) else None,
+                "extra": {"epoch": int(m.group(1)), "epochs": read_args(out).get("epochs")},
+            }
+        try:
+            with open(os.path.join(out, "history.json")) as f:
+                history = json.load(f)
+        except (OSError, ValueError):
+            history = []
+        checkpoints = [c for c in ("best.pt", "last.pt") if os.path.exists(os.path.join(out, c))]
+        finished = os.path.exists(os.path.join(out, "eval_best", "results.json"))
+        states = [j["state"] for j in run_jobs]
+        state = ("RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states
+                 else "COMPLETED" if finished else states[-1])
+        runs.append({
+            "output_dir": out, "name": f"reliability_head/{name}", "kind": "reliability",
+            "jobs": [{k: j.get(k) for k in ("jobid", "state", "elapsed", "start", "end", "nodelist", "reason")} for j in run_jobs],
+            "progress": progress, "checkpoints": checkpoints, "final_model": finished, "samples": [],
+            "val": history, "state": state, "sort": int(re.sub(r"\D.*", "", job["jobid"]) or 0),
+            "mtime": os.path.getmtime(out) if os.path.isdir(out) else 0,
+        })
+    return runs
+
+
 def evaluations():
     """metrics/<dataset>/results_<model>.json -> {dataset: {model: {metric: value}}}, plus file times."""
     result, mtimes = {}, {}
@@ -613,7 +685,7 @@ def main():
         print(json.dumps(disk_usage()))
         return
     all_jobs = jobs(args.days)
-    runs = training_runs(all_jobs) + onestep_runs(all_jobs)
+    runs = training_runs(all_jobs) + onestep_runs(all_jobs) + reliability_runs(all_jobs)
     tests = testing_runs(all_jobs) + onestep_testing_runs(all_jobs) + seghall_runs(all_jobs)
     runs = sorted(runs + other_jobs(all_jobs, runs), key=lambda r: (r["sort"], r.get("mtime", 0)), reverse=True)
     print(json.dumps({
