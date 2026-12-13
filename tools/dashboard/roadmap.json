@@ -1,0 +1,378 @@
+{
+ "updated": "2026-12-13",
+ "root": {
+  "id": "segesr",
+  "title": "SegESR verso ICCV 2027",
+  "status": "running",
+  "when": "2026",
+  "summary": "Un metodo di super-resolution per il paper, dopo il rifiuto a ECCV.",
+  "detail": [
+   "Ogni ramo è una direzione provata. I rami chiusi finiscono con il loro esito; il percorso attivo è evidenziato."
+  ],
+  "children": [
+   {
+    "id": "eccv",
+    "title": "Paper ECCV 2026",
+    "status": "failed",
+    "when": "lug 2026",
+    "summary": "Rifiutato: FID molto peggiore, ablation contro il modello completo, novità incrementale.",
+    "detail": [
+     "Decisione del 23 luglio, tre revisori fra weak reject e borderline reject.",
+     "FID 89,96 contro 31,93 di SeeSR su DIV2K-Val; la variante V2, più semplice, eguaglia o batte il modello completo.",
+     "Manca il confronto con Wang et al. (CVPRW 2025), che usa anch'esso SAM 2 per la SR."
+    ]
+   },
+   {
+    "id": "phase0",
+    "title": "Baseline SegESR su SeeSR",
+    "status": "failed",
+    "when": "nov 2026",
+    "summary": "A 15K step 0,7–1,0 dB sotto SeeSR fine-tuned; il refresh di SAM 2 non cambia nulla.",
+    "detail": [
+     "Step 0.1: RealSR 24,12 dB contro 24,82 di SeeSR fine-tuned allo stesso step; DRealSR 26,71 contro 27,71.",
+     "Meglio solo nelle metriche no-reference (MUSIQ, MANIQA, CLIP-IQA)."
+    ],
+    "ref": "docs/EXPERIMENTS.md (commit c2d6b48)"
+   },
+   {
+    "id": "nov-analysis",
+    "title": "Analisi dei limiti",
+    "status": "done",
+    "when": "17–18 nov",
+    "summary": "Dove sbagliano i modelli latenti, prima di proporre un metodo.",
+    "children": [
+     {
+      "id": "track-v",
+      "title": "Traccia V: tetto del VAE",
+      "status": "failed",
+      "when": "17 nov",
+      "summary": "Il VAE spiega solo il 10–13% dell'errore ad alta frequenza (soglia 30%)."
+     },
+     {
+      "id": "track-h",
+      "title": "Traccia H: dettaglio generato e metriche",
+      "status": "failed",
+      "when": "18 nov",
+      "summary": "Le GT morbide di RealSR e DRealSR premiano meno dettaglio: calibrarlo non vale un metodo.",
+      "detail": [
+       "L'oracolo per immagine guadagna +0,82 dB e LPIPS 0,300 → 0,231 su RealSR, ma su DIV2K (GT nitide) quasi nulla.",
+       "Le metriche no-reference premiano sempre più dettaglio, qualunque sia la GT."
+      ]
+     },
+     {
+      "id": "track-a",
+      "title": "Traccia A: banda supportata dall'LR",
+      "status": "mixed",
+      "when": "18 nov",
+      "summary": "Il margine sotto la Nyquist c'è, ma non basta per un metodo.",
+      "children": [
+       {
+        "id": "a0",
+        "title": "A.0: origine dell'errore",
+        "status": "passed",
+        "when": "18 nov",
+        "summary": "Due impostazioni senza GT guadagnano più di +0,5 dB sotto 1/8."
+       },
+       {
+        "id": "a0b",
+        "title": "A.0b: guidance divisa per bande",
+        "status": "failed",
+        "when": "18 nov",
+        "summary": "PSNR totale solo +0,26/+0,36 dB (serviva circa +0,6)."
+       },
+       {
+        "id": "t0",
+        "title": "T.0: banda bassa da modelli di regressione",
+        "status": "failed",
+        "when": "18 nov",
+        "summary": "Fusione migliore +0,28/+0,09 dB, con FID e MANIQA peggiori."
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "nov-onestep",
+    "title": "Metodi one-step",
+    "status": "failed",
+    "when": "18–21 nov",
+    "summary": "Tre idee di training su PiSA-SR, FreqOrtho e FiDeSR, tutte ferme al gate.",
+    "children": [
+     {
+      "id": "bibandsr",
+      "title": "BiBandSR: loss divise alla Nyquist",
+      "status": "failed",
+      "when": "18–19 nov",
+      "summary": "Fedeltà sotto 1/8, realismo sopra: guadagno troppo piccolo.",
+      "children": [
+       {
+        "id": "o0",
+        "title": "O.0: baseline one-step",
+        "status": "passed",
+        "when": "18 nov",
+        "summary": "Il 41–66% dell'MSE sta sotto la Nyquist dell'LR."
+       },
+       {
+        "id": "o1",
+        "title": "O.1: loss divise contro quelle ufficiali",
+        "status": "failed",
+        "when": "19 nov",
+        "summary": "Solo +0,14–0,30 dB sotto 1/8 rispetto al controllo."
+       }
+      ]
+     },
+     {
+      "id": "track-m",
+      "title": "Traccia M: fedeltà variabile nello spazio",
+      "status": "failed",
+      "when": "19–20 nov",
+      "summary": "Mappa che decide dove generare, su FreqOrtho.",
+      "children": [
+       {
+        "id": "m0",
+        "title": "M.0: oracolo per tile",
+        "status": "failed",
+        "when": "19 nov",
+        "summary": "+0,13–0,30 dB a parità di MUSIQ (serviva +0,5)."
+       },
+       {
+        "id": "m0b",
+        "title": "M.0b: oracolo con budget di realismo",
+        "status": "failed",
+        "when": "20 nov",
+        "summary": "0,4–0,75 dB sotto il default."
+       }
+      ]
+     },
+     {
+      "id": "track-r",
+      "title": "Traccia R: allineamento con DINOv2",
+      "status": "failed",
+      "when": "20–21 nov",
+      "summary": "R.0: calo massimo 17,5% (serviva 20%), correlazione con LPIPS ≥ −0,17."
+     }
+    ]
+   },
+   {
+    "id": "seesr-seg",
+    "title": "Segmentazione su SeeSR",
+    "status": "failed",
+    "when": "22 nov – 4 dic",
+    "summary": "Correzioni chieste dai revisori, ancora sul backbone di ECCV.",
+    "children": [
+     {
+      "id": "smca-b",
+      "title": "SMCA spaziale",
+      "status": "failed",
+      "when": "29 nov",
+      "summary": "Circa uguale alla baseline, FID peggiore, sempre circa 1 dB sotto SeeSR."
+     },
+     {
+      "id": "pafb-hybrid",
+      "title": "PAFB ibrido",
+      "status": "failed",
+      "when": "4 dic",
+      "summary": "Circa 1,5 dB sotto i metodi one-step del 2026: si passa a FreqOrtho."
+     }
+    ]
+   },
+   {
+    "id": "freqortho-sam",
+    "title": "SAM su FreqOrtho-SR",
+    "status": "failed",
+    "when": "5–12 dic",
+    "summary": "Rami SAM su un backbone one-step recente: nessun guadagno netto.",
+    "children": [
+     {
+      "id": "sam-variants",
+      "title": "Varianti dei rami SAM",
+      "status": "mixed",
+      "when": "6–8 dic",
+      "summary": "Qualche guadagno sulle metriche percettive, mai sul PSNR.",
+      "children": [
+       {
+        "id": "sam-branches",
+        "title": "Rami SAM e ablation delle maschere",
+        "status": "mixed",
+        "when": "6–8 dic",
+        "summary": "Meglio su SSIM, LPIPS e DISTS, peggio in PSNR. La variante migliore è full_noimage.",
+        "detail": [
+         "Senza β si perde il guadagno su SSIM e DISTS; maschere solo sui blocchi grossi ≈ FreqOrtho."
+        ]
+       },
+       {
+        "id": "dinov2",
+        "title": "Controllo con DINOv2",
+        "status": "mixed",
+        "when": "8 dic",
+        "summary": "SAM meglio in LPIPS (0,2554 contro 0,2656), DINOv2 in FID e no-reference."
+       }
+      ]
+     },
+     {
+      "id": "sam-around",
+      "title": "Metrica, guida dall'LR e gating",
+      "status": "failed",
+      "when": "9–11 dic",
+      "summary": "Strade intorno ai rami SAM dopo l'analisi dello stato dell'arte.",
+      "children": [
+       {
+        "id": "seg-metric",
+        "title": "Metrica di allucinazione con segmentazione",
+        "status": "failed",
+        "when": "9–11 dic",
+        "summary": "Quasi non distingue λ 0 da λ 1: misura la coerenza della segmentazione, non le allucinazioni."
+       },
+       {
+        "id": "lr-guide",
+        "title": "Guida dall'LR (stile GuideSR)",
+        "status": "failed",
+        "when": "10 dic",
+        "summary": "PSNR −0,16/−0,20 dB e banda bassa peggiorata, l'opposto dell'obiettivo."
+       },
+       {
+        "id": "sota",
+        "title": "Analisi dello stato dell'arte",
+        "status": "done",
+        "when": "10 dic",
+        "summary": "11 articoli letti a fondo; nuove minacce ReViseSR e AGPOSR.",
+        "ref": "docs/sota_analysis/"
+       },
+       {
+        "id": "gate",
+        "title": "Gating spaziale e banda bassa",
+        "status": "failed",
+        "when": "10–11 dic",
+        "summary": "Oracolo per patch: LPIPS al massimo −0,005 e MUSIQ −2/−3; λ per immagine non prevedibile."
+       }
+      ]
+     },
+     {
+      "id": "hr-masks",
+      "title": "Maschere perfette dall'HR",
+      "status": "running",
+      "when": "12–14 dic",
+      "summary": "Se SAM non aiuta neanche con maschere perfette, la segmentazione non è la leva.",
+      "children": [
+       {
+        "id": "x8",
+        "title": "x8 con maschere dall'HR",
+        "status": "failed",
+        "when": "12 dic",
+        "summary": "Anche con maschere perfette: PSNR −0,41/−0,69 dB, LPIPS +0,004."
+       },
+       {
+        "id": "hrmask",
+        "title": "Training con maschere dall'HR",
+        "status": "running",
+        "when": "12–14 dic",
+        "summary": "Rami SAM addestrati su maschere perfette, 4000 step. Poi test su RealSR e DRealSR.",
+        "detail": [
+         "Criterio fissato prima: LPIPS migliore di almeno 0,005 rispetto a FreqOrtho senza perdere PSNR, a parità di compromesso.",
+         "Se fallisce si cancellano le cache SAM dall'HR (circa 140 GB), LSDIR_hrsam, output e log."
+        ],
+        "ref": "branch hr-mask-training"
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "error-analysis",
+    "title": "Analisi degli errori di FreqOrtho",
+    "status": "done",
+    "when": "12 dic",
+    "summary": "Sopra la Nyquist dell'LR il dettaglio è inventato, e tutti i modelli sbagliano allo stesso modo.",
+    "detail": [
+     "Coerenza con la GT sopra 1/8: 0,23–0,35; energia sopra 1/4 pari a 2,3–3,1 volte quella della GT.",
+     "PiSA-SR, OSEDiff, FiDeSR e SeeSR: correlazione di rango dell'LPIPS per immagine 0,88–0,94.",
+     "Attenuare la banda sopra 1/4 migliora LPIPS di 0,04–0,06 per tutti, ma costa MUSIQ, MANIQA e CLIP-IQA."
+    ],
+    "children": [
+     {
+      "id": "road-b",
+      "title": "Strada B: manopola spaziale",
+      "status": "failed",
+      "when": "12 dic",
+      "summary": "Rispetto alla manopola globale, al massimo −0,003 LPIPS anche con l'oracolo."
+     },
+     {
+      "id": "road-c",
+      "title": "Strada C: fedeltà nelle bande dell'LR",
+      "status": "failed",
+      "when": "12 dic",
+      "summary": "Ogni fusione con Real-ESRNet sta sotto la curva della manopola globale."
+     },
+     {
+      "id": "reliability",
+      "title": "Mappe di affidabilità",
+      "status": "running",
+      "when": "12 dic –",
+      "summary": "L'immagine più una mappa calibrata del dettaglio inventato, in un solo passaggio.",
+      "detail": [
+       "Target per finestra 16×16: correlazione fra il dettaglio sopra 1/8 dell'output e quello della GT; inventato se sotto 0,2.",
+       "Probabilità stimata di arrivare a un metodo pubblicabile: circa 25–30%."
+      ],
+      "ref": "docs/reliability_maps_plan.md",
+      "children": [
+       {
+        "id": "rel-kill",
+        "title": "Test economico",
+        "status": "passed",
+        "when": "12 dic",
+        "summary": "Accordo fra 5 modelli AUROC 0,79–0,83; indicatori banali 0,63–0,65."
+       },
+       {
+        "id": "rel-novelty",
+        "title": "Ricerca sulla novità",
+        "status": "passed",
+        "when": "12 dic",
+        "summary": "Il più vicino è Adame et al. (NeurIPS 2025), che non ha un predittore in un passaggio."
+       },
+       {
+        "id": "rel-data",
+        "title": "Dati di training su LSDIR",
+        "status": "passed",
+        "when": "13 dic",
+        "summary": "17.740 output di FreqOrtho e target per finestra; il 68% delle finestre è inventato."
+       },
+       {
+        "id": "rel-v0",
+        "title": "Testa v0",
+        "status": "planned",
+        "when": "dopo hrmask",
+        "summary": "Piccola CNN su output e LR. Avanti con AUROC ≥ 0,80 su RealSR e DRealSR, stop sotto 0,75.",
+        "detail": [
+         "Codice pronto in locale, da committare e lanciare quando finisce hrmask (circa 2 ore di training)."
+        ],
+        "children": [
+         {
+          "id": "rel-v1",
+          "title": "v1: feature della UNet",
+          "status": "planned",
+          "when": "",
+          "summary": "Se la v0 non basta: feature interne di FreqOrtho, sempre in un passaggio."
+         },
+         {
+          "id": "rel-conformal",
+          "title": "Maschere conformi contro Adame et al.",
+          "status": "planned",
+          "when": "",
+          "summary": "Maschere più grandi a parità di α, o uguali a un costo molto minore."
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   },
+   {
+    "id": "wang",
+    "title": "Baseline Wang et al.",
+    "status": "planned",
+    "when": "",
+    "summary": "Chiesta dai revisori di ECCV; i pesi sono pubblici. Mai lanciata."
+   }
+  ]
+ }
+}
