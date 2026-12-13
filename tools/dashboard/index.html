@@ -239,8 +239,17 @@ const short = s => { const d = date(s); return d ? d.toLocaleString("it-IT", { d
 const bytes = n => n >= 1e12 ? (n / 1e12).toFixed(2) + " TB" : n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(0) + " MB";
 const fmt = (v, d) => v === undefined || v === null ? "—" : Number(v).toFixed(d);
 const stepOf = s => parseInt(String(s).replace(/\D/g, "")) || 0;
-const body = id => document.querySelector(`#${id} .body`);
-const count = (id, n) => { const el = document.querySelector(`#${id} .count`); if (el) el.textContent = n; };
+// Every refresh rebuilds the page from strings: an element is touched only when its HTML actually changed, so
+// unchanged sections keep their DOM (no re-layout, no image reload, no lost scroll position)
+const lastHTML = new WeakMap();
+function setHTML(el, html) {
+  if (!el || lastHTML.get(el) === html) return false;
+  lastHTML.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
+const body = id => { const el = document.querySelector(`#${id} .body`); return { set innerHTML(html) { setHTML(el, html); } }; };
+const count = (id, n) => { const el = document.querySelector(`#${id} .count`); if (el && el.textContent !== String(n)) el.textContent = n; };
 
 let data = null;
 let doneRunsOpen = false;
@@ -487,7 +496,7 @@ function renderHistory(jobs) {
 
 function render() {
   const banner = document.getElementById("banner");
-  banner.innerHTML = data.error ? `<div class="banner">Aggiornamento fallito: ${esc(data.error)}${data.status ? " · mostro gli ultimi dati ricevuti" : ""}</div>` : "";
+  setHTML(banner, data.error ? `<div class="banner">Aggiornamento fallito: ${esc(data.error)}${data.status ? " · mostro gli ultimi dati ricevuti" : ""}</div>` : "");
   document.getElementById("updated").textContent = data.updated
     ? `aggiornato ${new Date(data.updated * 1000).toLocaleTimeString("it-IT")} · ogni ${data.interval}s` : "in attesa dei dati…";
   if (!data.status) return;
@@ -503,7 +512,7 @@ async function refresh() {
     data = next;
     if (changed) render();
   } catch (e) {
-    document.getElementById("banner").innerHTML = `<div class="banner">Il server locale non risponde (${esc(e.message)}).</div>`;
+    setHTML(document.getElementById("banner"), `<div class="banner">Il server locale non risponde (${esc(e.message)}).</div>`);
   }
 }
 
@@ -614,13 +623,13 @@ function renderRoadmap() {
   const counts = {};
   rmWalk(roadmap.root, n => { rmIndex[n.id] = n; counts[n.status] = (counts[n.status] || 0) + 1; });
   if (!rmIndex[rmSelected]) rmSelected = null;
-  sec.querySelector(".rm-legend").innerHTML = RM_ORDER.filter(s => counts[s])
-    .map(s => `<span>${rmDot(s)}<b>${counts[s]}</b> ${counts[s] === 1 ? RM[s][1].toLowerCase() : RM[s][2]}</span>`).join("");
+  setHTML(sec.querySelector(".rm-legend"), RM_ORDER.filter(s => counts[s])
+    .map(s => `<span>${rmDot(s)}<b>${counts[s]}</b> ${counts[s] === 1 ? RM[s][1].toLowerCase() : RM[s][2]}</span>`).join(""));
   sec.querySelector(".rm-updated").textContent = roadmap.updated
     ? `aggiornata il ${new Date(roadmap.updated).toLocaleDateString("it-IT", { day: "numeric", month: "long" })}` : "";
-  sec.querySelector(".rm-scroll").innerHTML = `<ul class="rm-tree">${rmNode(roadmap.root)}</ul>`;
-  sec.querySelector(".rm-detail").innerHTML = rmDetail(rmIndex[rmSelected]);
-  rmSpines();
+  const treeChanged = setHTML(sec.querySelector(".rm-scroll"), `<ul class="rm-tree">${rmNode(roadmap.root)}</ul>`);
+  setHTML(sec.querySelector(".rm-detail"), rmDetail(rmIndex[rmSelected]));
+  if (treeChanged) rmSpines();
 }
 
 function rmSpines() {
@@ -640,7 +649,7 @@ async function loadRoadmap() {
     if (!rmSelected) { rmWalk(roadmap.root, n => { if (!rmSelected && n.status === "running" && !(n.children || []).length) rmSelected = n.id; }); }
     renderRoadmap();
   } catch (e) {
-    document.querySelector("#roadmap .rm-scroll").innerHTML = `<p class="muted">Roadmap non disponibile: ${esc(e.message)}. Controlla tools/dashboard/roadmap.json.</p>`;
+    setHTML(document.querySelector("#roadmap .rm-scroll"), `<p class="muted">Roadmap non disponibile: ${esc(e.message)}. Controlla tools/dashboard/roadmap.json.</p>`);
   }
 }
 
