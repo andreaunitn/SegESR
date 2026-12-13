@@ -3,7 +3,7 @@ import torch
 from data_tools.unet_features import pool_to_grid
 from segesr.reliability.head import ReliabilityHead, head_loss
 from segesr.reliability.probe import Probe, ProbeData, collate_eval, v0_features
-from tests.test_reliability_head import _toy_data
+from test_reliability_head import _toy_data   # pytest puts tests/ on the path
 
 UNET = {"up0": (1280, 2), "up1": (1280, 4), "up2": (640, 4), "up3": (320, 4)}   # channels, side on a 4x4 grid
 
