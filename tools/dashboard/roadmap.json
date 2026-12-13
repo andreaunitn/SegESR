@@ -1141,11 +1141,15 @@
        {
         "id": "rel-v0",
         "title": "Testa v0",
-        "status": "running",
-        "when": "13 dic –",
-        "summary": "Piccola CNN su output e LR. Avanti con AUROC ≥ 0,80 su RealSR e DRealSR, stop sotto 0,75.",
+        "status": "mixed",
+        "when": "13 dic",
+        "summary": "AUROC 0,806 su RealSR, 0,788 su DRealSR: sopra 0,75 ma sotto 0,80 su DRealSR. Zona grigia.",
         "detail": [
-         "Codice pronto in locale, da committare e lanciare quando finisce hrmask (circa 2 ore di training)."
+         "Job 1075725, 16.560 step (15 epoche) in 1h12, valutazione di best.pt (epoca 15).",
+         "RealSR: AUROC 0,806, Spearman 0,644, ECE 0,027 (baseline energia HF 0,504, std LR 0,514).",
+         "DRealSR: AUROC 0,788, Spearman 0,520, ECE 0,051 (baseline 0,511 e 0,508).",
+         "DIV2K: AUROC 0,843, Spearman 0,576, ECE 0,017.",
+         "Validazione LSDIR ancora in lieve salita all'epoca 15 (0,837 → 0,855)."
         ],
         "children": [
          {
