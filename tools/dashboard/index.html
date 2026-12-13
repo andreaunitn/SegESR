@@ -137,8 +137,9 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
   border-left: 2.5px solid var(--accent); }
 .rm-node { position: relative; flex: none; }
 .rm-card { display: grid; grid-template-columns: 22px 1fr; column-gap: 9px; align-items: start; width: 228px; text-align: left;
-  font: inherit; color: inherit; background: var(--panel); border: 1px solid transparent; border-radius: 7px; padding: 6px 9px 7px 7px; cursor: pointer; }
-.rm-card:hover { border-color: var(--border); }
+  font: inherit; color: inherit; background: var(--panel); border: 1px solid var(--rm-line); border-radius: 8px; padding: 8px 10px 9px 8px; cursor: pointer; }
+.rm-card:hover { border-color: var(--muted); }
+.rm-node.live-node .rm-card { border-color: color-mix(in srgb, var(--accent) 45%, var(--rm-line)); }
 .rm-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rm-node.sel .rm-card { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .rm-title { font-family: "Source Serif 4", Georgia, serif; font-size: 16px; font-weight: 600; line-height: 1.25; }
@@ -181,6 +182,8 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
   .rm-toggle { position: static; transform: none; margin: 2px 0 2px 38px; align-self: flex-start; }
   .rm-node { display: flex; flex-direction: column; }
 }
+.rm-toggle.rm-fold-btn { position: static; transform: none; margin: 0; height: 24px; padding: 0 10px; border-radius: 12px; font-size: 12.5px; font-weight: 500; }
+.rm-fold-btn span { font-weight: 700; }
 .rm-detail { border-top: 1px solid var(--border); padding-top: 12px; max-width: 80ch; }
 .rm-detail h3 { font-family: "Source Serif 4", Georgia, serif; font-size: 21px; font-weight: 600; margin: 0 0 2px; display: flex; align-items: center; gap: 10px; }
 .rm-detail .meta { color: var(--muted); font-size: 14px; margin-bottom: 6px; }
@@ -553,6 +556,22 @@ function rmTally(n) {
   return t;
 }
 
+// In a branch that is still alive, the closed directions (failed, passed, concluded) fold into one item,
+// so only what is running or still to do stays in view; the item opens them in place
+function rmChildren(n) {
+  const kids = n.children || [];
+  const closed = kids.filter(c => !rmLive(c));
+  if (!closed.length || closed.length === kids.length) return kids.map(rmNode).join("");
+  const key = `${n.id}:closed`, shown = rmOpen[key] === true;
+  const t = {};
+  closed.forEach(c => rmWalk(c, d => { t[d.status] = (t[d.status] || 0) + 1; }));
+  const tally = RM_ORDER.filter(st => t[st]).map(st => `<span class="${st}">${t[st]}${RM[st][3]}</span>`).join("");
+  const label = `${closed.length} ${closed.length === 1 ? "direzione chiusa" : "direzioni chiuse"}`;
+  const fold = `<li class="rm-fold"><button class="rm-toggle rm-fold-btn" data-rm-fold="${esc(key)}" aria-expanded="${shown}"
+    aria-label="${shown ? "Nascondi" : "Mostra"} ${label}">${shown ? "− nascondi " + label : "+ " + label + " " + tally}</button></li>`;
+  return fold + (shown ? kids : kids.filter(rmLive)).map(rmNode).join("");
+}
+
 function rmNode(n) {
   const kids = n.children || [];
   const open = kids.length > 0 && rmIsOpen(n);
@@ -573,7 +592,7 @@ function rmNode(n) {
         <span class="rm-sum">${esc(n.summary || "")}</span>
       </button>${toggle}
     </div>
-    ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}">${kids.map(rmNode).join("")}</ul>` : ""}
+    ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}">${rmChildren(n)}</ul>` : ""}
   </li>`;
 }
 
@@ -628,7 +647,13 @@ async function loadRoadmap() {
 document.addEventListener("click", e => {
   const toggle = e.target.closest("[data-rm-toggle]");
   const card = e.target.closest("[data-rm]");
-  if (toggle) {
+  const fold = e.target.closest("[data-rm-fold]");
+  if (fold) {
+    const key = fold.dataset.rmFold;
+    rmOpen[key] = rmOpen[key] !== true; store.set("roadmapOpen", rmOpen);
+    renderRoadmap();
+    document.querySelector(`[data-rm-fold="${CSS.escape(key)}"]`)?.focus();
+  } else if (toggle) {
     const n = rmIndex[toggle.dataset.rmToggle];
     rmOpen[n.id] = !rmIsOpen(n); store.set("roadmapOpen", rmOpen);
     renderRoadmap();
