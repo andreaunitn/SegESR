@@ -212,6 +212,11 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .rm-detail p { margin: 4px 0; font-size: 15.5px; }
 .rm-detail ul { margin: 6px 0 0; padding-left: 20px; font-size: 15px; color: var(--text); }
 .rm-detail li { margin: 3px 0; }
+.rm-detail h4 { font-size: 14px; font-weight: 650; margin: 12px 0 4px; }
+.rm-detail ul.rm-params { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 2px 18px; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.rm-detail ul.rm-params li { margin: 0; }
+.rm-params span { color: var(--muted); }
 .rm-detail code { font-size: 13.5px; background: var(--bar); padding: 1px 5px; border-radius: 4px; }
 .rm-status { white-space: nowrap; font-size: 13px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; }
 .rm-status.failed { color: var(--fail); } .rm-status.passed { color: var(--run); } .rm-status.running { color: var(--pend); }
@@ -650,6 +655,7 @@ function rmDetail(n) {
     <div class="meta">${[n.when, kids.length ? `${kids.length} ${kids.length === 1 ? "ramo" : "rami"}` : ""].filter(Boolean).map(esc).join(", ")}</div>
     <p>${esc(n.summary || "")}</p>
     ${(n.detail || []).length ? `<ul>${n.detail.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+    ${(n.params || []).length ? `<h4>Iperparametri</h4><ul class="rm-params">${n.params.map(([k, v]) => `<li><span>${esc(k)}:</span> ${esc(v)}</li>`).join("")}</ul>` : ""}
     ${n.ref ? `<p class="muted">Riferimento: <code>${esc(n.ref)}</code></p>` : ""}`;
 }
 

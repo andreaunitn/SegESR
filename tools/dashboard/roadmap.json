@@ -20,6 +20,56 @@
      "Decisione del 23 luglio, tre revisori fra weak reject e borderline reject.",
      "FID 89,96 contro 31,93 di SeeSR su DIV2K-Val; la variante V2, più semplice, eguaglia o batte il modello completo.",
      "Manca il confronto con Wang et al. (CVPRW 2025), che usa anch'esso SAM 2 per la SR."
+    ],
+    "params": [
+     [
+      "step_s1",
+      "20000"
+     ],
+     [
+      "step_s2",
+      "28000"
+     ],
+     [
+      "batch",
+      "1"
+     ],
+     [
+      "grad_accum",
+      "4"
+     ],
+     [
+      "lr_s1",
+      "9e-7"
+     ],
+     [
+      "lr_dape_s2",
+      "2e-7"
+     ],
+     [
+      "lr_s2",
+      "5e-7"
+     ],
+     [
+      "λ_sam",
+      "0,1"
+     ],
+     [
+      "precisione",
+      "bf16"
+     ],
+     [
+      "test_step",
+      "50"
+     ],
+     [
+      "guidance",
+      "5,5"
+     ],
+     [
+      "seed_test",
+      "42"
+     ]
     ]
    },
    {
@@ -32,7 +82,49 @@
      "Step 0.1: RealSR 24,12 dB contro 24,82 di SeeSR fine-tuned allo stesso step; DRealSR 26,71 contro 27,71.",
      "Meglio solo nelle metriche no-reference (MUSIQ, MANIQA, CLIP-IQA)."
     ],
-    "ref": "docs/EXPERIMENTS.md (commit c2d6b48)"
+    "ref": "docs/EXPERIMENTS.md (commit c2d6b48)",
+    "params": [
+     [
+      "checkpoint",
+      "15000"
+     ],
+     [
+      "batch",
+      "1"
+     ],
+     [
+      "grad_accum",
+      "4"
+     ],
+     [
+      "lr",
+      "9e-7"
+     ],
+     [
+      "λ_sam",
+      "0,1"
+     ],
+     [
+      "precisione",
+      "fp16"
+     ],
+     [
+      "test_step",
+      "50"
+     ],
+     [
+      "guidance",
+      "5,5"
+     ],
+     [
+      "seed_test",
+      "42"
+     ],
+     [
+      "refresh",
+      "750/500/250"
+     ]
+    ]
    },
    {
     "id": "nov-analysis",
@@ -46,7 +138,25 @@
       "title": "Traccia V: tetto del VAE",
       "status": "failed",
       "when": "17 nov",
-      "summary": "Il VAE spiega solo il 10–13% dell'errore ad alta frequenza (soglia 30%)."
+      "summary": "Il VAE spiega solo il 10–13% dell'errore ad alta frequenza (soglia 30%).",
+      "params": [
+       [
+        "vae",
+        "SD 2"
+       ],
+       [
+        "precisione",
+        "fp32"
+       ],
+       [
+        "step_ottim",
+        "200"
+       ],
+       [
+        "soglia",
+        "30%"
+       ]
+      ]
      },
      {
       "id": "track-h",
@@ -57,6 +167,16 @@
       "detail": [
        "L'oracolo per immagine guadagna +0,82 dB e LPIPS 0,300 → 0,231 su RealSR, ma su DIV2K (GT nitide) quasi nulla.",
        "Le metriche no-reference premiano sempre più dettaglio, qualunque sia la GT."
+      ],
+      "params": [
+       [
+        "α",
+        "0; 0,25; 0,5; 1; 1,5; 2"
+       ],
+       [
+        "taglio",
+        "1/8"
+       ]
       ]
      },
      {
@@ -71,21 +191,63 @@
         "title": "A.0: origine dell'errore",
         "status": "passed",
         "when": "18 nov",
-        "summary": "Due impostazioni senza GT guadagnano più di +0,5 dB sotto 1/8."
+        "summary": "Due impostazioni senza GT guadagnano più di +0,5 dB sotto 1/8.",
+        "params": [
+         [
+          "guidance",
+          "1; 3; 5,5"
+         ],
+         [
+          "seed",
+          "3"
+         ],
+         [
+          "color_fix",
+          "adain; wavelet; nessuno"
+         ],
+         [
+          "taglio_oracolo",
+          "1/16; 1/8"
+         ]
+        ]
        },
        {
         "id": "a0b",
         "title": "A.0b: guidance divisa per bande",
         "status": "failed",
         "when": "18 nov",
-        "summary": "PSNR totale solo +0,26/+0,36 dB (serviva circa +0,6)."
+        "summary": "PSNR totale solo +0,26/+0,36 dB (serviva circa +0,6).",
+        "params": [
+         [
+          "guidance_bassa",
+          "1"
+         ],
+         [
+          "taglio",
+          "1/16; 1/8"
+         ],
+         [
+          "taglio_bicubico",
+          "1/16"
+         ]
+        ]
        },
        {
         "id": "t0",
         "title": "T.0: banda bassa da modelli di regressione",
         "status": "failed",
         "when": "18 nov",
-        "summary": "Fusione migliore +0,28/+0,09 dB, con FID e MANIQA peggiori."
+        "summary": "Fusione migliore +0,28/+0,09 dB, con FID e MANIQA peggiori.",
+        "params": [
+         [
+          "modelli",
+          "RealESRNet; BSRNet"
+         ],
+         [
+          "taglio",
+          "1/16; 1/8"
+         ]
+        ]
        }
       ]
      }
@@ -110,14 +272,94 @@
         "title": "O.0: baseline one-step",
         "status": "passed",
         "when": "18 nov",
-        "summary": "Il 41–66% dell'MSE sta sotto la Nyquist dell'LR."
+        "summary": "Il 41–66% dell'MSE sta sotto la Nyquist dell'LR.",
+        "params": [
+         [
+          "process_size",
+          "512"
+         ],
+         [
+          "scala",
+          "4"
+         ]
+        ]
        },
        {
         "id": "o1",
         "title": "O.1: loss divise contro quelle ufficiali",
         "status": "failed",
         "when": "19 nov",
-        "summary": "Solo +0,14–0,30 dB sotto 1/8 rispetto al controllo."
+        "summary": "Solo +0,14–0,30 dB sotto 1/8 rispetto al controllo.",
+        "params": [
+         [
+          "step",
+          "2000"
+         ],
+         [
+          "batch",
+          "1"
+         ],
+         [
+          "grad_accum",
+          "8"
+         ],
+         [
+          "lr",
+          "5e-5"
+         ],
+         [
+          "λ_l2",
+          "1"
+         ],
+         [
+          "λ_lpips",
+          "2"
+         ],
+         [
+          "λ_csd",
+          "1"
+         ],
+         [
+          "cfg_csd",
+          "7,5"
+         ],
+         [
+          "t_min",
+          "0,02"
+         ],
+         [
+          "t_max",
+          "0,5"
+         ],
+         [
+          "null_text",
+          "0,5"
+         ],
+         [
+          "taglio",
+          "1/8"
+         ],
+         [
+          "larghezza",
+          "0,1"
+         ],
+         [
+          "calib_batch",
+          "16"
+         ],
+         [
+          "val",
+          "32"
+         ],
+         [
+          "seed",
+          "123"
+         ],
+         [
+          "risoluzione",
+          "512"
+         ]
+        ]
        }
       ]
      },
@@ -133,14 +375,38 @@
         "title": "M.0: oracolo per tile",
         "status": "failed",
         "when": "19 nov",
-        "summary": "+0,13–0,30 dB a parità di MUSIQ (serviva +0,5)."
+        "summary": "+0,13–0,30 dB a parità di MUSIQ (serviva +0,5).",
+        "params": [
+         [
+          "λ_sem",
+          "0; 0,5; 1; 1,5"
+         ],
+         [
+          "tile",
+          "64; 128"
+         ],
+         [
+          "soglia",
+          "+0,5 dB"
+         ]
+        ]
        },
        {
         "id": "m0b",
         "title": "M.0b: oracolo con budget di realismo",
         "status": "failed",
         "when": "20 nov",
-        "summary": "0,4–0,75 dB sotto il default."
+        "summary": "0,4–0,75 dB sotto il default.",
+        "params": [
+         [
+          "tile",
+          "64"
+         ],
+         [
+          "β",
+          "0,75; 1; 1,25"
+         ]
+        ]
        }
       ]
      },
@@ -149,7 +415,33 @@
       "title": "Traccia R: allineamento con DINOv2",
       "status": "failed",
       "when": "20–21 nov",
-      "summary": "R.0: calo massimo 17,5% (serviva 20%), correlazione con LPIPS ≥ −0,17."
+      "summary": "R.0: calo massimo 17,5% (serviva 20%), correlazione con LPIPS ≥ −0,17.",
+      "params": [
+       [
+        "lf",
+        "0,2"
+       ],
+       [
+        "hf",
+        "0,2"
+       ],
+       [
+        "seed",
+        "42"
+       ],
+       [
+        "knn",
+        "10"
+       ],
+       [
+        "crop",
+        "500"
+       ],
+       [
+        "pool",
+        "8×8"
+       ]
+      ]
      }
     ]
    },
@@ -165,14 +457,114 @@
       "title": "SMCA spaziale",
       "status": "failed",
       "when": "29 nov",
-      "summary": "Circa uguale alla baseline, FID peggiore, sempre circa 1 dB sotto SeeSR."
+      "summary": "Circa uguale alla baseline, FID peggiore, sempre circa 1 dB sotto SeeSR.",
+      "params": [
+       [
+        "step_s1",
+        "10000"
+       ],
+       [
+        "step_s2",
+        "14000"
+       ],
+       [
+        "batch",
+        "8"
+       ],
+       [
+        "grad_accum",
+        "4"
+       ],
+       [
+        "gpu",
+        "2"
+       ],
+       [
+        "lr_s1",
+        "9e-7"
+       ],
+       [
+        "lr_dape_s2",
+        "2e-7"
+       ],
+       [
+        "lr_s2",
+        "5e-7"
+       ],
+       [
+        "warmup",
+        "250"
+       ],
+       [
+        "λ_sam",
+        "0,1"
+       ],
+       [
+        "precisione",
+        "fp16"
+       ],
+       [
+        "test_step",
+        "50"
+       ],
+       [
+        "guidance",
+        "5,5"
+       ],
+       [
+        "seed_test",
+        "42"
+       ]
+      ]
      },
      {
       "id": "pafb-hybrid",
       "title": "PAFB ibrido",
       "status": "failed",
       "when": "4 dic",
-      "summary": "Circa 1,5 dB sotto i metodi one-step del 2026: si passa a FreqOrtho."
+      "summary": "Circa 1,5 dB sotto i metodi one-step del 2026: si passa a FreqOrtho.",
+      "params": [
+       [
+        "step",
+        "24000"
+       ],
+       [
+        "batch",
+        "8"
+       ],
+       [
+        "grad_accum",
+        "4"
+       ],
+       [
+        "lr",
+        "9e-7"
+       ],
+       [
+        "zero_init_lr",
+        "1e-5"
+       ],
+       [
+        "λ_sam",
+        "0,1"
+       ],
+       [
+        "precisione",
+        "fp16"
+       ],
+       [
+        "test_step",
+        "50"
+       ],
+       [
+        "guidance",
+        "5,5"
+       ],
+       [
+        "seed_test",
+        "42"
+       ]
+      ]
      }
     ]
    },
@@ -198,6 +590,80 @@
         "summary": "Meglio su SSIM, LPIPS e DISTS, peggio in PSNR. La variante migliore è full_noimage.",
         "detail": [
          "Senza β si perde il guadagno su SSIM e DISTS; maschere solo sui blocchi grossi ≈ FreqOrtho."
+        ],
+        "params": [
+         [
+          "step",
+          "4000"
+         ],
+         [
+          "batch",
+          "1"
+         ],
+         [
+          "grad_accum",
+          "8"
+         ],
+         [
+          "lr",
+          "5e-5"
+         ],
+         [
+          "zero_init_lr",
+          "1e-5"
+         ],
+         [
+          "warmup",
+          "0"
+         ],
+         [
+          "λ_l2",
+          "1"
+         ],
+         [
+          "λ_lpips",
+          "2"
+         ],
+         [
+          "λ_csd",
+          "1"
+         ],
+         [
+          "λ_sam",
+          "0,1"
+         ],
+         [
+          "cfg_csd",
+          "7,5"
+         ],
+         [
+          "t_min",
+          "0,02"
+         ],
+         [
+          "t_max",
+          "0,5"
+         ],
+         [
+          "null_text",
+          "0,5"
+         ],
+         [
+          "val",
+          "64"
+         ],
+         [
+          "seed",
+          "123"
+         ],
+         [
+          "sam",
+          "large"
+         ],
+         [
+          "mask_min_channels",
+          "0 (coarse: 1280)"
+         ]
         ]
        },
        {
@@ -205,7 +671,85 @@
         "title": "Controllo con DINOv2",
         "status": "mixed",
         "when": "8 dic",
-        "summary": "SAM meglio in LPIPS (0,2554 contro 0,2656), DINOv2 in FID e no-reference."
+        "summary": "SAM meglio in LPIPS (0,2554 contro 0,2656), DINOv2 in FID e no-reference.",
+        "params": [
+         [
+          "step",
+          "4000"
+         ],
+         [
+          "batch",
+          "1"
+         ],
+         [
+          "grad_accum",
+          "8"
+         ],
+         [
+          "lr",
+          "5e-5"
+         ],
+         [
+          "zero_init_lr",
+          "1e-5"
+         ],
+         [
+          "warmup",
+          "0"
+         ],
+         [
+          "λ_l2",
+          "1"
+         ],
+         [
+          "λ_lpips",
+          "2"
+         ],
+         [
+          "λ_csd",
+          "1"
+         ],
+         [
+          "λ_sam",
+          "0,1"
+         ],
+         [
+          "cfg_csd",
+          "7,5"
+         ],
+         [
+          "t_min",
+          "0,02"
+         ],
+         [
+          "t_max",
+          "0,5"
+         ],
+         [
+          "null_text",
+          "0,5"
+         ],
+         [
+          "val",
+          "64"
+         ],
+         [
+          "seed",
+          "123"
+         ],
+         [
+          "features",
+          "DINOv2-L"
+         ],
+         [
+          "input",
+          "448"
+         ],
+         [
+          "sam",
+          null
+         ]
+        ]
        }
       ]
      },
@@ -221,14 +765,106 @@
         "title": "Metrica di allucinazione con segmentazione",
         "status": "failed",
         "when": "9–11 dic",
-        "summary": "Quasi non distingue λ 0 da λ 1: misura la coerenza della segmentazione, non le allucinazioni."
+        "summary": "Quasi non distingue λ 0 da λ 1: misura la coerenza della segmentazione, non le allucinazioni.",
+        "params": [
+         [
+          "iou",
+          "0,5"
+         ],
+         [
+          "min_area",
+          "0,0005"
+         ],
+         [
+          "points_per_side",
+          "32"
+         ],
+         [
+          "sam",
+          "large"
+         ],
+         [
+          "m2f",
+          "Swin-L"
+         ]
+        ]
        },
        {
         "id": "lr-guide",
         "title": "Guida dall'LR (stile GuideSR)",
         "status": "failed",
         "when": "10 dic",
-        "summary": "PSNR −0,16/−0,20 dB e banda bassa peggiorata, l'opposto dell'obiettivo."
+        "summary": "PSNR −0,16/−0,20 dB e banda bassa peggiorata, l'opposto dell'obiettivo.",
+        "params": [
+         [
+          "step",
+          "4000"
+         ],
+         [
+          "batch",
+          "1"
+         ],
+         [
+          "grad_accum",
+          "8"
+         ],
+         [
+          "lr",
+          "5e-5"
+         ],
+         [
+          "zero_init_lr",
+          "1e-5"
+         ],
+         [
+          "warmup",
+          "0"
+         ],
+         [
+          "λ_l2",
+          "1"
+         ],
+         [
+          "λ_lpips",
+          "2"
+         ],
+         [
+          "λ_csd",
+          "1"
+         ],
+         [
+          "λ_sam",
+          "0"
+         ],
+         [
+          "cfg_csd",
+          "7,5"
+         ],
+         [
+          "t_min",
+          "0,02"
+         ],
+         [
+          "t_max",
+          "0,5"
+         ],
+         [
+          "null_text",
+          "0,5"
+         ],
+         [
+          "val",
+          "64"
+         ],
+         [
+          "seed",
+          "123"
+         ],
+         [
+          "sam",
+          null
+         ]
+        ]
        },
        {
         "id": "sota",
@@ -243,35 +879,145 @@
         "title": "Gating spaziale e banda bassa",
         "status": "failed",
         "when": "10–11 dic",
-        "summary": "Oracolo per patch: LPIPS al massimo −0,005 e MUSIQ −2/−3; λ per immagine non prevedibile."
+        "summary": "Oracolo per patch: LPIPS al massimo −0,005 e MUSIQ −2/−3; λ per immagine non prevedibile.",
+        "params": [
+         [
+          "taglio",
+          "1/32"
+         ],
+         [
+          "λ_sem",
+          "0; 0,5; 1; 1,5"
+         ],
+         [
+          "patch",
+          "10%; 25%"
+         ]
+        ]
        }
       ]
      },
      {
       "id": "hr-masks",
       "title": "Maschere perfette dall'HR",
-      "status": "running",
-      "when": "12–14 dic",
-      "summary": "Se SAM non aiuta neanche con maschere perfette, la segmentazione non è la leva.",
+      "status": "failed",
+      "when": "12–13 dic",
+      "summary": "Neanche con maschere perfette SAM aiuta: la segmentazione non è la leva.",
       "children": [
        {
         "id": "x8",
         "title": "x8 con maschere dall'HR",
         "status": "failed",
         "when": "12 dic",
-        "summary": "Anche con maschere perfette: PSNR −0,41/−0,69 dB, LPIPS +0,004."
+        "summary": "Anche con maschere perfette: PSNR −0,41/−0,69 dB, LPIPS +0,004.",
+        "params": [
+         [
+          "scala",
+          "8"
+         ],
+         [
+          "lr_px",
+          "64"
+         ],
+         [
+          "gt_px",
+          "512"
+         ],
+         [
+          "soglia_lpips",
+          "−0,005"
+         ]
+        ]
        },
        {
         "id": "hrmask",
         "title": "Training con maschere dall'HR",
-        "status": "running",
-        "when": "12–14 dic",
-        "summary": "Rami SAM addestrati su maschere perfette, 4000 step. Poi test su RealSR e DRealSR.",
+        "status": "failed",
+        "when": "12–13 dic",
+        "summary": "Con maschere dall'HR LPIPS −0,027, ma solo perdendo MUSIQ: la manopola globale fa meglio di 0,018.",
         "detail": [
-         "Criterio fissato prima: LPIPS migliore di almeno 0,005 rispetto a FreqOrtho senza perdere PSNR, a parità di compromesso.",
-         "Se fallisce si cancellano le cache SAM dall'HR (circa 140 GB), LSDIR_hrsam, output e log."
+         "RealSR, maschere HR: PSNR 26,43 (+0,04), LPIPS 0,2279 (−0,027), MUSIQ 63,48 (−5,6), MANIQA −0,06.",
+         "DRealSR, maschere HR: PSNR 29,54, LPIPS 0,2415 (−0,038), MUSIQ 58,01 (−7,5).",
+         "A parità di MUSIQ la manopola globale su FreqOrtho dà LPIPS 0,2096 su RealSR (+0,018 a favore della manopola, e +0,29 dB); su DRealSR hrmask è dominato su tutte e tre le metriche (manopola ×0,2: LPIPS 0,2213, MUSIQ 59,07).",
+         "Con le maschere dall'LR il modello collassa: MUSIQ −22/−26, LPIPS +0,046. I rami dipendono dalle maschere HR.",
+         "Conclusione: nemmeno la struttura perfetta della scena dà un guadagno oltre il compromesso percezione-distorsione.",
+         "Dati cancellati: cache SAM dall'HR (192 GB), LSDIR_hrsam, checkpoint, output, metriche e log."
         ],
-        "ref": "branch hr-mask-training"
+        "ref": "branch hr-mask-training",
+        "params": [
+         [
+          "step",
+          "4000"
+         ],
+         [
+          "batch",
+          "1"
+         ],
+         [
+          "grad_accum",
+          "8"
+         ],
+         [
+          "lr",
+          "5e-5"
+         ],
+         [
+          "zero_init_lr",
+          "1e-5"
+         ],
+         [
+          "warmup",
+          "0"
+         ],
+         [
+          "λ_l2",
+          "1"
+         ],
+         [
+          "λ_lpips",
+          "2"
+         ],
+         [
+          "λ_csd",
+          "1"
+         ],
+         [
+          "λ_sam",
+          "0,1"
+         ],
+         [
+          "cfg_csd",
+          "7,5"
+         ],
+         [
+          "t_min",
+          "0,02"
+         ],
+         [
+          "t_max",
+          "0,5"
+         ],
+         [
+          "null_text",
+          "0,5"
+         ],
+         [
+          "val",
+          "64"
+         ],
+         [
+          "seed",
+          "123"
+         ],
+         [
+          "sam",
+          "large"
+         ],
+         [
+          "maschere",
+          "HR"
+         ]
+        ]
        }
       ]
      }
@@ -294,14 +1040,34 @@
       "title": "Strada B: manopola spaziale",
       "status": "failed",
       "when": "12 dic",
-      "summary": "Rispetto alla manopola globale, al massimo −0,003 LPIPS anche con l'oracolo."
+      "summary": "Rispetto alla manopola globale, al massimo −0,003 LPIPS anche con l'oracolo.",
+      "params": [
+       [
+        "taglio",
+        "1/4"
+       ],
+       [
+        "attenuazione",
+        "×0,4"
+       ]
+      ]
      },
      {
       "id": "road-c",
       "title": "Strada C: fedeltà nelle bande dell'LR",
       "status": "failed",
       "when": "12 dic",
-      "summary": "Ogni fusione con Real-ESRNet sta sotto la curva della manopola globale."
+      "summary": "Ogni fusione con Real-ESRNet sta sotto la curva della manopola globale.",
+      "params": [
+       [
+        "bande",
+        "1/16–1/8; 1/8–1/4"
+       ],
+       [
+        "mix",
+        "50/50"
+       ]
+      ]
      },
      {
       "id": "reliability",
@@ -320,7 +1086,21 @@
         "title": "Test economico",
         "status": "passed",
         "when": "12 dic",
-        "summary": "Accordo fra 5 modelli AUROC 0,79–0,83; indicatori banali 0,63–0,65."
+        "summary": "Accordo fra 5 modelli AUROC 0,79–0,83; indicatori banali 0,63–0,65.",
+        "params": [
+         [
+          "finestra",
+          "16"
+         ],
+         [
+          "taglio",
+          "1/8"
+         ],
+         [
+          "soglia_ρ",
+          "0,2"
+         ]
+        ]
        },
        {
         "id": "rel-novelty",
@@ -334,13 +1114,35 @@
         "title": "Dati di training su LSDIR",
         "status": "passed",
         "when": "13 dic",
-        "summary": "17.740 output di FreqOrtho e target per finestra; il 68% delle finestre è inventato."
+        "summary": "17.740 output di FreqOrtho e target per finestra; il 68% delle finestre è inventato.",
+        "params": [
+         [
+          "immagini",
+          "17740"
+         ],
+         [
+          "finestra",
+          "16"
+         ],
+         [
+          "taglio",
+          "1/8"
+         ],
+         [
+          "soglia_ρ",
+          "0,2"
+         ],
+         [
+          "min_energia",
+          "1e-5"
+         ]
+        ]
        },
        {
         "id": "rel-v0",
         "title": "Testa v0",
-        "status": "planned",
-        "when": "dopo hrmask",
+        "status": "running",
+        "when": "13 dic –",
         "summary": "Piccola CNN su output e LR. Avanti con AUROC ≥ 0,80 su RealSR e DRealSR, stop sotto 0,75.",
         "detail": [
          "Codice pronto in locale, da committare e lanciare quando finisce hrmask (circa 2 ore di training)."
@@ -360,7 +1162,58 @@
           "when": "",
           "summary": "Maschere più grandi a parità di α, o uguali a un costo molto minore."
          }
-        ]
+        ],
+        "params": [
+         [
+          "parametri",
+          "3,76M"
+         ],
+         [
+          "epoche",
+          "15"
+         ],
+         [
+          "batch",
+          "16"
+         ],
+         [
+          "lr",
+          "1e-3"
+         ],
+         [
+          "weight_decay",
+          "1e-4"
+         ],
+         [
+          "warmup",
+          "500"
+         ],
+         [
+          "λ_ρ",
+          "1"
+         ],
+         [
+          "β_smoothl1",
+          "0,1"
+         ],
+         [
+          "val",
+          "64"
+         ],
+         [
+          "seed",
+          "0"
+         ],
+         [
+          "soglia_auroc",
+          "0,80"
+         ],
+         [
+          "stop_auroc",
+          "0,75"
+         ]
+        ],
+        "ref": "commit d84181c, run v0"
        }
       ]
      }
