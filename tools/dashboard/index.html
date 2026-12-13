@@ -341,7 +341,7 @@ function runCard(r) {
   const samples = r.samples || [];
   const chosen = samples.includes(selectedSample[r.name]) ? selectedSample[r.name] : samples[samples.length - 1];
   const stalled = r.state === "RUNNING" && p && p.log_age_s > 1800;
-  const losses = p ? Object.entries(p.losses).map(([k, v]) => `${k} ${v.toFixed(4)}`).join(" · ") : "—";
+  const losses = p && Object.keys(p.losses).length ? Object.entries(p.losses).map(([k, v]) => `${k} ${v.toFixed(4)}`).join(" · ") : "—";
   const eta = p && r.state === "RUNNING" ? (() => { const end = new Date(Date.now() + (p.total - p.step) * p.sec_per_it * 1000); return `${p.eta} (≈ ${end.toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" })})`; })() : "—";
   const imgPath = chosen ? `${r.output_dir}/validation_samples/${chosen}` : null;
   return `<div class="run${onestep ? " onestep" : ""}">
@@ -355,7 +355,8 @@ function runCard(r) {
         <span>Loss</span><span>${esc(losses)}</span>
         ${stalled ? `<span>Attenzione</span><span style="color:var(--fail)">log fermo da ${Math.round(p.log_age_s / 60)} min</span>` : ""}
         ${onestep && p && !reliability ? `<span>Memoria (picco)</span><span>${fmt(p.extra.peak_mem_gb, 1)} GB</span>` : ""}
-        ${reliability && p ? `<span>Epoca</span><span>${p.extra.epoch}${p.extra.epochs ? " / " + p.extra.epochs : ""}</span>` : ""}
+        ${p && p.desc ? `<span>Fase</span><span>${esc(p.desc)}</span>` : ""}
+        ${reliability && p && p.extra.epoch ? `<span>Epoca</span><span>${p.extra.epoch}${p.extra.epochs ? " / " + p.extra.epochs : ""}</span>` : ""}
         ${onestep ? "" : `<span>Modello finale</span><span>${r.final_model ? "sì (unet + controlnet)" : "no"}</span>`}
         <span>Job</span><span>${(r.jobs || []).map(j => esc(j.jobid)).join(", ") || "—"}</span>
       </div>

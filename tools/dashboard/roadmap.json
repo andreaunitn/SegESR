@@ -1157,7 +1157,71 @@
           "title": "v1: feature della UNet",
           "status": "planned",
           "when": "",
-          "summary": "Se la v0 non basta: feature interne di FreqOrtho, sempre in un passaggio."
+          "summary": "La v0 è in zona grigia su DRealSR (0,788): feature interne di FreqOrtho, sempre in un passaggio.",
+          "children": [
+           {
+            "id": "rel-v1-probe",
+            "title": "Sonde sulle feature della UNet",
+            "status": "planned",
+            "when": "",
+            "summary": "Tre sonde sulle stesse batch di LSDIR: solo feature v0, v0 + UNet, solo UNet. Kill se v0 + UNet guadagna meno di 0,01 di AUROC su DRealSR.",
+            "detail": [
+             "Feature dei quattro blocchi del decoder (up0–up3) su tutto LSDIR, RealSR e DRealSR, circa 95 GB.",
+             "Controllo: output rigenerati contro quelli salvati, stop se la PSNR mediana è sotto 40 dB.",
+             "Probabilità stimata: circa 35%."
+            ],
+            "params": [
+             [
+              "immagini",
+              "17.676"
+             ],
+             [
+              "epoche",
+              "4"
+             ],
+             [
+              "batch",
+              "16"
+             ],
+             [
+              "lr",
+              "1e-3"
+             ],
+             [
+              "weight_decay",
+              "1e-4"
+             ],
+             [
+              "warmup",
+              "441"
+             ],
+             [
+              "λ_ρ",
+              "1"
+             ],
+             [
+              "proj",
+              "64"
+             ],
+             [
+              "width",
+              "128"
+             ],
+             [
+              "val",
+              "64"
+             ],
+             [
+              "seed",
+              "0"
+             ],
+             [
+              "min_gain",
+              "0,01"
+             ]
+            ]
+           }
+          ]
          },
          {
           "id": "rel-conformal",

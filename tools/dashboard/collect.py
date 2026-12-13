@@ -283,7 +283,8 @@ def onestep_runs(all_jobs):
     return runs
 
 
-RELIABILITY_OUT = "preset/train_output/reliability_head"
+RELIABILITY_OUT = {"reliability_head": "preset/train_output/reliability_head",      # train_reliability.py
+                   "reliability_probe": "preset/train_output/reliability_probe"}    # probe_reliability.py
 RELIABILITY_HEAD_RE = re.compile(r"^Run (\S+) \((.*?)\), code (\S+), node (\S+)", re.M)
 RELIABILITY_STEP_RE = re.compile(r"epoch (\d+) step (\d+)/(\d+): loss ([\d.]+) \(bce ([\d.]+), rho ([\d.]+)\)")
 
@@ -297,22 +298,23 @@ def read_args(out):
 
 
 def reliability_runs(all_jobs):
-    """One entry per run of train_reliability.py (cluster/reliability_head.sh): progress from the log lines
-    "epoch E step S/T: loss ...", validation from <out>/history.json (one record per epoch)."""
+    """One entry per run of train_reliability.py (cluster/reliability_head.sh) and probe_reliability.py
+    (cluster/reliability_probe.sh): progress from the log lines "epoch E step S/T: loss ..." (before them, the last
+    tqdm bar: the feature extraction of the probe job), validation from <out>/history.json (one record per epoch)."""
     by_run = {}
     for job in all_jobs:
-        if job.get("jobname") != "reliability_head":
+        if job.get("jobname") not in RELIABILITY_OUT:
             continue
         m = RELIABILITY_HEAD_RE.search(read_head(job["log"], 4096))
         c = re.search(r"\brun:(\S+)", job.get("comment", ""))
         name = m.group(1) if m else c.group(1) if c else None
         if name:
-            by_run.setdefault(name, []).append(job)
+            by_run.setdefault((job["jobname"], name), []).append(job)
     runs = []
-    for name, run_jobs in by_run.items():
+    for (jobname, name), run_jobs in by_run.items():
         run_jobs.sort(key=lambda j: int(re.sub(r"\D.*", "", j["jobid"]) or 0))
         job = run_jobs[-1]
-        out = os.path.join(RELIABILITY_OUT, name)
+        out = os.path.join(RELIABILITY_OUT[jobname], name)
         progress = None
         text = read_tail(job["log"], 64 * 1024)
         steps = list(RELIABILITY_STEP_RE.finditer(text))
@@ -335,6 +337,15 @@ def reliability_runs(all_jobs):
                 "log_age_s": time.time() - os.path.getmtime(job["log"]) if os.path.exists(job["log"]) else None,
                 "extra": {"epoch": int(m.group(1)), "epochs": read_args(out).get("epochs")},
             }
+        elif job["state"] == "RUNNING":
+            bars = list(TQDM_RE.finditer(text.replace("\r", "\n")))
+            if bars:
+                m = bars[-1]
+                rate = float(m.group(6))
+                progress = {"desc": (m.group(1) or "").strip(), "step": int(m.group(2)), "total": int(m.group(3)),
+                            "eta": m.group(5).strip(), "jobid": job["jobid"], "losses": {}, "extra": {},
+                            "sec_per_it": rate if m.group(7) == "s/it" else (1 / rate if rate else None),
+                            "log_age_s": time.time() - os.path.getmtime(job["log"])}
         try:
             with open(os.path.join(out, "history.json")) as f:
                 history = json.load(f)
@@ -346,7 +357,7 @@ def reliability_runs(all_jobs):
         state = ("RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states
                  else "COMPLETED" if finished else states[-1])
         runs.append({
-            "output_dir": out, "name": f"reliability_head/{name}", "kind": "reliability",
+            "output_dir": out, "name": f"{jobname}/{name}", "kind": "reliability",
             "jobs": [{k: j.get(k) for k in ("jobid", "state", "elapsed", "start", "end", "nodelist", "reason")} for j in run_jobs],
             "progress": progress, "checkpoints": checkpoints, "final_model": finished, "samples": [],
             "val": history, "state": state, "sort": int(re.sub(r"\D.*", "", job["jobid"]) or 0),
