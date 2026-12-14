@@ -18,7 +18,7 @@ mean rho over all the valid windows of FreqOrtho, of the oracle selection among 
 
 Kill rule, fixed before the results: on RealSR or DRealSR, recovered - null recovered < 0.10 for the views.
 
-Data layout (--data_root): <dataset>/{sr,hr,tta1..tta7,pisasr,osediff,fidesr,seesr}/<name>.png.
+Data layout (--data_root): <dataset>/{sr,hr,tta1..tta7}/<name>.png, and optionally pisasr, osediff, fidesr, seesr.
 
 Usage:
     python view_oracle_probe.py --data_root preset/datasets/reliability_eval --out <results.json>
@@ -58,6 +58,8 @@ def image_stats(root, name, rng):
     valid = e_sr > MIN_ENERGY
     out = {"rho0": rho0[valid], "invented": (rho0 < INVENTED_RHO)[valid]}
     for group, folders in (("views", VIEWS), ("models", MODELS)):
+        if not all((root / f).is_dir() for f in folders):   # e.g. no other models on DIV2K
+            continue
         real, null = [], []
         for f in folders:
             v, e_v = centered_windows(root / f / name)
@@ -76,6 +78,8 @@ def summarize(stats):
     res = {"windows": int(len(inv)), "invented_frac": float(inv.mean()),
            "mean_rho_sr": float(cat["rho0"].mean())}
     for g in ("views", "models"):
+        if f"best_{g}" not in cat:
+            continue
         best, null = cat[f"best_{g}"][inv], cat[f"null_{g}"][inv]
         res[g] = {"recovered": float((best >= RECOVER_RHO).mean()), "null_recovered": float((null >= RECOVER_RHO).mean()),
                   "median_best": float(np.median(best)), "median_null": float(np.median(null))}
@@ -101,7 +105,7 @@ def main():
         results[ds] = r = summarize(stats)
         print(f"== {ds}: {r['windows']} valid windows, invented {r['invented_frac']:.3f}, mean rho of FreqOrtho "
               f"{r['mean_rho_sr']:.3f}")
-        for g in ("views", "models"):
+        for g in [g for g in ("views", "models") if g in r]:
             x = r[g]
             print(f"   {g:6s}: recovered {x['recovered']:.3f} (null {x['null_recovered']:.3f}, margin {x['margin']:+.3f}), "
                   f"median best rho {x['median_best']:.3f} (null {x['median_null']:.3f}); oracle selection mean rho "

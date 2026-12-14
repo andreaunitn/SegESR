@@ -3198,7 +3198,46 @@
       ]
      ],
      "labels": []
-    }
+    },
+    "children": [
+     {
+      "id": "view-fusion-div2k",
+      "title": "Oracolo delle viste su degradazioni sintetiche",
+      "status": "planned",
+      "when": "14 dic",
+      "summary": "Lo stesso test oracolo su 200 immagini di DIV2K degradate come nel training di FreqOrtho: il limite trovato su RealSR e DRealSR è informativo o dovuto al salto di dominio fra degradazioni sintetiche e reali?",
+      "detail": [
+       "Ipotesi da smentire: sui dati nel dominio del training le viste contengono più dettaglio vero e il margine supera 0,10.",
+       "DIV2K e non LSDIR: le immagini di training LSDIR FreqOrtho le ha già viste; DIV2K ha la stessa degradazione sintetica (protocollo StableSR) su immagini mai viste.",
+       "200 immagini scelte a caso (seed 0) fra le 3000; uscite di FreqOrtho già calcolate, 7 viste generate nel job.",
+       "Stessa regola di kill: quota di finestre inventate recuperate dalla vista migliore meno quella del caso < 0,10.",
+       "Probabilità stimata prima del test: circa 80% che il kill resti."
+      ],
+      "params": [
+       [
+        "immagini",
+        "200"
+       ],
+       [
+        "seed",
+        "0"
+       ],
+       [
+        "viste",
+        "8"
+       ],
+       [
+        "ρ_recupero",
+        "0,5"
+       ],
+       [
+        "margine_min",
+        "0,10"
+       ]
+      ],
+      "ref": "cluster/view_oracle_div2k.sh"
+     }
+    ]
    }
   ]
  }
