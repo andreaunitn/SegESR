@@ -3246,7 +3246,7 @@
     "title": "SR one-step su SD con pesi a 1 bit",
     "status": "running",
     "when": "14 dic",
-    "summary": "Direzione di efficienza: FreqOrtho (one-step su SD 2.1) con pesi a 1 bit. Nessun one-step basato su SD a 1 bit in letteratura; BiMaCoSR binarizza SinSR e perde la texture generata. In corso: diagnosi per gruppi e training del modello tutto binario.",
+    "summary": "Direzione di efficienza: FreqOrtho (one-step su SD 2.1) con pesi a 1 bit. Nessun one-step basato su SD a 1 bit in letteratura; BiMaCoSR binarizza SinSR e perde la texture generata. Tre varianti, dalla più economica: senza training, calibrazione a segni fissi, fine-tuning dei pesi; più la diagnosi per gruppi.",
     "detail": [
      "Idea dell'utente (14 dic): SR con un modello di diffusione binario a un passo; il metodo può essere di efficienza.",
      "Ricerca di novità (14 dic): quantizzazione dei one-step su SD solo su OSEDiff (PassionSR, CVPR 2025, 8/6 bit; QArtSR, arXiv 2503.05584, 4 bit ≈ FP e 2 bit), tutti del gruppo SJTU di Yulun Zhang; video e DiT: LSGQuant, QuantVSR, Q-DiT4SR (2026).",
@@ -3746,8 +3746,895 @@
       }
      },
      {
+      "id": "binary-ptq",
+      "title": "Variante 1: binarizzazione senza training",
+      "status": "planned",
+      "when": "14 dic",
+      "summary": "Da fare: FreqOrtho binarizzato così com'è (α·sign(W) su tutta la UNet), nessun training; valutazione come al solito. Misura quanto crolla a 1 bit senza correzione.",
+      "detail": [
+       "Ipotesi: a 1 bit la binarizzazione diretta di un modello addestrato crolla (a 8–4 bit funziona, PassionSR); serve come punto zero delle varianti 2 e 3.",
+       "Modello: il checkpoint binary_0.pt del training W1 (step 0, prima di ogni aggiornamento): segni e α presi dai pesi di FreqOrtho.",
+       "Valutazione: cluster/onestep_baselines.sh su RealSR, DRealSR, DIV2K, contro FreqOrtho FP."
+      ],
+      "params": [
+       [
+        "passi",
+        "0"
+       ],
+       [
+        "immagini",
+        "0"
+       ]
+      ],
+      "ref": "train.py (checkpoint 0), test.py",
+      "diagram": {
+       "alt": "FreqOrtho con la UNet binarizzata direttamente, tutto congelato, nessun training",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet a 1 bit",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "α·sign(W) dei pesi FP",
+         "tr": false,
+         "zoom": {
+          "alt": "Interno della UNet SD 2.1 di FreqOrtho: blocchi down0-down3, mid, up0-up3 con skip; dentro i blocchi ResNet e Transformer, quali layer sono a 1 bit e quali in precisione piena",
+          "caption": "SD 2.1: blocchi e layer, a 1 bit o in precisione piena.",
+          "nodes": [
+           {
+            "id": "cin",
+            "k": "fp",
+            "t": "conv_in",
+            "x": 0,
+            "y": 0,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "down0",
+            "k": "bin",
+            "t": "down0 (320 ch)",
+            "x": 144,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down1",
+            "k": "bin",
+            "t": "down1 (640 ch)",
+            "x": 288,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down2",
+            "k": "bin",
+            "t": "down2 (1280 ch)",
+            "x": 432,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down3",
+            "k": "bin",
+            "t": "down3 (1280 ch)",
+            "x": 576,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res"
+           },
+           {
+            "id": "mid",
+            "k": "bin",
+            "t": "mid (1280 ch)",
+            "x": 720,
+            "y": 0,
+            "w": 124,
+            "s": "Res, Tr, Res"
+           },
+           {
+            "id": "up0",
+            "k": "bin",
+            "t": "up0 (1280 ch)",
+            "x": 576,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res"
+           },
+           {
+            "id": "up1",
+            "k": "bin",
+            "t": "up1 (1280 ch)",
+            "x": 432,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "up2",
+            "k": "bin",
+            "t": "up2 (640 ch)",
+            "x": 288,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "up3",
+            "k": "bin",
+            "t": "up3 (320 ch)",
+            "x": 144,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "cout",
+            "k": "fp",
+            "t": "conv_out",
+            "x": 0,
+            "y": 120,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "rgn",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 0,
+            "y": 252,
+            "w": 124,
+            "s": "+ SiLU, FP"
+           },
+           {
+            "id": "rc1",
+            "k": "bin",
+            "t": "conv1 3×3",
+            "x": 144,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rte",
+            "k": "bin",
+            "t": "time_emb_proj",
+            "x": 288,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rgn2",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 432,
+            "y": 252,
+            "w": 124,
+            "s": "+ SiLU, FP"
+           },
+           {
+            "id": "rc2",
+            "k": "bin",
+            "t": "conv2 3×3",
+            "x": 576,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rsc",
+            "k": "bin",
+            "t": "shortcut 1×1",
+            "x": 720,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "tgn",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 0,
+            "y": 372,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "tpi",
+            "k": "bin",
+            "t": "proj_in",
+            "x": 144,
+            "y": 372,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "ta1",
+            "k": "bin",
+            "t": "self-attn",
+            "x": 288,
+            "y": 372,
+            "w": 124,
+            "s": "q k v out"
+           },
+           {
+            "id": "ta2",
+            "k": "bin",
+            "t": "cross-attn",
+            "x": 432,
+            "y": 372,
+            "w": 124,
+            "s": "q k v out"
+           },
+           {
+            "id": "tff",
+            "k": "bin",
+            "t": "FF GEGLU",
+            "x": 576,
+            "y": 372,
+            "w": 124,
+            "s": "2 linear"
+           },
+           {
+            "id": "tpo",
+            "k": "bin",
+            "t": "proj_out",
+            "x": 720,
+            "y": 372,
+            "w": 124,
+            "s": "1 bit"
+           }
+          ],
+          "edges": [
+           [
+            "cin",
+            "down0"
+           ],
+           [
+            "down0",
+            "down1"
+           ],
+           [
+            "down1",
+            "down2"
+           ],
+           [
+            "down2",
+            "down3"
+           ],
+           [
+            "down3",
+            "mid"
+           ],
+           [
+            "mid",
+            "up0",
+            "",
+            "v"
+           ],
+           [
+            "up0",
+            "up1"
+           ],
+           [
+            "up1",
+            "up2"
+           ],
+           [
+            "up2",
+            "up3"
+           ],
+           [
+            "up3",
+            "cout"
+           ],
+           [
+            "down0",
+            "up3",
+            "skip"
+           ],
+           [
+            "down1",
+            "up2",
+            "skip"
+           ],
+           [
+            "down2",
+            "up1",
+            "skip"
+           ],
+           [
+            "down3",
+            "up0",
+            "skip"
+           ],
+           [
+            "rgn",
+            "rc1"
+           ],
+           [
+            "rc1",
+            "rte"
+           ],
+           [
+            "rte",
+            "rgn2"
+           ],
+           [
+            "rgn2",
+            "rc2"
+           ],
+           [
+            "rc2",
+            "rsc"
+           ],
+           [
+            "tgn",
+            "tpi"
+           ],
+           [
+            "tpi",
+            "ta1"
+           ],
+           [
+            "ta1",
+            "ta2"
+           ],
+           [
+            "ta2",
+            "tff"
+           ],
+           [
+            "tff",
+            "tpo"
+           ]
+          ],
+          "labels": [
+           {
+            "t": "Dentro un blocco ResNet (i down/upsample sono conv come queste)",
+            "x": 0,
+            "y": 240
+           },
+           {
+            "t": "Dentro un Transformer (LayerNorm in FP prima di ogni sotto-blocco)",
+            "x": 0,
+            "y": 360
+           },
+           {
+            "t": "In parallelo a ogni layer a 1 bit: LoRA di FreqOrtho (rango 4, esperti) in FP; bias in FP.",
+            "x": 0,
+            "y": 458
+           },
+           {
+            "t": "Embedding del tempo, VAE e text encoder: FP.",
+            "x": 0,
+            "y": 478
+           }
+          ]
+         }
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
+      "id": "binary-calib",
+      "title": "Variante 2: calibrazione leggera (segni fissi)",
+      "status": "planned",
+      "when": "14 dic",
+      "summary": "Da fare: segni dei pesi fissi; si addestrano solo gli α per canale e le LoRA di FreqOrtho, per distillazione da FreqOrtho FP. Costa poco, come una quantizzazione post-training.",
+      "detail": [
+       "Ipotesi: gran parte del danno della binarizzazione si recupera riscalando i canali e adattando le LoRA, senza cambiare i segni.",
+       "Training: come W1 (MSE fra le uscite della UNet binaria e di FreqOrtho FP, input LSDIR, prompt vuoto), ma addestrabili solo α (uno per canale d'uscita) e LoRA.",
+       "Confronto: con la variante 1 (nessun training) e la 3 (anche i segni cambiano) dice quanto training serve davvero.",
+       "Da implementare in train.py (opzione per tenere fissi i segni)."
+      ],
+      "params": [
+       [
+        "passi",
+        "2000"
+       ],
+       [
+        "batch",
+        "2"
+       ],
+       [
+        "lr",
+        "1e-4"
+       ],
+       [
+        "seed",
+        "123"
+       ]
+      ],
+      "ref": "train.py (da estendere)",
+      "diagram": {
+       "alt": "FreqOrtho con la UNet a 1 bit a segni fissi; si addestrano solo α e LoRA, con MSE verso FreqOrtho FP",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet a 1 bit",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "segni fissi; α e LoRA addestrabili",
+         "zoom": {
+          "alt": "Interno della UNet SD 2.1 di FreqOrtho: blocchi down0-down3, mid, up0-up3 con skip; dentro i blocchi ResNet e Transformer, quali layer sono a 1 bit e quali in precisione piena",
+          "caption": "SD 2.1: blocchi e layer, a 1 bit o in precisione piena.",
+          "nodes": [
+           {
+            "id": "cin",
+            "k": "fp",
+            "t": "conv_in",
+            "x": 0,
+            "y": 0,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "down0",
+            "k": "bin",
+            "t": "down0 (320 ch)",
+            "x": 144,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down1",
+            "k": "bin",
+            "t": "down1 (640 ch)",
+            "x": 288,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down2",
+            "k": "bin",
+            "t": "down2 (1280 ch)",
+            "x": 432,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down3",
+            "k": "bin",
+            "t": "down3 (1280 ch)",
+            "x": 576,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res"
+           },
+           {
+            "id": "mid",
+            "k": "bin",
+            "t": "mid (1280 ch)",
+            "x": 720,
+            "y": 0,
+            "w": 124,
+            "s": "Res, Tr, Res"
+           },
+           {
+            "id": "up0",
+            "k": "bin",
+            "t": "up0 (1280 ch)",
+            "x": 576,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res"
+           },
+           {
+            "id": "up1",
+            "k": "bin",
+            "t": "up1 (1280 ch)",
+            "x": 432,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "up2",
+            "k": "bin",
+            "t": "up2 (640 ch)",
+            "x": 288,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "up3",
+            "k": "bin",
+            "t": "up3 (320 ch)",
+            "x": 144,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "cout",
+            "k": "fp",
+            "t": "conv_out",
+            "x": 0,
+            "y": 120,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "rgn",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 0,
+            "y": 252,
+            "w": 124,
+            "s": "+ SiLU, FP"
+           },
+           {
+            "id": "rc1",
+            "k": "bin",
+            "t": "conv1 3×3",
+            "x": 144,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rte",
+            "k": "bin",
+            "t": "time_emb_proj",
+            "x": 288,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rgn2",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 432,
+            "y": 252,
+            "w": 124,
+            "s": "+ SiLU, FP"
+           },
+           {
+            "id": "rc2",
+            "k": "bin",
+            "t": "conv2 3×3",
+            "x": 576,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rsc",
+            "k": "bin",
+            "t": "shortcut 1×1",
+            "x": 720,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "tgn",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 0,
+            "y": 372,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "tpi",
+            "k": "bin",
+            "t": "proj_in",
+            "x": 144,
+            "y": 372,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "ta1",
+            "k": "bin",
+            "t": "self-attn",
+            "x": 288,
+            "y": 372,
+            "w": 124,
+            "s": "q k v out"
+           },
+           {
+            "id": "ta2",
+            "k": "bin",
+            "t": "cross-attn",
+            "x": 432,
+            "y": 372,
+            "w": 124,
+            "s": "q k v out"
+           },
+           {
+            "id": "tff",
+            "k": "bin",
+            "t": "FF GEGLU",
+            "x": 576,
+            "y": 372,
+            "w": 124,
+            "s": "2 linear"
+           },
+           {
+            "id": "tpo",
+            "k": "bin",
+            "t": "proj_out",
+            "x": 720,
+            "y": 372,
+            "w": 124,
+            "s": "1 bit"
+           }
+          ],
+          "edges": [
+           [
+            "cin",
+            "down0"
+           ],
+           [
+            "down0",
+            "down1"
+           ],
+           [
+            "down1",
+            "down2"
+           ],
+           [
+            "down2",
+            "down3"
+           ],
+           [
+            "down3",
+            "mid"
+           ],
+           [
+            "mid",
+            "up0",
+            "",
+            "v"
+           ],
+           [
+            "up0",
+            "up1"
+           ],
+           [
+            "up1",
+            "up2"
+           ],
+           [
+            "up2",
+            "up3"
+           ],
+           [
+            "up3",
+            "cout"
+           ],
+           [
+            "down0",
+            "up3",
+            "skip"
+           ],
+           [
+            "down1",
+            "up2",
+            "skip"
+           ],
+           [
+            "down2",
+            "up1",
+            "skip"
+           ],
+           [
+            "down3",
+            "up0",
+            "skip"
+           ],
+           [
+            "rgn",
+            "rc1"
+           ],
+           [
+            "rc1",
+            "rte"
+           ],
+           [
+            "rte",
+            "rgn2"
+           ],
+           [
+            "rgn2",
+            "rc2"
+           ],
+           [
+            "rc2",
+            "rsc"
+           ],
+           [
+            "tgn",
+            "tpi"
+           ],
+           [
+            "tpi",
+            "ta1"
+           ],
+           [
+            "ta1",
+            "ta2"
+           ],
+           [
+            "ta2",
+            "tff"
+           ],
+           [
+            "tff",
+            "tpo"
+           ]
+          ],
+          "labels": [
+           {
+            "t": "Dentro un blocco ResNet (i down/upsample sono conv come queste)",
+            "x": 0,
+            "y": 240
+           },
+           {
+            "t": "Dentro un Transformer (LayerNorm in FP prima di ogni sotto-blocco)",
+            "x": 0,
+            "y": 360
+           },
+           {
+            "t": "In parallelo a ogni layer a 1 bit: LoRA di FreqOrtho (rango 4, esperti) in FP; bias in FP.",
+            "x": 0,
+            "y": 458
+           },
+           {
+            "t": "Embedding del tempo, VAE e text encoder: FP.",
+            "x": 0,
+            "y": 478
+           }
+          ]
+         }
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "mse",
+         "k": "op",
+         "t": "MSE",
+         "x": 410,
+         "y": 130,
+         "w": 68
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "FreqOrtho FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "insegnante"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ],
+        [
+         "unet",
+         "mse",
+         "loss"
+        ],
+        [
+         "teach",
+         "mse",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
       "id": "binary-w1",
-      "title": "FreqOrtho binario W1 (UNet tutta a 1 bit)",
+      "title": "Variante 3: fine-tuning dei pesi a 1 bit (W1, UNet tutta)",
       "status": "running",
       "when": "14 dic",
       "summary": "In corso: tutta la UNet di FreqOrtho a 1 bit (solo pesi), addestrata per distillazione dal modello a precisione piena, poi valutata come al solito su RealSR, DRealSR e DIV2K.",
