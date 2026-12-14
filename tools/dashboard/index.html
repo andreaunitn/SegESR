@@ -70,6 +70,11 @@ td.num, th.num { text-align: right; }
 .val-legend i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; }
 table.val { font-size: 13px; margin-top: 6px; }
 table.val td, table.val th { padding: 1px 6px; }
+table.rel-test { margin-top: 12px; }
+table.rel-test tr.ds-first td { border-top: 1px solid var(--border); }
+.verdict-kill, .verdict-pass { margin: 6px 0 0; font-size: 13px; font-weight: 600; }
+.verdict-kill { color: var(--fail); }
+.verdict-pass { color: var(--run); }
 .test-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .test-row:last-child { border-bottom: 0; }
 .test-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -329,6 +334,28 @@ function renderJobs(jobs) {
 // Spearman per epoch for the reliability head)
 const VAL_ONESTEP = { x: "step", series: [["psnr", "PSNR ↑", 3, true], ["lpips", "LPIPS ↓", 4, false]] };
 const VAL_RELIABILITY = { x: "epoch", series: [["auroc", "AUROC ↑", 4, true], ["spearman_p", "Spearman ↑", 4, true]] };
+// Probe runs: AUROC of the control and of v0 + UNet on one shared scale (the comparison of the kill rule)
+const VAL_PROBE = { x: "epoch", shared: true, series: [["control_auroc", "controllo ↑", 4, true], ["unet_auroc", "v0 + UNet ↑", 4, true]] };
+const PROBE_NAMES = { control: "controllo", unet: "v0 + UNet", unet_only: "solo UNet", v0: "v0", testa: "testa" };
+// Test of best.pt on the held-out datasets (chosen on the LSDIR validation only): AUROC, Spearman and ECE per model,
+// the trivial baselines (AUROC only) last; best value of each row in bold
+const TEST_METRICS = [["auroc", "AUROC", true], ["spearman_p", "Spearman", true], ["ece", "ECE", false]];
+const BASELINE_NAMES = { sr_hf_energy: "energia HF", lr_std: "std LR" };
+function reliabilityTest(t) {
+  if (!t || !Object.keys(t.results).length) return "";
+  const models = [...new Set(Object.values(t.results).flatMap(Object.keys))];
+  const label = m => PROBE_NAMES[m] || BASELINE_NAMES[m] || m;
+  const rows = Object.entries(t.results).map(([ds, ms]) => TEST_METRICS.map(([key, name, up], i) => {
+    const vs = models.map(m => ms[m]?.[key]).filter(v => typeof v === "number");
+    const best = vs.length > 1 ? (up ? Math.max(...vs) : Math.min(...vs)) : null;
+    return `<tr${i === 0 ? ' class="ds-first"' : ""}><td>${i === 0 ? `<b>${esc(ds)}</b>` : ""}</td><td>${name}</td>${models.map(m => {
+      const v = ms[m]?.[key];
+      return `<td class="num${v === best ? " best" : ""}">${typeof v === "number" ? fmt(v, 3) : ""}</td>`; }).join("")}</tr>`;
+  }).join("")).join("");
+  const v = t.verdict;
+  const verdict = v ? `<p class="${v.kill ? "verdict-kill" : "verdict-pass"}">Guadagno su DRealSR ${v.drealsr_gain >= 0 ? "+" : ""}${fmt(v.drealsr_gain, 4)} (soglia ${fmt(v.min_gain, 2)}): ${v.kill ? "kill" : "superato"}</p>` : "";
+  return `<table class="val rel-test"><tr><th colspan="2">Test di best.pt</th>${models.map(m => `<th class="num">${esc(label(m))}</th>`).join("")}</tr>${rows}</table>${verdict}`;
+}
 function valChart(val, spec = VAL_ONESTEP) {
   // The side margins fit the longest value label of their series (about 6.6 px per character at 11 px)
   const width = ([key, , digits]) => Math.max(0, ...val.map(v => typeof v[key] === "number" ? v[key].toFixed(digits).length : 0)) * 6.6 + 8;
@@ -339,8 +366,9 @@ function valChart(val, spec = VAL_ONESTEP) {
   const colors = ["var(--accent)", "var(--pend)"], labelXs = [[L - 4, "end"], [W - R + 4, "start"]];
   let svg = `<line class="grid" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
     <text x="${L}" y="${H - 6}">0</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${xMax}</text>`;
+  const all = spec.series.flatMap(([key]) => val.map(v => v[key]).filter(v => typeof v === "number"));
   spec.series.forEach(([key, , digits], i) => {
-    const vs = val.map(v => v[key]).filter(v => typeof v === "number");
+    const vs = spec.shared ? all : val.map(v => v[key]).filter(v => typeof v === "number");
     if (!vs.length) return;
     let lo = Math.min(...vs), hi = Math.max(...vs);
     if (hi - lo < 1e-9) { lo -= 1e-3; hi += 1e-3; }
@@ -388,8 +416,9 @@ function runCard(r) {
         <span>Job</span><span>${(r.jobs || []).map(j => esc(j.jobid)).join(", ") || "—"}</span>
       </div>
       <div class="chips">${(r.checkpoints || []).map(c => `<span class="chip">${esc(reliability ? c : onestep ? "step " + stepOf(c) : c)}</span>`).join("") || `<span class="muted">nessun checkpoint</span>`}</div>
+      ${reliability ? reliabilityTest(r.test) : ""}
     </div>
-    <div class="thumb">${onestep ? (r.val && r.val.length ? valChart(r.val, reliability ? VAL_RELIABILITY : VAL_ONESTEP) : "nessuna validation") : imgPath ? `<img loading="lazy" src="/image?path=${encodeURIComponent(imgPath)}" data-title="${esc(r.name)} · ${esc(chosen)}" alt="${esc(chosen)}">
+    <div class="thumb">${onestep ? (r.val && r.val.length ? valChart(r.val, reliability ? (r.name.startsWith("reliability_probe/") ? VAL_PROBE : VAL_RELIABILITY) : VAL_ONESTEP) : "nessuna validation") : imgPath ? `<img loading="lazy" src="/image?path=${encodeURIComponent(imgPath)}" data-title="${esc(r.name)} · ${esc(chosen)}" alt="${esc(chosen)}">
       <select data-run="${esc(r.name)}">${samples.map(s => `<option ${s === chosen ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>` : "nessuna validation"}</div>
   </div>`;
 }

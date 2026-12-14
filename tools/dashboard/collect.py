@@ -297,6 +297,25 @@ def read_args(out):
         return {}
 
 
+def reliability_test(path):
+    """Test of best.pt (eval_best/results.json) -> {"results": {dataset: {model: {auroc, spearman_p, ece}}}, "verdict"}.
+    train_reliability.py writes one model per dataset ("testa"), probe_reliability.py one entry per probe."""
+    try:
+        with open(path) as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    keys = ("auroc", "spearman_p", "ece")
+    results = {}
+    for dataset, value in data.get("results", {}).items():
+        models = {"testa": value} if "auroc" in value else value
+        results[dataset] = {m: {k: v.get(k) for k in keys} for m, v in models.items() if isinstance(v, dict)}
+        # Trivial indicators (AUROC) of train_reliability.py: HF energy of the output, std of the LR
+        for name, auroc in (value.get("baselines") or {}).items() if "auroc" in value else ():
+            results[dataset][name] = {"auroc": auroc}
+    return {"results": results, "verdict": data.get("verdict")}
+
+
 def reliability_runs(all_jobs):
     """One entry per run of train_reliability.py (cluster/reliability_head.sh) and probe_reliability.py
     (cluster/reliability_probe.sh): progress from the log lines "epoch E step S/T: loss ..." (before them, the last
@@ -352,7 +371,11 @@ def reliability_runs(all_jobs):
         except (OSError, ValueError):
             history = []
         checkpoints = [c for c in ("best.pt", "last.pt") if os.path.exists(os.path.join(out, c))]
-        finished = os.path.exists(os.path.join(out, "eval_best", "results.json"))
+        test = reliability_test(os.path.join(out, "eval_best", "results.json"))
+        finished = test is not None
+        if finished and progress and progress.get("total"):
+            # The log prints the loss every 100 steps: the last steps after the last line are not in it
+            progress["step"] = progress["total"]
         states = [j["state"] for j in run_jobs]
         state = ("RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states
                  else "COMPLETED" if finished else states[-1])
@@ -360,7 +383,7 @@ def reliability_runs(all_jobs):
             "output_dir": out, "name": f"{jobname}/{name}", "kind": "reliability",
             "jobs": [{k: j.get(k) for k in ("jobid", "state", "elapsed", "start", "end", "nodelist", "reason")} for j in run_jobs],
             "progress": progress, "checkpoints": checkpoints, "final_model": finished, "samples": [],
-            "val": history, "state": state, "sort": int(re.sub(r"\D.*", "", job["jobid"]) or 0),
+            "val": history, "test": test, "state": state, "sort": int(re.sub(r"\D.*", "", job["jobid"]) or 0),
             "mtime": os.path.getmtime(out) if os.path.isdir(out) else 0,
         })
     return runs
