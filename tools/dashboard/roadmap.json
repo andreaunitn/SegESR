@@ -3079,6 +3079,123 @@
      ],
      "labels": []
     }
+   },
+   {
+    "id": "view-fusion",
+    "title": "Fusione appresa delle 8 viste",
+    "status": "planned",
+    "when": "14 dic",
+    "summary": "Una rete che riceve le 8 SR allineate (ed eventualmente segmentazione o altre modalità dall'LR) e produce l'immagine finale scegliendo per zona la vista migliore, invece di farne la media. Test oracolo: dove FreqOrtho inventa, almeno una vista ha il dettaglio vero?",
+    "detail": [
+     "Ipotesi: nelle zone inventate il dettaglio vero è presente in qualche vista; una rete può imparare a sceglierlo senza sfocare, a differenza della media.",
+     "Rischio: le viste partono dallo stesso LR, nessuna informazione nuova; se nessuna vista ha il dettaglio vero, nessuna fusione (anche con la segmentazione) può recuperarlo.",
+     "Test oracolo: per ogni finestra inventata da FreqOrtho, la migliore fra le altre 7 viste guardando la GT (il massimo per qualsiasi selettore); controllo casuale con le viste prese in un'altra finestra della stessa immagine. Anche con i 4 altri modelli generativi al posto delle viste.",
+     "Regola di kill fissata prima: su RealSR o DRealSR, quota di finestre inventate recuperate (ρ ≥ 0,5) dalla vista migliore meno quella del controllo casuale < 0,10.",
+     "Solo CPU sul cluster, pochi minuti.",
+     "Probabilità stimata prima del test: circa 25% di passarlo, circa 15% di arrivare a un paper."
+    ],
+    "params": [
+     [
+      "immagini",
+      "193"
+     ],
+     [
+      "viste",
+      "8"
+     ],
+     [
+      "ρ_recupero",
+      "0,5"
+     ],
+     [
+      "margine_min",
+      "0,10"
+     ],
+     [
+      "seed",
+      "0"
+     ]
+    ],
+    "ref": "view_oracle_probe.py",
+    "diagram": {
+     "alt": "FreqOrtho congelato sulle 8 viste dell'LR; una rete di fusione addestrabile riceve le 8 uscite allineate, con segmentazione o altre modalità opzionali, e produce l'immagine finale",
+     "nodes": [
+      {
+       "id": "lr",
+       "k": "img",
+       "t": "LR",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "id": "views",
+       "k": "op",
+       "t": "8 viste",
+       "x": 92,
+       "y": 0,
+       "w": 130,
+       "s": "flip e rotazioni"
+      },
+      {
+       "id": "fo",
+       "k": "back",
+       "t": "FreqOrtho-SR × 8",
+       "x": 258,
+       "y": 0,
+       "w": 190,
+       "s": "un passo per vista"
+      },
+      {
+       "id": "fuse",
+       "k": "new",
+       "t": "Rete di fusione",
+       "x": 484,
+       "y": 0,
+       "w": 150,
+       "s": "sceglie per zona"
+      },
+      {
+       "id": "out",
+       "k": "img",
+       "t": "SR",
+       "x": 670,
+       "y": 0
+      },
+      {
+       "id": "seg",
+       "k": "ext",
+       "t": "Segmentazione",
+       "x": 484,
+       "y": 140,
+       "w": 150,
+       "s": "opzionale, dall'LR"
+      }
+     ],
+     "edges": [
+      [
+       "lr",
+       "views"
+      ],
+      [
+       "views",
+       "fo"
+      ],
+      [
+       "fo",
+       "fuse"
+      ],
+      [
+       "fuse",
+       "out"
+      ],
+      [
+       "seg",
+       "fuse",
+       "cond"
+      ]
+     ],
+     "labels": []
+    }
    }
   ]
  }
