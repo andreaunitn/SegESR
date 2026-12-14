@@ -66,6 +66,13 @@ def main(argv=None):
     for name in ("pretrained_model_path", "pretrained_path", "input_image", "sr_dir", "output_dir"):
         setattr(args, name, os.path.abspath(getattr(args, name)))
 
+    os.makedirs(args.output_dir, exist_ok=True)
+    names = sorted(glob.glob(f"{args.input_image}/*.png"))
+    todo = [n for n in names if not os.path.exists(os.path.join(args.output_dir, Path(n).stem + ".pt"))]
+    print(f"{len(names)} images, {len(todo)} to process", flush=True)
+    if not todo:
+        return
+
     sys.path.insert(0, str(FREQORTHO_DIR))
     from pisasr import PiSASR_eval
     from src.my_utils.wavelet_color_fix import adain_color_fix
@@ -76,10 +83,6 @@ def main(argv=None):
     for i, block in enumerate(model.unet.up_blocks):
         block.register_forward_hook(lambda m, inp, out, i=i: captured.__setitem__(f"up{i}", out))
 
-    os.makedirs(args.output_dir, exist_ok=True)
-    names = sorted(glob.glob(f"{args.input_image}/*.png"))
-    todo = [n for n in names if not os.path.exists(os.path.join(args.output_dir, Path(n).stem + ".pt"))]
-    print(f"{len(names)} images, {len(todo)} to process", flush=True)
     checked = []
     bar = tqdm(todo, desc=f"UNet features {Path(args.output_dir).name}", mininterval=30)
     for name in bar:

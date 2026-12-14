@@ -2,7 +2,7 @@ import torch
 
 from data_tools.unet_features import pool_to_grid
 from segesr.reliability.head import ReliabilityHead, head_loss
-from segesr.reliability.probe import Probe, ProbeData, collate_eval, v0_features
+from segesr.reliability.probe import Probe, ProbeData, channel_stats, collate_eval, v0_features
 from test_reliability_head import _toy_data   # pytest puts tests/ on the path
 
 UNET = {"up0": (1280, 2), "up1": (1280, 4), "up2": (640, 4), "up3": (320, 4)}   # channels, side on a 4x4 grid
@@ -54,3 +54,16 @@ def test_probe_data_adds_the_unet_features(tmp_path):
     assert item["up0"].shape == (1280, 2, 2) and item["up3"].dtype == torch.float16 and "psnr" not in item
     b = collate_eval([item])
     assert b["sr"].shape == (1, 3, 64, 64) and b["name"] == "a"
+
+def test_channel_stats_and_standardization():
+    torch.manual_seed(0)
+    a = [{"up1": torch.randn(4, 3, 4, 4) * torch.tensor([1., 10., 100.]).view(1, 3, 1, 1) + 5} for _ in range(3)]
+    stats = channel_stats(a)
+    x = torch.cat([b["up1"] for b in a]).transpose(0, 1).reshape(3, -1)
+    assert torch.allclose(stats["up1"][0], x.mean(1), atol=1e-4)
+    assert torch.allclose(stats["up1"][1], x.std(1, unbiased=False), rtol=1e-4)
+    probe = Probe({"up1": 3}, proj=8, width=16)
+    before = probe(a[0])
+    probe.set_norm({**stats, "v0": (torch.zeros(192), torch.ones(192))})   # unused sources are ignored
+    assert not torch.allclose(before, probe(a[0]))
+    assert "mean_up1" in probe.state_dict()

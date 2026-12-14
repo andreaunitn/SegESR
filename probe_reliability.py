@@ -5,6 +5,7 @@ of LSDIR (the training images of the v0 head; the last --val images are held out
     control     features of the frozen v0 head (from SR output and bicubic LR) only;
     unet        v0 features + the four UNet decoder block outputs (data_tools/unet_features.py);
     unet_only   the UNet features only.
+Every source is standardized per channel with the mean and std of the first --norm_images training images (0: off).
 Same targets and loss as v0. Each epoch every probe is validated (AUROC); its best state is evaluated at the end on
 RealSR and DRealSR, with the v0 head itself as reference -> <out>/eval_best/results.json.
 Verdict: KILL if the unet probe gains less than --min_gain AUROC over the control on DRealSR.
@@ -28,7 +29,8 @@ from torch.utils.data import DataLoader, Dataset
 from data_tools.reliability_targets import luminance, window_stats
 from segesr.reliability.data import load_pair
 from segesr.reliability.head import INVENTED_RHO, MIN_ENERGY, ReliabilityHead, auroc, head_loss, spearman
-from segesr.reliability.probe import UNET_KEYS, Probe, ProbeData, collate_eval, load_unet_features, v0_features
+from segesr.reliability.probe import (UNET_KEYS, Probe, ProbeData, channel_stats, collate_eval, load_unet_features,
+                                      v0_features)
 from test_reliability import metrics
 
 ROOT = Path(__file__).resolve().parent
@@ -104,6 +106,8 @@ def main():
     parser.add_argument("--proj", type=int, default=64)
     parser.add_argument("--width", type=int, default=128)
     parser.add_argument("--min_gain", type=float, default=0.01)
+    parser.add_argument("--norm_images", type=int, default=0,
+                        help="Training images for the per-channel standardization of the sources (0: none).")
     parser.add_argument("--workers", type=int, default=8)
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--eval_datasets", nargs="*", default=["RealSR", "DRealSR"])
@@ -132,6 +136,14 @@ def main():
 
     channels = {"v0": V0_CHANNELS, **UNET_CHANNELS}
     probes = {k: Probe({s: channels[s] for s in srcs}, args.proj, args.width).to(device) for k, srcs in PROBES.items()}
+    if args.norm_images:
+        norm_loader = DataLoader(ProbeData(args.data_dir, names[:args.norm_images], feature_dir), args.batch_size,
+                                 num_workers=args.workers)
+        stats = channel_stats(sources(b, head, device)[0] for b in norm_loader)
+        for m in probes.values():
+            m.set_norm(stats)
+        print(f"Per-channel standardization from {args.norm_images} images: std range "
+              + ", ".join(f"{k} {s.min().item():.2f}-{s.max().item():.2f}" for k, (_, s) in sorted(stats.items())), flush=True)
     for k, m in probes.items():
         print(f"Probe {k}: {', '.join(PROBES[k])}; {sum(p.numel() for p in m.parameters()) / 1e6:.2f} M parameters",
               flush=True)

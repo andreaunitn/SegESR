@@ -17,6 +17,7 @@
 #
 # Usage (from the repository root):
 #   sbatch --comment="code:<rev> run:v1probe" cluster/reliability_probe.sh
+#   RUN=v1probe_norm PROBE_ARGS="--epochs 20 --norm_images 200" sbatch cluster/reliability_probe.sh   (features reused)
 
 set -euo pipefail
 
