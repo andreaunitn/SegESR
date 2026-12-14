@@ -2819,6 +2819,163 @@
      ]
     ],
     "ref": "self_reference_probe.py"
+   },
+   {
+    "id": "cert-sr",
+    "title": "SR certificata: un limite garantito al dettaglio inventato",
+    "status": "planned",
+    "when": "14 dic",
+    "summary": "L'utente sceglie α; le finestre fuori dalla maschera conforme vengono prese da un'uscita conservativa (Real-ESRNet o media delle 8 viste), con transizione sfumata, così l'immagine stessa porta la garanzia. Test: a parità di dettaglio inventato, batte la miscela globale SR + uscita conservativa in LPIPS?",
+    "detail": [
+     "Ipotesi: l'accordo di FreqOrtho con se stesso sulle 8 viste localizza il dettaglio inventato abbastanza bene che sostituire solo quelle finestre costa meno qualità percettiva di una miscela globale con lo stesso tasso di dettaglio inventato.",
+     "Diversa dai test di gating dell'11 dic: lì i punteggi venivano dal solo LR (molto più deboli dell'accordo) e si cercava un guadagno nelle metriche, non una garanzia.",
+     "Vicini in letteratura: Adame et al. 2025 e CARM (solo maschere, senza immagine certificata), SGVD 2611.16310 (fusione generativo/osservato guidata dall'incertezza nel deraining video, senza garanzia), Uncertainty-guided LDM 2608.25998 (regressione + diffusione nelle zone incerte, senza garanzia), Sphinx 2511.18672, TGSR 2610.14281.",
+     "Punteggi: accordo sulle viste, accordo con 4 modelli, v0, caso, oracolo. Uscite conservative: Real-ESRNet, media delle 8 viste. Misure: tasso di finestre inventate, di dettaglio vero, LPIPS, PSNR.",
+     "Regola di kill fissata prima: a α 0,10, con l'accordo sulle viste, l'LPIPS dell'uscita certificata deve essere più basso di quello della miscela globale allo stesso tasso di inventato di almeno 0,01, su RealSR e DRealSR, per almeno un'uscita conservativa (la stessa sui due dataset). Cuciture controllate a occhio sugli esempi salvati.",
+     "Probabilità stimata prima del test: circa 50% di passarlo, circa 25% di arrivare a un paper accettato."
+    ],
+    "params": [
+     [
+      "immagini",
+      "193"
+     ],
+     [
+      "finestra",
+      "16"
+     ],
+     [
+      "α_kill",
+      "0,10"
+     ],
+     [
+      "guadagno_min",
+      "0,01"
+     ],
+     [
+      "sfumatura",
+      "4"
+     ],
+     [
+      "griglia",
+      "11"
+     ]
+    ],
+    "ref": "certified_sr.py",
+    "diagram": {
+     "alt": "FreqOrtho congelato produce l'SR e le 8 viste; dall'accordo fra le viste la maschera conforme a rischio α; le finestre non fidate vengono prese da un'uscita conservativa con transizione sfumata",
+     "nodes": [
+      {
+       "id": "lr",
+       "k": "img",
+       "t": "LR",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "id": "fo",
+       "k": "back",
+       "t": "FreqOrtho-SR",
+       "x": 92,
+       "y": 0,
+       "w": 190,
+       "s": "un passo"
+      },
+      {
+       "id": "sr",
+       "k": "img",
+       "t": "SR",
+       "x": 318,
+       "y": 0
+      },
+      {
+       "id": "comp",
+       "k": "newc",
+       "t": "Composizione",
+       "x": 440,
+       "y": 0,
+       "w": 170,
+       "s": "sfumata per finestra"
+      },
+      {
+       "id": "out",
+       "k": "img",
+       "t": "cert",
+       "x": 646,
+       "y": 0
+      },
+      {
+       "id": "views",
+       "k": "back",
+       "t": "FreqOrtho × 8 viste",
+       "x": 92,
+       "y": 140,
+       "w": 190,
+       "s": "flip e rotazioni"
+      },
+      {
+       "id": "mask",
+       "k": "newc",
+       "t": "Maschera conforme",
+       "x": 318,
+       "y": 140,
+       "w": 166,
+       "s": "rischio α"
+      },
+      {
+       "id": "fb",
+       "k": "ext",
+       "t": "Uscita conservativa",
+       "x": 520,
+       "y": 140,
+       "w": 200,
+       "s": "Real-ESRNet o media"
+      }
+     ],
+     "edges": [
+      [
+       "lr",
+       "fo"
+      ],
+      [
+       "fo",
+       "sr"
+      ],
+      [
+       "sr",
+       "comp"
+      ],
+      [
+       "comp",
+       "out"
+      ],
+      [
+       "lr",
+       "views",
+       "",
+       "v"
+      ],
+      [
+       "views",
+       "mask",
+       "cond"
+      ],
+      [
+       "sr",
+       "mask",
+       "cond"
+      ],
+      [
+       "mask",
+       "comp",
+       "new"
+      ],
+      [
+       "fb",
+       "comp"
+      ]
+     ],
+     "labels": []
+    }
    }
   ]
  }
