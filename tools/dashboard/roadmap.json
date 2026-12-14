@@ -2981,6 +2981,100 @@
      ],
      "labels": []
     }
+   },
+   {
+    "id": "view-mean",
+    "title": "Auto-ensemble di FreqOrtho sulle 8 viste",
+    "status": "planned",
+    "when": "14 dic",
+    "summary": "Nel test della SR certificata la media delle 8 viste di FreqOrtho batteva l'SR su LPIPS, PSNR e dettaglio inventato. Regge anche sulle metriche senza riferimento (MUSIQ, MANIQA, CLIPIQA)? Se sì, la direzione è distillarla in un solo passaggio.",
+    "detail": [
+     "Ipotesi: le viste concordano sul dettaglio vero e divergono su quello inventato; la media toglie l'inventato senza sfocare abbastanza da far crollare la qualità percepita.",
+     "Contro: il self-ensemble ×8 è noto dai modelli di regressione (EDSR, 2017); per un modello generativo la media di solito sfoca. Serve la ricerca di novità sulla distillazione prima di addestrare.",
+     "Test: data_tools/metrics.py su SR, media delle viste e sugli altri 5 modelli (Real-ESRNet, PiSA-SR, OSEDiff, FiDeSR, SeeSR), RealSR e DRealSR.",
+     "Regola di kill fissata prima: la media delle viste perde più del 3% relativo su MUSIQ, MANIQA o CLIPIQA rispetto all'SR, su RealSR o DRealSR.",
+     "Probabilità stimata prima del test: circa 30% di passarlo."
+    ],
+    "params": [
+     [
+      "immagini",
+      "193"
+     ],
+     [
+      "viste",
+      "8"
+     ],
+     [
+      "perdita_max",
+      "3%"
+     ]
+    ],
+    "ref": "cluster/view_mean_metrics.sh",
+    "diagram": {
+     "alt": "FreqOrtho congelato applicato alle 8 viste dell'LR (flip e rotazioni); le uscite riportate in posizione e mediate pixel per pixel",
+     "nodes": [
+      {
+       "id": "lr",
+       "k": "img",
+       "t": "LR",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "id": "views",
+       "k": "op",
+       "t": "8 viste",
+       "x": 92,
+       "y": 0,
+       "w": 130,
+       "s": "flip e rotazioni"
+      },
+      {
+       "id": "fo",
+       "k": "back",
+       "t": "FreqOrtho-SR × 8",
+       "x": 258,
+       "y": 0,
+       "w": 190,
+       "s": "un passo per vista"
+      },
+      {
+       "id": "mean",
+       "k": "newc",
+       "t": "Media",
+       "x": 484,
+       "y": 0,
+       "w": 130,
+       "s": "dopo l'inversa"
+      },
+      {
+       "id": "out",
+       "k": "img",
+       "t": "media",
+       "x": 650,
+       "y": 0
+      }
+     ],
+     "edges": [
+      [
+       "lr",
+       "views"
+      ],
+      [
+       "views",
+       "fo"
+      ],
+      [
+       "fo",
+       "mean"
+      ],
+      [
+       "mean",
+       "out"
+      ]
+     ],
+     "labels": []
+    }
    }
   ]
  }

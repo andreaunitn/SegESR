@@ -75,3 +75,12 @@ def test_sinsr_scores_follow_the_sample_variance(tmp_path):
     assert img["var_lab"][left].max() < 1e-4 < img["var_lab"][~left].min()
     assert img["var_hf"][left].max() < img["var_hf"][~left].min()
     assert np.allclose(rgb_to_lab(np.ones((1, 3))), [[1, 0.5, 0.5]], atol=1e-4)
+
+def test_tta_mean_is_the_rounded_pixel_mean(tmp_path):
+    from PIL import Image
+    from data_tools.tta_views import mean
+    for d, v in (("a", 10), ("b", 13)):
+        (tmp_path / d).mkdir()
+        Image.fromarray(np.full((4, 4, 3), v, np.uint8)).save(tmp_path / d / "x.png")
+    mean([tmp_path / "a", tmp_path / "b"], tmp_path / "m")
+    assert (np.asarray(Image.open(tmp_path / "m" / "x.png")) == 12).all()   # round(11.5) = 12 (half to even)
