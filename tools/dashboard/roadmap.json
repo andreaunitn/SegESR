@@ -2409,16 +2409,20 @@
          {
           "id": "rel-conformal",
           "title": "Maschere conformi del dettaglio vero",
-          "status": "planned",
+          "status": "passed",
           "when": "14 dic",
-          "summary": "Quanta parte dell'output si può garantire come non inventata a rischio α: la v0 contro l'accordo fra modelli e gli indicatori banali. Kill se a α 0,10 la v0 non batte gli indicatori banali di 0,05 o copre meno del 40% del margine fra caso e oracolo.",
+          "summary": "A α 0,10 la v0 garantisce il 49% delle finestre su RealSR e il 34% su DRealSR, contro il 28% e il 19% del miglior indicatore banale; quota del margine fra caso e oracolo 0,57 e 0,43. Passa, di poco su DRealSR, e resta 0,02–0,03 sotto l'accordo fra modelli.",
           "detail": [
            "Conformal risk control (procedura di Adame et al.) sul nostro rischio: frazione delle finestre valide fidate ma inventate (ρ < 0,2).",
            "Punteggi: v0, accordo con 4 modelli generativi (5 modelli in tutto), accordo con 5 modelli più Real-ESRNet, std dell'LR, energia HF dell'output, caso, oracolo dalla GT.",
            "Split: metà calibrazione e metà test dentro RealSR e DRealSR, 200 volte; poi calibrazione su un dataset e test sull'altro.",
            "Il confronto con SinSR sulla metrica di Adame (L1 in Lab) è rimandato: metrica diversa dalla nostra e testa fuori dominio.",
+           "Dimensione della maschera a α 0,10 (RealSR / DRealSR): v0 0,487 / 0,339; accordo 5 modelli 0,511 / 0,364; con Real-ESRNet 0,518 / 0,371; std LR 0,277 / 0,194; energia HF 0,254 / 0,192; caso 0,212 / 0,160; oracolo 0,692 / 0,577.",
+           "Rischio empirico sotto α in tutti gli split interni (0,082 e 0,084 a α 0,10).",
+           "Fra dataset: calibrata su RealSR e testata su DRealSR il rischio sfora di poco (0,105 a α 0,10, 0,203 a α 0,20); al contrario resta sotto (0,078).",
+           "Esecuzione in locale, 1 minuto di CPU.",
            "Solo CPU, in locale, sugli output già calcolati.",
-           "Probabilità stimata che passi: circa 55%."
+           "Probabilità stimata prima del test: circa 55%."
           ],
           "params": [
            [
@@ -2457,7 +2461,8 @@
             "seed",
             "0"
            ]
-          ]
+          ],
+          "ref": "commit 605c48c, conformal_reliability.py"
          }
         ],
         "params": [
