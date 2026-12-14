@@ -3240,6 +3240,173 @@
       "ref": "commit 70cc5fb, cluster/view_oracle_div2k.sh"
      }
     ]
+   },
+   {
+    "id": "binary",
+    "title": "SR one-step su SD con pesi a 1 bit",
+    "status": "running",
+    "when": "14 dic",
+    "summary": "Direzione di efficienza: FreqOrtho (one-step su SD 2.1) binarizzato. Nessun one-step basato su SD a 1 bit in letteratura; BiMaCoSR binarizza SinSR e perde la texture generata. Primo passo: dove si concentra il danno.",
+    "detail": [
+     "Idea dell'utente (14 dic): SR con un modello di diffusione binario a un passo; il metodo può essere di efficienza.",
+     "Ricerca di novità (14 dic): quantizzazione dei one-step su SD solo su OSEDiff (PassionSR, CVPR 2025, 8/6 bit; QArtSR, arXiv 2503.05584, 4 bit ≈ FP e 2 bit), tutti del gruppo SJTU di Yulun Zhang; video e DiT: LSGQuant, QuantVSR, Q-DiT4SR (2026).",
+     "Binarizzazione: BI-DiffSR (NeurIPS 2024, multi-step, SR bicubica); BiMaCoSR (ICML 2025, stesso gruppo) su SinSR da 119M, non SD: su RealSR MUSIQ −8,9, MANIQA −0,11, FID +30 rispetto al FP, ma PSNR e LPIPS migliori, cioè perde la texture generata. Generazione: BinaryDM (ICLR 2025, W1A4), BitsFusion (NeurIPS 2024, SD 1.5 a 1,99 bit misti: i layer a 1 bit sono difficili).",
+     "Compressione per pruning e distillazione: AdcSR (CVPR 2025, −74% parametri), TinySR (CVPR 2026 Findings), TOC-SR, SPGSR (2026).",
+     "Spazio libero: one-step su SD a 1 bit. Rischi: il gruppo di BiMaCoSR può arrivarci prima; lo speedup binario è teorico senza kernel dedicati; il confronto onesto è con modelli potati a pari memoria (AdcSR, TinySR). Le citazioni di BiMaCoSR e PassionSR non sono state controllate (limite di richieste).",
+     "Probabilità stimata: circa 20–25% di arrivare a un paper."
+    ],
+    "children": [
+     {
+      "id": "binary-sens",
+      "title": "Sensibilità ai pesi a 1 bit per gruppi di layer",
+      "status": "running",
+      "when": "14 dic",
+      "summary": "In corso: ogni gruppo di layer della UNet di FreqOrtho (9 per posizione, 4 per tipo) binarizzato da solo e riaddestrato brevemente contro il modello a precisione piena. Il danno si concentra in pochi gruppi, o è diffuso?",
+      "detail": [
+       "Ipotesi: il crollo di qualità della binarizzazione (BiMaCoSR perde la texture generata) viene da pochi gruppi di layer; tenendoli a precisione piena, o con un ramo dedicato, il resto della UNet può andare a 1 bit.",
+       "Rischio: il danno è diffuso su tutta la UNet; allora una UNet SD quasi binaria non regge e la direzione cade.",
+       "Test: pesi W = α·sign(W) per canale (XNOR, solo pesi, attivazioni fp16) nel gruppo scelto; LoRA di FreqOrtho, bias, conv_in, conv_out ed embedding del tempo restano FP. 2000 passi di distillazione (MSE sull'uscita della UNet contro FreqOrtho FP, prompt vuoto) sugli input LSDIR. Configurazioni: fp, down0–down3, mid, up0–up3, res, attn1, attn2, ff, all (UNet tutta binaria, riferimento).",
+       "Misure su RealSR (100) e DRealSR (93), prima e dopo il riaddestramento: LPIPS e PSNR verso l'uscita FP, LPIPS verso la GT, rapporto dell'energia sopra 1/8 cicli/pixel (la texture sparisce?), MUSIQ e CLIPIQA.",
+       "Regola di kill fissata prima: danno d_g = LPIPS verso l'uscita FP dopo il riaddestramento (media dei due dataset). In almeno una delle due partizioni (posizione o tipo), i gruppi più dannosi che insieme fanno ≥ 50% della somma dei danni devono contenere ≤ 20% dei parametri binarizzati. Altrimenti kill.",
+       "Probabilità stimata prima del test: circa 55% di passarlo; passarlo è solo la condizione necessaria, circa 20–25% di arrivare a un paper."
+      ],
+      "params": [
+       [
+        "gruppi",
+        "13"
+       ],
+       [
+        "passi",
+        "2000"
+       ],
+       [
+        "batch",
+        "2"
+       ],
+       [
+        "lr",
+        "5e-5"
+       ],
+       [
+        "quota_danno",
+        "0,5"
+       ],
+       [
+        "quota_param",
+        "0,2"
+       ],
+       [
+        "seed",
+        "0"
+       ]
+      ],
+      "ref": "binary_sensitivity.py, cluster/binary_sensitivity.sh",
+      "diagram": {
+       "alt": "FreqOrtho con un gruppo di layer della UNet a 1 bit (addestrabile, il resto congelato in FP); l'uscita della UNet è confrontata con MSE con quella di FreqOrtho a precisione piena",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "back",
+         "t": "UNet FreqOrtho",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "LoRA e altri gruppi in FP"
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "bin",
+         "k": "new",
+         "t": "Gruppo g a 1 bit",
+         "x": 218,
+         "y": 130,
+         "w": 170,
+         "s": "α·sign(W), STE"
+        },
+        {
+         "id": "mse",
+         "k": "op",
+         "t": "MSE",
+         "x": 410,
+         "y": 130,
+         "w": 68
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "FreqOrtho FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "insegnante"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ],
+        [
+         "bin",
+         "unet",
+         "new"
+        ],
+        [
+         "unet",
+         "mse",
+         "loss"
+        ],
+        [
+         "teach",
+         "mse",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     }
+    ]
    }
   ]
  }

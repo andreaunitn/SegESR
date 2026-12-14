@@ -1,0 +1,73 @@
+import torch
+import torch.nn as nn
+
+import binary_sensitivity as bs
+
+
+def test_binarize_values_and_straight_through_gradient():
+    w = torch.tensor([[0.5, -1.5], [2.0, -2.0]], requires_grad=True)
+    wb = bs.binarize(w)
+    assert torch.allclose(wb, torch.tensor([[1.0, -1.0], [2.0, -2.0]]))
+    wb.sum().backward()
+    assert torch.allclose(w.grad, torch.ones_like(w))
+
+
+def test_groups():
+    assert bs.position_group("down_blocks.2.resnets.0.conv1.base_layer") == "down2"
+    assert bs.position_group("mid_block.attentions.0.proj_in") == "mid"
+    assert bs.position_group("up_blocks.3.upsamplers.0.conv") == "up3"
+    assert bs.type_group("up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k.base_layer") == "attn2"
+    assert bs.type_group("down_blocks.0.attentions.0.transformer_blocks.0.ff.net.0.proj.base_layer") == "ff"
+    assert bs.type_group("down_blocks.0.attentions.1.proj_out.base_layer") == "ff"
+    assert bs.type_group("down_blocks.1.resnets.0.time_emb_proj") == "res"
+    assert bs.type_group("down_blocks.0.downsamplers.0.conv.base_layer") == "res"
+
+
+class Tiny(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.conv_in = nn.Conv2d(3, 4, 3, padding=1)
+        self.down_blocks = nn.ModuleList([nn.Module()])
+        self.down_blocks[0].resnets = nn.ModuleList([nn.Module()])
+        self.down_blocks[0].resnets[0].conv1 = nn.Conv2d(4, 4, 3, padding=1)
+        self.up_blocks = nn.ModuleList([nn.Module()])
+        self.up_blocks[0].resnets = nn.ModuleList([nn.Module()])
+        self.up_blocks[0].resnets[0].time_emb_proj = nn.Linear(4, 4)
+
+    def forward(self, x):
+        h = self.down_blocks[0].resnets[0].conv1(self.conv_in(x))
+        return self.up_blocks[0].resnets[0].time_emb_proj(h.mean(dim=(2, 3)))
+
+
+def test_binarize_layers_and_teacher_switch():
+    torch.manual_seed(0)
+    net = Tiny()
+    x = torch.randn(2, 3, 8, 8)
+    ref = net(x)
+    sizes = bs.group_sizes(net)
+    assert sizes["down0"] == 4 * 4 * 9 and sizes["up0"] == 16 and sizes["all"] == 4 * 4 * 9 + 16
+    params, names = bs.binarize_layers(net, "down0")
+    assert names == ["down_blocks.0.resnets.0.conv1"]
+    out = net(x)
+    assert not torch.allclose(out, ref)
+    bs.Switch.teacher = True
+    net.down_blocks[0].resnets[0].conv1.w0 = net.down_blocks[0].resnets[0].conv1.w0.float()
+    assert torch.allclose(net(x), ref, atol=1e-3)  # w0 is kept in fp16
+    bs.Switch.teacher = False
+    out.sum().backward()
+    assert params[0].grad is not None
+
+
+def test_concentration_rule():
+    sizes = {"a": 10, "b": 10, "c": 80}
+    hit = bs.concentration({"a": 0.6, "b": 0.1, "c": 0.3}, sizes, ["a", "b", "c"])
+    assert hit["groups"] == ["a"] and hit["param_share"] == 0.1 and hit["pass"]
+    spread = bs.concentration({"a": 0.1, "b": 0.1, "c": 0.8}, sizes, ["a", "b", "c"])
+    assert spread["groups"] == ["c"] and not spread["pass"]
+
+
+def test_hf_energy_flat_and_textured():
+    flat = torch.zeros(1, 3, 32, 32)
+    noise = torch.rand(1, 3, 32, 32) * 2 - 1
+    assert bs.hf_energy(flat).item() == 0
+    assert bs.hf_energy(noise).item() > 0
