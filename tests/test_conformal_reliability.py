@@ -35,3 +35,24 @@ def test_risk_is_controlled_and_better_scores_give_larger_masks():
                 risks.append(risk)
     assert np.mean(risks) <= 0.1 + 0.01
     assert np.mean(sizes["random"]) < np.mean(sizes["v0"]) < np.mean(sizes["oracle"])
+
+def test_combination_uses_both_scores():
+    rng = np.random.default_rng(1)
+    def images(n):
+        out = []
+        for _ in range(n):
+            rho = rng.normal(0.3, 0.3, 200)
+            a, b = rng.normal(0, 1, 200), rng.normal(0, 1, 200)
+            # each score sees a different half of the noise around rho
+            out.append({"rho": rho, "v0": 1 / (1 + np.exp(2 * rho - 0.4 + a)), "agree_gen4": -rho + 0.5 * b})
+        return out
+    cal, test = images(50), images(50)
+    combo, _ = evaluate(cal, test, "combo_gen4", 0.1, rng)
+    alone = max(evaluate(cal, test, m, 0.1, rng)[0] for m in ("v0", "agree_gen4"))
+    assert combo > alone
+
+def test_tta_views_are_eight_distinct_and_invertible():
+    from data_tools.tta_views import forward, inverse
+    a = np.random.default_rng(0).random((5, 7, 3))
+    assert all(np.array_equal(inverse(forward(a, k), k), a) for k in range(8))
+    assert len({forward(a, k).tobytes() for k in range(8)}) == 8

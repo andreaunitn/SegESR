@@ -16,7 +16,11 @@ Scores (higher = less trusted):
     v0           P(invented) of the reliability head v0 (maps saved by test_reliability.py)
     agree_gen4   minus the mean detail correlation of FreqOrtho with PiSA-SR, OSEDiff, FiDeSR and SeeSR (5 models run)
     agree_all5   the same plus Real-ESRNet (6 models run)
+    agree_tta    minus the mean detail correlation of FreqOrtho with itself on the 7 other flips and rotations of the
+                 LR (8 passes of one model; data_tools/tta_views.py), when <dataset>/tta1 ... tta7 exist
     lr_std, sr_hf_energy   trivial GT-free indicators, sign chosen on the calibration images
+    combo_gen4, combo_all5   logistic regression of [logit v0, agree_*] fitted on the calibration images: are the
+                 head and the agreement of the models complementary?
     random       uniform scores: the floor
     oracle       -rho from the GT: the ceiling
 
@@ -27,8 +31,11 @@ Kill rule, fixed before the results: at alpha = 0.10, within-dataset, on RealSR 
     v0 mask size - best trivial mask size < 0.05,  or
     (v0 - random) / (oracle - random) < 0.4   (share of the headroom between floor and ceiling).
 
+Complementarity (decided before the results): the combination must beat the better of v0 and the agreement by at
+least 0.03 of mask size at alpha = 0.10 on both datasets, otherwise teaching the agreement to the head is not worth it.
+
 Data layout (--data_root): <dataset>/{sr,hr,bic,<model>...}/<name>.png, sr = FreqOrtho outputs, bic = bicubic LR, one folder per other
-model; --maps: <dataset>.npz of test_reliability.py (names, pred, rho, e_sr).
+model, tta<k> = FreqOrtho on view k turned back (optional); --maps: <dataset>.npz of test_reliability.py (names, pred, rho, e_sr).
 
 Usage:
     python conformal_reliability.py --data_root <root> --maps preset/train_output/reliability_head/v0/eval_best \
@@ -48,6 +55,23 @@ GENERATIVE = ["pisasr", "osediff", "fidesr", "seesr"]
 ALPHAS = [0.05, 0.10, 0.15, 0.20]
 KILL_ALPHA, MIN_OVER_TRIVIAL, MIN_HEADROOM = 0.10, 0.05, 0.4
 TRIVIAL = ["lr_std", "sr_hf_energy"]
+MIN_COMBO_GAIN = 0.03
+
+def logistic_fit(x, y, steps=25, l2=1e-6):
+    """Weights (with the bias last) of a logistic regression, Newton's method. x: (n, d), y: (n,) in {0, 1}."""
+
+    x = np.c_[x, np.ones(len(x))]
+    w = np.zeros(x.shape[1])
+    for _ in range(steps):
+        p = 1 / (1 + np.exp(-(x @ w)))
+        grad = x.T @ (p - y) + l2 * w
+        hess = (x * (p * (1 - p))[:, None]).T @ x + l2 * np.eye(len(w))
+        w -= np.linalg.solve(hess, grad)
+    return w
+
+def combo_features(img, agree):
+    v0 = np.clip(img["v0"], 1e-6, 1 - 1e-6)
+    return np.c_[np.log(v0 / (1 - v0)), img[agree]]
 
 def detail_corr(a_hf, b_hf, window=16):
     """Per-window correlation of two high-passed luminance images."""
@@ -80,6 +104,9 @@ def load_dataset(data_root, maps_dir, dataset, others):
         }
         if "esrnet" in others:
             s["agree_all5"] = -np.mean([agree[m] for m in others], 0)
+        tta = [root / f"tta{k}" / name for k in range(1, 8)]
+        if all(p.exists() for p in tta):
+            s["agree_tta"] = -np.mean([detail_corr(sr_hf, highpass(luminance(p), 1 / 8)) for p in tta], 0)
         images.append({"rho": rho[valid].astype(np.float64), **{k: v[valid].astype(np.float64) for k, v in s.items()}})
     return images
 
@@ -103,6 +130,8 @@ def evaluate(cal, test, method, alpha, rng):
     """(mean mask size, mean risk) on the test images of a mask calibrated on the calibration images."""
 
     def score(img, sign=1.0):
+        if method.startswith("combo_"):
+            return combo_features(img, agree) @ w[:-1]
         if method == "random":
             return rng.random(len(img["rho"]))
         if method == "oracle":
@@ -110,6 +139,10 @@ def evaluate(cal, test, method, alpha, rng):
         return sign * img[method]
 
     sign = 1.0
+    if method.startswith("combo_"):   # fitted on the calibration images only
+        agree = "agree_" + method.split("_", 1)[1]
+        w = logistic_fit(np.concatenate([combo_features(i, agree) for i in cal]),
+                         np.concatenate([i["rho"] for i in cal]) < INVENTED_RHO)
     if method in TRIVIAL:   # orientation chosen on the calibration images only
         a = auroc(np.concatenate([i[method] for i in cal]), np.concatenate([i["rho"] for i in cal]) < INVENTED_RHO)
         sign = 1.0 if a >= 0.5 else -1.0
@@ -152,9 +185,14 @@ def verdict(within):
         v0, rnd, orc = r["v0"][a]["size"], r["random"][a]["size"], r["oracle"][a]["size"]
         trivial = max(r[m][a]["size"] for m in TRIVIAL)
         out[ds] = {"over_trivial": v0 - trivial, "headroom": (v0 - rnd) / (orc - rnd)}
+        if "combo_gen4" in r:
+            out[ds]["combo_gain"] = r["combo_gen4"][a]["size"] - max(v0, r["agree_gen4"][a]["size"])
     kill = any(o["over_trivial"] < MIN_OVER_TRIVIAL or o["headroom"] < MIN_HEADROOM for o in out.values())
-    return {"datasets": out, "alpha": KILL_ALPHA, "min_over_trivial": MIN_OVER_TRIVIAL,
-            "min_headroom": MIN_HEADROOM, "kill": kill}
+    result = {"datasets": out, "alpha": KILL_ALPHA, "min_over_trivial": MIN_OVER_TRIVIAL,
+              "min_headroom": MIN_HEADROOM, "kill": kill}
+    if all("combo_gain" in o for o in out.values()):
+        result["complementary"] = all(o["combo_gain"] >= MIN_COMBO_GAIN for o in out.values())
+    return result
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.strip().split("\n\n")[0])
@@ -167,7 +205,11 @@ def main():
     args = parser.parse_args()
 
     data = {ds: load_dataset(args.data_root, args.maps, ds, args.others) for ds in args.datasets}
-    methods = ["v0", "agree_gen4"] + (["agree_all5"] if "esrnet" in args.others else []) + TRIVIAL + ["random", "oracle"]
+    all5 = "esrnet" in args.others
+    methods = (["v0", "agree_gen4"] + (["agree_all5"] if all5 else []) + ["combo_gen4"] + (["combo_all5"] if all5 else [])
+               + TRIVIAL + ["random", "oracle"])
+    if all("agree_tta" in img for images in data.values() for img in images):
+        methods.insert(methods.index("combo_gen4"), "agree_tta")
     result = run(data, methods, args.splits)
     result["verdict"] = verdict(result["within"])
     Path(args.out).write_text(json.dumps(result, indent=2))
@@ -181,6 +223,10 @@ def main():
     v = result["verdict"]
     print("Verdict at alpha 0.10: " + ", ".join(f"{ds} +{o['over_trivial']:.3f} over trivial, headroom {o['headroom']:.2f}"
                                                for ds, o in v["datasets"].items()) + (" -> KILL" if v["kill"] else " -> PASS"))
+    if "complementary" in v:
+        print("Complementarity at alpha 0.10 (combo_gen4 - max(v0, agree_gen4)): "
+              + ", ".join(f"{ds} {o['combo_gain']:+.3f}" for ds, o in v["datasets"].items())
+              + (" -> complementary" if v["complementary"] else f" -> not complementary (< {MIN_COMBO_GAIN})"))
     print(f"Results in {args.out}")
 
 if __name__ == "__main__":

@@ -2462,7 +2462,95 @@
             "0"
            ]
           ],
-          "ref": "commit 605c48c, conformal_reliability.py"
+          "ref": "commit 605c48c, conformal_reliability.py",
+          "children": [
+           {
+            "id": "rel-combo",
+            "title": "v0 più accordo fra modelli",
+            "status": "failed",
+            "when": "14 dic",
+            "summary": "v0 e accordo combinati con una regressione logistica: +0,005 di maschera a α 0,10 su entrambi i dataset, contro una soglia di 0,03. Misurano la stessa cosa: insegnare l'accordo alla testa non serve.",
+            "detail": [
+             "Maschera a α 0,10 (RealSR / DRealSR): combinazione 0,517 / 0,369; v0 0,487 / 0,339; accordo 0,511 / 0,364.",
+             "Con anche Real-ESRNet: 0,520 / 0,375.",
+             "Probabilità stimata prima del test: circa 30%."
+            ],
+            "params": [
+             [
+              "immagini",
+              "193"
+             ],
+             [
+              "α_kill",
+              "0,10"
+             ],
+             [
+              "split",
+              "200"
+             ],
+             [
+              "soglia",
+              "0,03"
+             ],
+             [
+              "seed",
+              "0"
+             ]
+            ],
+            "ref": "conformal_reliability.py, score combo_gen4"
+           },
+           {
+            "id": "rel-tta",
+            "title": "Accordo di FreqOrtho con se stesso",
+            "status": "planned",
+            "when": "",
+            "summary": "FreqOrtho sugli 8 capovolgimenti e rotazioni dell'LR: se l'accordo con se stesso vale quanto l'ensemble, è la baseline economica da battere.",
+            "detail": [
+             "Job GPU di circa mezz'ora: 7 viste in più per RealSR e DRealSR, riportate sulla griglia originale.",
+             "Non è un test di miglioramento: misura quanto è forte la tesi \"1/5 del costo\"."
+            ],
+            "params": [
+             [
+              "immagini",
+              "193"
+             ],
+             [
+              "viste",
+              "8"
+             ],
+             [
+              "α",
+              "0,10"
+             ],
+             [
+              "split",
+              "200"
+             ]
+            ],
+            "ref": "cluster/tta_reliability.sh, data_tools/tta_views.py"
+           },
+           {
+            "id": "rel-adame",
+            "title": "Contro Adame et al. (SinSR)",
+            "status": "planned",
+            "when": "",
+            "summary": "Ognuno certifica il proprio modello: FreqOrtho più v0 contro SinSR con la varianza su M campioni. Kill se a α 0,10 le nostre maschere sono più piccole sul nostro rischio.",
+            "detail": [
+             "Codice di Adame et al. pubblico; SinSR da scaricare in preset.",
+             "Probabilità stimata: circa 45–50% sul nostro rischio, circa 25% sul loro (L1 in Lab)."
+            ],
+            "params": [
+             [
+              "campioni",
+              "10"
+             ],
+             [
+              "α",
+              "0,10"
+             ]
+            ]
+           }
+          ]
          }
         ],
         "params": [
