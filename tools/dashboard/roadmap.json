@@ -3083,15 +3083,18 @@
    {
     "id": "view-fusion",
     "title": "Fusione appresa delle 8 viste",
-    "status": "planned",
+    "status": "failed",
     "when": "14 dic",
-    "summary": "Una rete che riceve le 8 SR allineate (ed eventualmente segmentazione o altre modalità dall'LR) e produce l'immagine finale scegliendo per zona la vista migliore, invece di farne la media. Test oracolo: dove FreqOrtho inventa, almeno una vista ha il dettaglio vero?",
+    "summary": "Kill: dove FreqOrtho inventa, anche la scelta perfetta della vista migliore (con la GT) recupera dettaglio vero solo nel 9,8% / 7,8% delle finestre (RealSR / DRealSR), contro il 3,0% / 4,7% del caso: margine +0,068 / +0,030, soglia 0,10. Gli altri modelli generativi fanno peggio (+0,052 / +0,033). Il dettaglio inventato è inventato in tutte le viste: nessuna fusione, con o senza segmentazione, lo recupera.",
     "detail": [
      "Ipotesi: nelle zone inventate il dettaglio vero è presente in qualche vista; una rete può imparare a sceglierlo senza sfocare, a differenza della media.",
      "Rischio: le viste partono dallo stesso LR, nessuna informazione nuova; se nessuna vista ha il dettaglio vero, nessuna fusione (anche con la segmentazione) può recuperarlo.",
      "Test oracolo: per ogni finestra inventata da FreqOrtho, la migliore fra le altre 7 viste guardando la GT (il massimo per qualsiasi selettore); controllo casuale con le viste prese in un'altra finestra della stessa immagine. Anche con i 4 altri modelli generativi al posto delle viste.",
      "Regola di kill fissata prima: su RealSR o DRealSR, quota di finestre inventate recuperate (ρ ≥ 0,5) dalla vista migliore meno quella del controllo casuale < 0,10.",
-     "Solo CPU sul cluster, pochi minuti.",
+     "Job 1076019, solo CPU; risultati in preset/train_output/view_fusion/oracle.json.",
+     "Finestre valide 100 092 / 86 849, inventate 39% / 51%, ρ medio di FreqOrtho 0,324 / 0,227.",
+     "Viste: recuperate 0,098 / 0,078 (caso 0,030 / 0,047); ρ mediano della migliore 0,242 / 0,209 (caso 0,190 / 0,188); scelta oracolo su tutte le finestre ρ medio 0,493 / 0,410 (caso 0,416 / 0,366).",
+     "Modelli (PiSA-SR, OSEDiff, FiDeSR, SeeSR): recuperate 0,070 / 0,063 (caso 0,019 / 0,030).",
      "Probabilità stimata prima del test: circa 25% di passarlo, circa 15% di arrivare a un paper."
     ],
     "params": [
@@ -3116,7 +3119,7 @@
       "0"
      ]
     ],
-    "ref": "view_oracle_probe.py",
+    "ref": "commit 26bd005, view_oracle_probe.py",
     "diagram": {
      "alt": "FreqOrtho congelato sulle 8 viste dell'LR; una rete di fusione addestrabile riceve le 8 uscite allineate, con segmentazione o altre modalità opzionali, e produce l'immagine finale",
      "nodes": [
