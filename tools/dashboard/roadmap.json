@@ -2213,22 +2213,23 @@
          {
           "id": "rel-v1",
           "title": "v1: feature della UNet",
-          "status": "running",
+          "status": "failed",
           "when": "13–14 dic",
-          "summary": "La v0 è in zona grigia su DRealSR (0,788): feature interne di FreqOrtho, sempre in un passaggio.",
+          "summary": "La v0 è in zona grigia su DRealSR (0,788): feature interne di FreqOrtho, sempre in un passaggio. Bocciata: le feature della UNet non aggiungono nulla alla v0.",
           "children": [
            {
             "id": "rel-v1-probe",
             "title": "Sonde sulle feature della UNet",
-            "status": "running",
+            "status": "failed",
             "when": "13–14 dic",
-            "summary": "Tre sonde sulle stesse batch di LSDIR: solo feature v0, v0 + UNet, solo UNet. Kill se v0 + UNet guadagna meno di 0,01 di AUROC su DRealSR. Prima run: −0,001, quindi kill; in corso una seconda run con feature standardizzate e 20 epoche.",
+            "summary": "Tre sonde sulle stesse batch di LSDIR: solo feature v0, v0 + UNet, solo UNet. Kill se v0 + UNet guadagna meno di 0,01 di AUROC su DRealSR. Due run, guadagno −0,001 e +0,001: kill.",
             "detail": [
              "Feature dei quattro blocchi del decoder (up0–up3) su tutto LSDIR, RealSR e DRealSR, circa 93 GB.",
              "Controllo superato: output rigenerati contro quelli salvati, PSNR mediana 56,2 dB su LSDIR, 58,0 su RealSR e DRealSR.",
              "Run v1probe (job 1075770, 4 epoche, 5h55): AUROC DRealSR controllo 0,788, v0 + UNet 0,787, solo UNet 0,774; RealSR 0,807, 0,811, 0,798.",
              "Verifica del codice: allineamento corretto (solo UNet arriva a 0,85 in validazione), il controllo riproduce la v0. Punti deboli: feature non normalizzate (std fino a 9 su up1) e poche epoche.",
-             "Run v1probe_norm (job 1075916, codice 96caf02): ogni sorgente standardizzata per canale su 200 immagini, 20 epoche. Probabilità che ribalti il verdetto: circa 10%.",
+             "Run v1probe_norm (job 1075916, codice 96caf02, 20 epoche, 1h33): ogni sorgente standardizzata per canale su 200 immagini. AUROC DRealSR controllo 0,788, v0 + UNet 0,789, solo UNet 0,769; RealSR 0,807, 0,811, 0,796. Guadagno +0,0011: kill.",
+             "Validazione LSDIR: v0 + UNet al massimo 0,857 contro 0,856 del controllo; dopo l'epoca 5 scende (overfit), il controllo resta piatto.",
              "Probabilità stimata prima del test: circa 35%."
             ],
             "params": [
