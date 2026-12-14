@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-13",
+ "updated": "2026-12-14",
  "root": {
   "id": "segesr",
   "title": "SegESR verso ICCV 2027",
@@ -70,7 +70,112 @@
       "seed_test",
       "42"
      ]
-    ]
+    ],
+    "diagram": {
+     "alt": "SeeSR con DAPE congelato; SAM 2 congelato sull'LR dà feature e maschere al backbone, esteso con SICA, SMCA e PAFB; loss SAM 2 in training",
+     "nodes": [
+      {
+       "id": "lr",
+       "k": "img",
+       "t": "LR",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "id": "dape",
+       "k": "ext",
+       "t": "DAPE",
+       "x": 92,
+       "y": 0,
+       "w": 100
+      },
+      {
+       "id": "back",
+       "k": "back",
+       "t": "Backbone SeeSR",
+       "x": 228,
+       "y": 0,
+       "w": 220,
+       "s": "+ SICA, SMCA, PAFB",
+       "tr": true
+      },
+      {
+       "id": "dec",
+       "k": "dec",
+       "t": "VAE\nDecoder",
+       "x": 484,
+       "y": 0,
+       "w": 100
+      },
+      {
+       "id": "sr",
+       "k": "img",
+       "t": "SR",
+       "x": 620,
+       "y": 0
+      },
+      {
+       "id": "sam",
+       "k": "new",
+       "t": "SAM 2",
+       "x": 92,
+       "y": 140,
+       "w": 100,
+       "s": "Hiera",
+       "tr": false
+      },
+      {
+       "id": "loss",
+       "k": "newc",
+       "t": "Loss SAM 2",
+       "x": 484,
+       "y": 140,
+       "w": 192,
+       "s": "SR contro HR"
+      }
+     ],
+     "edges": [
+      [
+       "lr",
+       "dape"
+      ],
+      [
+       "dape",
+       "back"
+      ],
+      [
+       "back",
+       "dec"
+      ],
+      [
+       "dec",
+       "sr"
+      ],
+      [
+       "lr",
+       "sam",
+       "",
+       "v"
+      ],
+      [
+       "sr",
+       "loss",
+       "loss"
+      ],
+      [
+       "sam",
+       "back",
+       "new"
+      ]
+     ],
+     "labels": [
+      {
+       "t": "feature + maschere",
+       "x": 344,
+       "y": 104
+      }
+     ]
+    }
    },
    {
     "id": "phase0",
@@ -124,7 +229,8 @@
       "refresh",
       "750/500/250"
      ]
-    ]
+    ],
+    "diagram": "eccv"
    },
    {
     "id": "nov-analysis",
@@ -515,7 +621,112 @@
         "seed_test",
         "42"
        ]
-      ]
+      ],
+      "diagram": {
+       "alt": "Come SegESR, con le maschere che modulano le feature punto per punto (SMCA spaziale)",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "dape",
+         "k": "ext",
+         "t": "DAPE",
+         "x": 92,
+         "y": 0,
+         "w": 100
+        },
+        {
+         "id": "back",
+         "k": "back",
+         "t": "Backbone SeeSR",
+         "x": 228,
+         "y": 0,
+         "w": 220,
+         "s": "SMCA spaziale (γ, β)",
+         "tr": true
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE\nDecoder",
+         "x": 484,
+         "y": 0,
+         "w": 100
+        },
+        {
+         "id": "sr",
+         "k": "img",
+         "t": "SR",
+         "x": 620,
+         "y": 0
+        },
+        {
+         "id": "sam",
+         "k": "new",
+         "t": "SAM 2",
+         "x": 92,
+         "y": 140,
+         "w": 100,
+         "s": "Hiera",
+         "tr": false
+        },
+        {
+         "id": "loss",
+         "k": "newc",
+         "t": "Loss SAM 2",
+         "x": 484,
+         "y": 140,
+         "w": 192,
+         "s": "SR contro HR"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "dape"
+        ],
+        [
+         "dape",
+         "back"
+        ],
+        [
+         "back",
+         "dec"
+        ],
+        [
+         "dec",
+         "sr"
+        ],
+        [
+         "lr",
+         "sam",
+         "",
+         "v"
+        ],
+        [
+         "sr",
+         "loss",
+         "loss"
+        ],
+        [
+         "sam",
+         "back",
+         "new"
+        ]
+       ],
+       "labels": [
+        {
+         "t": "feature + maschere",
+         "x": 344,
+         "y": 104
+        }
+       ]
+      }
      },
      {
       "id": "pafb-hybrid",
@@ -564,7 +775,126 @@
         "seed_test",
         "42"
        ]
-      ]
+      ],
+      "diagram": {
+       "alt": "Backbone SeeSR congelato; i rami SAM addestrabili si sommano alla sua uscita con inizializzazione a zero",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "dape",
+         "k": "ext",
+         "t": "DAPE",
+         "x": 92,
+         "y": 0,
+         "w": 100
+        },
+        {
+         "id": "back",
+         "k": "back",
+         "t": "Backbone SeeSR",
+         "x": 228,
+         "y": 0,
+         "w": 220,
+         "s": "percorso intatto",
+         "tr": false
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE\nDecoder",
+         "x": 484,
+         "y": 0,
+         "w": 100
+        },
+        {
+         "id": "sr",
+         "k": "img",
+         "t": "SR",
+         "x": 620,
+         "y": 0
+        },
+        {
+         "id": "sam",
+         "k": "new",
+         "t": "SAM 2",
+         "x": 92,
+         "y": 140,
+         "w": 100,
+         "s": "Hiera",
+         "tr": false
+        },
+        {
+         "id": "br",
+         "k": "new",
+         "t": "Rami SAM in parallelo",
+         "x": 228,
+         "y": 140,
+         "w": 220,
+         "s": "SICA + SMCA-S · zero-init"
+        },
+        {
+         "id": "loss",
+         "k": "newc",
+         "t": "Loss SAM 2",
+         "x": 484,
+         "y": 140,
+         "w": 192,
+         "s": "SR contro HR"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "dape"
+        ],
+        [
+         "dape",
+         "back"
+        ],
+        [
+         "back",
+         "dec"
+        ],
+        [
+         "dec",
+         "sr"
+        ],
+        [
+         "lr",
+         "sam",
+         "",
+         "v"
+        ],
+        [
+         "sr",
+         "loss",
+         "loss"
+        ],
+        [
+         "sam",
+         "br",
+         "new"
+        ],
+        [
+         "br",
+         "back",
+         "new"
+        ]
+       ],
+       "labels": [
+        {
+         "t": "somma all'uscita",
+         "x": 344,
+         "y": 104
+        }
+       ]
+      }
      }
     ]
    },
@@ -664,7 +994,8 @@
           "mask_min_channels",
           "0 (coarse: 1280)"
          ]
-        ]
+        ],
+        "diagram": "freqortho-sam"
        },
        {
         "id": "dinov2",
@@ -749,7 +1080,111 @@
           "sam",
           null
          ]
-        ]
+        ],
+        "diagram": {
+         "alt": "Come i rami SAM, ma le feature vengono da DINOv2-L congelato invece che da SAM 2",
+         "nodes": [
+          {
+           "id": "lr",
+           "k": "img",
+           "t": "LR",
+           "x": 0,
+           "y": 0
+          },
+          {
+           "id": "enc",
+           "k": "enc",
+           "t": "VAE\nEncoder",
+           "x": 92,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "unet",
+           "k": "back",
+           "t": "UNet FreqOrtho-SR",
+           "x": 228,
+           "y": 0,
+           "w": 220,
+           "s": "LoRA · 16 transformer"
+          },
+          {
+           "id": "dec",
+           "k": "dec",
+           "t": "VAE\nDecoder",
+           "x": 484,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "sr",
+           "k": "img",
+           "t": "SR",
+           "x": 620,
+           "y": 0
+          },
+          {
+           "id": "ext",
+           "k": "new",
+           "t": "DINOv2-L",
+           "x": 92,
+           "y": 140,
+           "w": 100,
+           "s": "feature 448 px",
+           "tr": false
+          },
+          {
+           "id": "br",
+           "k": "new",
+           "t": "Rami (stessa struttura)",
+           "x": 228,
+           "y": 140,
+           "w": 220,
+           "s": "zero-init"
+          }
+         ],
+         "edges": [
+          [
+           "lr",
+           "enc"
+          ],
+          [
+           "enc",
+           "unet"
+          ],
+          [
+           "unet",
+           "dec"
+          ],
+          [
+           "dec",
+           "sr"
+          ],
+          [
+           "lr",
+           "ext",
+           "",
+           "v"
+          ],
+          [
+           "ext",
+           "br",
+           "new"
+          ],
+          [
+           "br",
+           "unet",
+           "new"
+          ]
+         ],
+         "labels": [
+          {
+           "t": "dopo ogni transformer",
+           "x": 344,
+           "y": 104
+          }
+         ]
+        }
        }
       ]
      },
@@ -864,7 +1299,111 @@
           "sam",
           null
          ]
-        ]
+        ],
+        "diagram": {
+         "alt": "Un ramo addestrabile legge i pixel dell'LR e somma una piramide di feature alla UNet congelata tramite ZeroProj",
+         "nodes": [
+          {
+           "id": "lr",
+           "k": "img",
+           "t": "LR",
+           "x": 0,
+           "y": 0
+          },
+          {
+           "id": "enc",
+           "k": "enc",
+           "t": "VAE\nEncoder",
+           "x": 92,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "unet",
+           "k": "back",
+           "t": "UNet FreqOrtho-SR",
+           "x": 228,
+           "y": 0,
+           "w": 220,
+           "s": "LoRA · 16 transformer"
+          },
+          {
+           "id": "dec",
+           "k": "dec",
+           "t": "VAE\nDecoder",
+           "x": 484,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "sr",
+           "k": "img",
+           "t": "SR",
+           "x": 620,
+           "y": 0
+          },
+          {
+           "id": "ext",
+           "k": "new",
+           "t": "Ramo guida",
+           "x": 84,
+           "y": 140,
+           "w": 116,
+           "s": "conv + CA",
+           "tr": true
+          },
+          {
+           "id": "br",
+           "k": "new",
+           "t": "Piramide 1/8 – 1/64",
+           "x": 228,
+           "y": 140,
+           "w": 220,
+           "s": "pixel-unshuffle · ZeroProj"
+          }
+         ],
+         "edges": [
+          [
+           "lr",
+           "enc"
+          ],
+          [
+           "enc",
+           "unet"
+          ],
+          [
+           "unet",
+           "dec"
+          ],
+          [
+           "dec",
+           "sr"
+          ],
+          [
+           "lr",
+           "ext",
+           "",
+           "v"
+          ],
+          [
+           "ext",
+           "br",
+           "new"
+          ],
+          [
+           "br",
+           "unet",
+           "new"
+          ]
+         ],
+         "labels": [
+          {
+           "t": "h + ZeroProj, dopo ogni transformer",
+           "x": 344,
+           "y": 104
+          }
+         ]
+        }
        },
        {
         "id": "sota",
@@ -893,7 +1432,70 @@
           "patch",
           "10%; 25%"
          ]
-        ]
+        ],
+        "diagram": {
+         "alt": "FreqOrtho congelato a quattro valori di λ_sem; un oracolo con il GT sceglie per patch quale usare",
+         "nodes": [
+          {
+           "id": "lr",
+           "k": "img",
+           "t": "LR",
+           "x": 0,
+           "y": 0
+          },
+          {
+           "id": "fo",
+           "k": "back",
+           "t": "FreqOrtho-SR",
+           "x": 92,
+           "y": 0,
+           "w": 220,
+           "s": "λ_sem 0 / 0,5 / 1 / 1,5"
+          },
+          {
+           "id": "mix",
+           "k": "op",
+           "t": "Scelta per patch",
+           "x": 348,
+           "y": 0,
+           "w": 160,
+           "s": "10% o 25% delle patch"
+          },
+          {
+           "id": "sr",
+           "k": "img",
+           "t": "SR",
+           "x": 544,
+           "y": 0
+          },
+          {
+           "id": "hr",
+           "k": "img",
+           "t": "HR",
+           "x": 400,
+           "y": 140
+          }
+         ],
+         "edges": [
+          [
+           "lr",
+           "fo"
+          ],
+          [
+           "fo",
+           "mix"
+          ],
+          [
+           "mix",
+           "sr"
+          ],
+          [
+           "hr",
+           "mix",
+           "oracle"
+          ]
+         ]
+        }
        }
       ]
      },
@@ -927,7 +1529,118 @@
           "soglia_lpips",
           "−0,005"
          ]
-        ]
+        ],
+        "diagram": {
+         "alt": "Rami SAM con maschere dall'HR, con LR di 64 px e fattore ×8",
+         "nodes": [
+          {
+           "id": "lr",
+           "k": "img",
+           "t": "LR",
+           "x": 0,
+           "y": 0,
+           "s": "64 px, ×8"
+          },
+          {
+           "id": "enc",
+           "k": "enc",
+           "t": "VAE\nEncoder",
+           "x": 92,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "unet",
+           "k": "back",
+           "t": "UNet FreqOrtho-SR",
+           "x": 228,
+           "y": 0,
+           "w": 220,
+           "s": "LoRA · 16 transformer"
+          },
+          {
+           "id": "dec",
+           "k": "dec",
+           "t": "VAE\nDecoder",
+           "x": 484,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "sr",
+           "k": "img",
+           "t": "SR",
+           "x": 620,
+           "y": 0
+          },
+          {
+           "id": "hr",
+           "k": "img",
+           "t": "HR",
+           "x": 0,
+           "y": 140
+          },
+          {
+           "id": "ext",
+           "k": "new",
+           "t": "SAM 2",
+           "x": 92,
+           "y": 140,
+           "w": 100,
+           "s": "dall'HR",
+           "tr": false
+          },
+          {
+           "id": "br",
+           "k": "new",
+           "t": "Rami SAM",
+           "x": 228,
+           "y": 140,
+           "w": 220,
+           "s": "SICA + SMCA (γ, β) · zero-init"
+          }
+         ],
+         "edges": [
+          [
+           "lr",
+           "enc"
+          ],
+          [
+           "enc",
+           "unet"
+          ],
+          [
+           "unet",
+           "dec"
+          ],
+          [
+           "dec",
+           "sr"
+          ],
+          [
+           "hr",
+           "ext",
+           "oracle"
+          ],
+          [
+           "ext",
+           "br",
+           "new"
+          ],
+          [
+           "br",
+           "unet",
+           "new"
+          ]
+         ],
+         "labels": [
+          {
+           "t": "dopo ogni transformer",
+           "x": 344,
+           "y": 104
+          }
+         ]
+        }
        },
        {
         "id": "hrmask",
@@ -1017,11 +1730,225 @@
           "maschere",
           "HR"
          ]
-        ]
+        ],
+        "diagram": {
+         "alt": "Come i rami SAM, ma SAM 2 riceve l'immagine HR (oracolo) in training e test",
+         "nodes": [
+          {
+           "id": "lr",
+           "k": "img",
+           "t": "LR",
+           "x": 0,
+           "y": 0
+          },
+          {
+           "id": "enc",
+           "k": "enc",
+           "t": "VAE\nEncoder",
+           "x": 92,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "unet",
+           "k": "back",
+           "t": "UNet FreqOrtho-SR",
+           "x": 228,
+           "y": 0,
+           "w": 220,
+           "s": "LoRA · 16 transformer"
+          },
+          {
+           "id": "dec",
+           "k": "dec",
+           "t": "VAE\nDecoder",
+           "x": 484,
+           "y": 0,
+           "w": 100
+          },
+          {
+           "id": "sr",
+           "k": "img",
+           "t": "SR",
+           "x": 620,
+           "y": 0
+          },
+          {
+           "id": "hr",
+           "k": "img",
+           "t": "HR",
+           "x": 0,
+           "y": 140
+          },
+          {
+           "id": "ext",
+           "k": "new",
+           "t": "SAM 2",
+           "x": 92,
+           "y": 140,
+           "w": 100,
+           "s": "dall'HR",
+           "tr": false
+          },
+          {
+           "id": "br",
+           "k": "new",
+           "t": "Rami SAM",
+           "x": 228,
+           "y": 140,
+           "w": 220,
+           "s": "SICA + SMCA (γ, β) · zero-init"
+          }
+         ],
+         "edges": [
+          [
+           "lr",
+           "enc"
+          ],
+          [
+           "enc",
+           "unet"
+          ],
+          [
+           "unet",
+           "dec"
+          ],
+          [
+           "dec",
+           "sr"
+          ],
+          [
+           "hr",
+           "ext",
+           "oracle"
+          ],
+          [
+           "ext",
+           "br",
+           "new"
+          ],
+          [
+           "br",
+           "unet",
+           "new"
+          ]
+         ],
+         "labels": [
+          {
+           "t": "dopo ogni transformer",
+           "x": 344,
+           "y": 104
+          }
+         ]
+        }
        }
       ]
      }
-    ]
+    ],
+    "diagram": {
+     "alt": "FreqOrtho-SR congelato; SAM 2 congelato sull'LR alimenta i rami SAM addestrabili, aggiunti dopo ciascuno dei 16 transformer della UNet",
+     "nodes": [
+      {
+       "id": "lr",
+       "k": "img",
+       "t": "LR",
+       "x": 0,
+       "y": 0
+      },
+      {
+       "id": "enc",
+       "k": "enc",
+       "t": "VAE\nEncoder",
+       "x": 92,
+       "y": 0,
+       "w": 100
+      },
+      {
+       "id": "unet",
+       "k": "back",
+       "t": "UNet FreqOrtho-SR",
+       "x": 228,
+       "y": 0,
+       "w": 220,
+       "s": "LoRA · 16 transformer"
+      },
+      {
+       "id": "dec",
+       "k": "dec",
+       "t": "VAE\nDecoder",
+       "x": 484,
+       "y": 0,
+       "w": 100
+      },
+      {
+       "id": "sr",
+       "k": "img",
+       "t": "SR",
+       "x": 620,
+       "y": 0
+      },
+      {
+       "id": "ext",
+       "k": "new",
+       "t": "SAM 2",
+       "x": 92,
+       "y": 140,
+       "w": 100,
+       "s": "Hiera",
+       "tr": false
+      },
+      {
+       "id": "br",
+       "k": "new",
+       "t": "Rami SAM",
+       "x": 228,
+       "y": 140,
+       "w": 220,
+       "s": "SICA + SMCA (γ, β) · zero-init"
+      }
+     ],
+     "edges": [
+      [
+       "lr",
+       "enc"
+      ],
+      [
+       "enc",
+       "unet"
+      ],
+      [
+       "unet",
+       "dec"
+      ],
+      [
+       "dec",
+       "sr"
+      ],
+      [
+       "lr",
+       "ext",
+       "",
+       "v"
+      ],
+      [
+       "ext",
+       "br",
+       "new"
+      ],
+      [
+       "br",
+       "unet",
+       "new"
+      ]
+     ],
+     "labels": [
+      {
+       "t": "dopo ogni transformer",
+       "x": 344,
+       "y": 104
+      }
+     ]
+    }
    },
    {
     "id": "error-analysis",
@@ -1050,7 +1977,71 @@
         "attenuazione",
         "×0,4"
        ]
-      ]
+      ],
+      "diagram": {
+       "alt": "Uscita di FreqOrtho attenuata sopra 1/4 cicli/pixel solo dove indica una mappa oracolo",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "fo",
+         "k": "back",
+         "t": "FreqOrtho-SR",
+         "x": 92,
+         "y": 0,
+         "w": 170
+        },
+        {
+         "id": "att",
+         "k": "op",
+         "t": "Banda > 1/4 × 0,4",
+         "x": 298,
+         "y": 0,
+         "w": 180,
+         "s": "solo dove dice la mappa"
+        },
+        {
+         "id": "sr",
+         "k": "img",
+         "t": "SR",
+         "x": 514,
+         "y": 0
+        },
+        {
+         "id": "map",
+         "k": "oracle",
+         "t": "Mappa spaziale",
+         "x": 298,
+         "y": 140,
+         "w": 180,
+         "s": "oracolo dal GT"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "fo"
+        ],
+        [
+         "fo",
+         "att"
+        ],
+        [
+         "att",
+         "sr"
+        ],
+        [
+         "map",
+         "att",
+         "oracle"
+        ]
+       ]
+      }
      },
      {
       "id": "road-c",
@@ -1067,7 +2058,74 @@
         "mix",
         "50/50"
        ]
-      ]
+      ],
+      "diagram": {
+       "alt": "Le bande 1/16–1/8 e 1/8–1/4 vengono mescolate 50/50 fra FreqOrtho e Real-ESRNet",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 70
+        },
+        {
+         "id": "fo",
+         "k": "back",
+         "t": "FreqOrtho-SR",
+         "x": 92,
+         "y": 0,
+         "w": 170
+        },
+        {
+         "id": "esr",
+         "k": "back",
+         "t": "Real-ESRNet",
+         "x": 92,
+         "y": 140,
+         "w": 170,
+         "s": "regressione"
+        },
+        {
+         "id": "mix",
+         "k": "op",
+         "t": "Fusione per bande",
+         "x": 298,
+         "y": 70,
+         "w": 190,
+         "s": "1/16–1/8, 1/8–1/4 · 50/50"
+        },
+        {
+         "id": "sr",
+         "k": "img",
+         "t": "SR",
+         "x": 524,
+         "y": 70
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "fo"
+        ],
+        [
+         "lr",
+         "esr"
+        ],
+        [
+         "fo",
+         "mix"
+        ],
+        [
+         "esr",
+         "mix"
+        ],
+        [
+         "mix",
+         "sr"
+        ]
+       ]
+      }
      },
      {
       "id": "reliability",
@@ -1155,20 +2213,23 @@
          {
           "id": "rel-v1",
           "title": "v1: feature della UNet",
-          "status": "planned",
-          "when": "",
+          "status": "running",
+          "when": "13–14 dic",
           "summary": "La v0 è in zona grigia su DRealSR (0,788): feature interne di FreqOrtho, sempre in un passaggio.",
           "children": [
            {
             "id": "rel-v1-probe",
             "title": "Sonde sulle feature della UNet",
-            "status": "planned",
-            "when": "",
-            "summary": "Tre sonde sulle stesse batch di LSDIR: solo feature v0, v0 + UNet, solo UNet. Kill se v0 + UNet guadagna meno di 0,01 di AUROC su DRealSR.",
+            "status": "running",
+            "when": "13–14 dic",
+            "summary": "Tre sonde sulle stesse batch di LSDIR: solo feature v0, v0 + UNet, solo UNet. Kill se v0 + UNet guadagna meno di 0,01 di AUROC su DRealSR. Prima run: −0,001, quindi kill; in corso una seconda run con feature standardizzate e 20 epoche.",
             "detail": [
-             "Feature dei quattro blocchi del decoder (up0–up3) su tutto LSDIR, RealSR e DRealSR, circa 95 GB.",
-             "Controllo: output rigenerati contro quelli salvati, stop se la PSNR mediana è sotto 40 dB.",
-             "Probabilità stimata: circa 35%."
+             "Feature dei quattro blocchi del decoder (up0–up3) su tutto LSDIR, RealSR e DRealSR, circa 93 GB.",
+             "Controllo superato: output rigenerati contro quelli salvati, PSNR mediana 56,2 dB su LSDIR, 58,0 su RealSR e DRealSR.",
+             "Run v1probe (job 1075770, 4 epoche, 5h55): AUROC DRealSR controllo 0,788, v0 + UNet 0,787, solo UNet 0,774; RealSR 0,807, 0,811, 0,798.",
+             "Verifica del codice: allineamento corretto (solo UNet arriva a 0,85 in validazione), il controllo riproduce la v0. Punti deboli: feature non normalizzate (std fino a 9 su up1) e poche epoche.",
+             "Run v1probe_norm (job 1075916, codice 96caf02): ogni sorgente standardizzata per canale su 200 immagini, 20 epoche. Probabilità che ribalti il verdetto: circa 10%.",
+             "Probabilità stimata prima del test: circa 35%."
             ],
             "params": [
              [
@@ -1177,7 +2238,7 @@
              ],
              [
               "epoche",
-              "4"
+              "20"
              ],
              [
               "batch",
@@ -1193,7 +2254,11 @@
              ],
              [
               "warmup",
-              "441"
+              "500"
+             ],
+             [
+              "norm_images",
+              "200"
              ],
              [
               "λ_ρ",
@@ -1219,9 +2284,126 @@
               "min_gain",
               "0,01"
              ]
-            ]
+            ],
+            "diagram": {
+             "alt": "Le feature dei quattro blocchi del decoder della UNet congelata e quelle della testa v0 congelata entrano in una sonda addestrabile",
+             "nodes": [
+              {
+               "id": "lr",
+               "k": "img",
+               "t": "LR",
+               "x": 0,
+               "y": 0
+              },
+              {
+               "id": "enc",
+               "k": "enc",
+               "t": "VAE\nEncoder",
+               "x": 92,
+               "y": 0,
+               "w": 100
+              },
+              {
+               "id": "unet",
+               "k": "back",
+               "t": "UNet FreqOrtho-SR",
+               "x": 228,
+               "y": 0,
+               "w": 220,
+               "s": "LoRA · 16 transformer"
+              },
+              {
+               "id": "dec",
+               "k": "dec",
+               "t": "VAE\nDecoder",
+               "x": 484,
+               "y": 0,
+               "w": 100
+              },
+              {
+               "id": "sr",
+               "k": "img",
+               "t": "SR",
+               "x": 620,
+               "y": 0
+              },
+              {
+               "id": "probe",
+               "k": "new",
+               "t": "Sonda",
+               "x": 228,
+               "y": 140,
+               "w": 220,
+               "s": "1×1 per sorgente + 2 ResBlock"
+              },
+              {
+               "id": "v0",
+               "k": "new",
+               "t": "Testa v0",
+               "x": 484,
+               "y": 140,
+               "w": 192,
+               "s": "da SR e LR",
+               "tr": false
+              },
+              {
+               "id": "map",
+               "k": "cond",
+               "t": "Mappa di affidabilità",
+               "x": 228,
+               "y": 270,
+               "w": 220,
+               "s": "P(inventato), ρ per 16×16 px"
+              }
+             ],
+             "edges": [
+              [
+               "lr",
+               "enc"
+              ],
+              [
+               "enc",
+               "unet"
+              ],
+              [
+               "unet",
+               "dec"
+              ],
+              [
+               "dec",
+               "sr"
+              ],
+              [
+               "unet",
+               "probe",
+               "new"
+              ],
+              [
+               "sr",
+               "v0"
+              ],
+              [
+               "v0",
+               "probe",
+               "new"
+              ],
+              [
+               "probe",
+               "map"
+              ]
+             ],
+             "labels": [
+              {
+               "t": "feature up0 – up3",
+               "x": 344,
+               "y": 104
+              }
+             ]
+            },
+            "ref": "commit 96caf02, run v1probe_norm (prima run: v1probe)"
            }
-          ]
+          ],
+          "diagram": "rel-v1-probe"
          },
          {
           "id": "rel-conformal",
@@ -1281,7 +2463,99 @@
           "0,75"
          ]
         ],
-        "ref": "commit d84181c, run v0"
+        "ref": "commit d84181c, run v0",
+        "diagram": {
+         "alt": "FreqOrtho congelato produce l'SR; una piccola CNN addestrabile legge SR e LR bicubica e predice per finestra la probabilità di dettaglio inventato",
+         "nodes": [
+          {
+           "id": "lr",
+           "k": "img",
+           "t": "LR",
+           "x": 0,
+           "y": 0
+          },
+          {
+           "id": "fo",
+           "k": "back",
+           "t": "FreqOrtho-SR",
+           "x": 92,
+           "y": 0,
+           "w": 190,
+           "s": "un passo"
+          },
+          {
+           "id": "sr",
+           "k": "img",
+           "t": "SR",
+           "x": 318,
+           "y": 0
+          },
+          {
+           "id": "head",
+           "k": "new",
+           "t": "Testa v0",
+           "x": 292,
+           "y": 140,
+           "w": 170,
+           "s": "CNN 3,76M"
+          },
+          {
+           "id": "map",
+           "k": "cond",
+           "t": "Mappa di affidabilità",
+           "x": 498,
+           "y": 140,
+           "w": 200,
+           "s": "P(inventato), ρ per 16×16 px"
+          },
+          {
+           "id": "tgt",
+           "k": "oracle",
+           "t": "Target ρ",
+           "x": 292,
+           "y": 270,
+           "w": 170,
+           "s": "dal GT · solo in training"
+          }
+         ],
+         "edges": [
+          [
+           "lr",
+           "fo"
+          ],
+          [
+           "fo",
+           "sr"
+          ],
+          [
+           "sr",
+           "head",
+           "new"
+          ],
+          [
+           "lr",
+           "head",
+           "new",
+           "v"
+          ],
+          [
+           "head",
+           "map"
+          ],
+          [
+           "tgt",
+           "head",
+           "oracle"
+          ]
+         ],
+         "labels": [
+          {
+           "t": "LR bicubica",
+           "x": 110,
+           "y": 162
+          }
+         ]
+        }
        }
       ]
      }
