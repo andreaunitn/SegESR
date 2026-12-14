@@ -2502,12 +2502,14 @@
            {
             "id": "rel-tta",
             "title": "Accordo di FreqOrtho con se stesso",
-            "status": "planned",
-            "when": "",
-            "summary": "FreqOrtho sugli 8 capovolgimenti e rotazioni dell'LR: se l'accordo con se stesso vale quanto l'ensemble, è la baseline economica da battere.",
+            "status": "mixed",
+            "when": "14 dic",
+            "summary": "L'accordo di FreqOrtho con se stesso sulle 8 viste vale quanto l'ensemble di 5 modelli (0,506 / 0,367 a α 0,10) e batte la v0 di 0,02–0,03, ma costa 8 passaggi contro 1. La tesi \"1/5 del costo\" diventa \"1/8 del costo, 0,02–0,03 sotto\".",
             "detail": [
-             "Job GPU di circa mezz'ora: 7 viste in più per RealSR e DRealSR, riportate sulla griglia originale.",
-             "Non è un test di miglioramento: misura quanto è forte la tesi \"1/5 del costo\"."
+             "Job 1075950, 36 minuti, 451 MB di output in preset/datasets/output/freqortho_tta.",
+             "Maschera a α 0,10 (RealSR / DRealSR): accordo sulle viste 0,506 / 0,367; v0 0,487 / 0,339; accordo con 4 modelli 0,511 / 0,364; con 5 modelli 0,518 / 0,371.",
+             "Contrasto con SinSR: il disaccordo fra viste di un modello deterministico funziona, la varianza fra campioni di SinSR quasi no.",
+             "Rischio empirico sotto α."
             ],
             "params": [
              [
@@ -2527,20 +2529,21 @@
               "200"
              ]
             ],
-            "ref": "cluster/tta_reliability.sh, data_tools/tta_views.py"
+            "ref": "commit 42c1d70, cluster/tta_reliability.sh"
            },
            {
             "id": "rel-adame",
             "title": "Contro Adame et al. (SinSR)",
-            "status": "planned",
-            "when": "",
-            "summary": "Ognuno certifica il proprio modello: FreqOrtho più v0 (1 passaggio) contro SinSR con la varianza su 9 campioni (9 passaggi). Kill se a α 0,10 la nostra maschera è più piccola della migliore di SinSR su RealSR o DRealSR.",
+            "status": "passed",
+            "when": "14 dic",
+            "summary": "A α 0,10 FreqOrtho più v0 garantisce il 49% e il 34% delle finestre (RealSR, DRealSR), SinSR con la varianza su 9 campioni il 27% e il 15%. La varianza fra campioni è poco sopra il caso: copre il 21% e il 9% del margine fra caso e oracolo, la v0 il 57% e il 43%.",
             "detail": [
-             "SinSR v1, un passo, 9 campioni con seed diversi; l'output certificato è il campione 0, come nel codice di Adame et al.",
-             "Punteggi di SinSR: varianza fra i campioni in Lab (il loro) e varianza del dettaglio sopra 1/8; vale il migliore dei due.",
-             "Stesso rischio e stesse finestre del test conforme; solo il nostro rischio, non il loro L1 in Lab.",
-             "Codice SinSR in preset/external/SinSR, pesi in preset/models/sinsr (700 MB).",
-             "Probabilità stimata: circa 45–50%."
+             "SinSR v1, un passo, 9 campioni con seed diversi; l'output certificato è il campione 0, come nel codice di Adame et al. Job 1075951, 13 minuti, 766 MB.",
+             "Maschera di SinSR a α 0,10 (RealSR / DRealSR): varianza in Lab 0,266 / 0,148; varianza del dettaglio sopra 1/8 0,253 / 0,143; caso 0,175 / 0,122; oracolo 0,614 / 0,421.",
+             "Anche l'output di SinSR inventa di più: il suo oracolo è sotto quello di FreqOrtho (0,614 / 0,421 contro 0,692 / 0,577).",
+             "Rischio empirico sotto α per tutti i punteggi.",
+             "Da fare per un paper: la testa sugli output di SinSR (fuori dominio o riallenata) e il loro rischio (L1 in Lab).",
+             "Probabilità stimata prima del test: circa 45–50%."
             ],
             "params": [
              [
@@ -2568,7 +2571,7 @@
               "12345"
              ]
             ],
-            "ref": "cluster/sinsr_samples.sh, data_tools/sinsr_samples.py, conformal_reliability.py --sinsr"
+            "ref": "commit 372f11b, conformal_reliability.py --sinsr"
            }
           ]
          }
@@ -2727,6 +2730,57 @@
     "status": "planned",
     "when": "",
     "summary": "Chiesta dai revisori di ECCV; i pesi sono pubblici. Mai lanciata."
+   },
+   {
+    "id": "self-ref",
+    "title": "L'immagine come riferimento di se stessa",
+    "status": "failed",
+    "when": "14 dic",
+    "summary": "Le texture inventate da FreqOrtho compaiono 4 volte più grandi altrove nello stesso LR? No: il dettaglio della toppa più simile ha correlazione mediana 0,005–0,008 con la GT, e solo l'1,5% delle finestre inventate supera 0,5 (soglia 10%).",
+    "detail": [
+     "Idea: usare la ricorrenza delle texture fra scale (Glasner et al. 2009) come riferimento interno per i modelli one-step, contro l'errore principale dell'analisi degli errori (identità delle texture).",
+     "Test: per ogni finestra 16×16, la toppa 32×32 dell'LR (8 orientamenti) più simile al suo intorno 8×8; correlazione del suo dettaglio sopra 1/8 con quello della GT.",
+     "RealSR: mediana 0,008 (migliore fra 5: 0,126), FreqOrtho 0,297, bicubico 0,140; finestre inventate sopra 0,5: 1,4%.",
+     "DRealSR: mediana 0,005 (migliore fra 5: 0,124), FreqOrtho 0,192, bicubico 0,090; finestre inventate sopra 0,5: 1,6%.",
+     "Limite: gli LR dei benchmark sono ritagli 128×128, poco spazio per la ricorrenza; ma il margine dalla soglia è di un ordine di grandezza.",
+     "Solo CPU, in locale, circa 6 minuti.",
+     "Probabilità stimata prima del test: circa 35%."
+    ],
+    "params": [
+     [
+      "immagini",
+      "193"
+     ],
+     [
+      "finestra",
+      "16"
+     ],
+     [
+      "contesto",
+      "2"
+     ],
+     [
+      "toppa",
+      "32"
+     ],
+     [
+      "orientamenti",
+      "8"
+     ],
+     [
+      "soglia_rho",
+      "0,5"
+     ],
+     [
+      "quota_min",
+      "0,1"
+     ],
+     [
+      "mediana_min",
+      "0,35"
+     ]
+    ],
+    "ref": "self_reference_probe.py"
    }
   ]
  }
