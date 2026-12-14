@@ -2985,14 +2985,18 @@
    {
     "id": "view-mean",
     "title": "Auto-ensemble di FreqOrtho sulle 8 viste",
-    "status": "planned",
+    "status": "failed",
     "when": "14 dic",
-    "summary": "Nel test della SR certificata la media delle 8 viste di FreqOrtho batteva l'SR su LPIPS, PSNR e dettaglio inventato. Regge anche sulle metriche senza riferimento (MUSIQ, MANIQA, CLIPIQA)? Se sì, la direzione è distillarla in un solo passaggio.",
+    "summary": "Kill: la media delle 8 viste sfoca. MUSIQ −8,6% / −10,7%, MANIQA −12% / −16%, CLIPIQA −35% / −29% (RealSR / DRealSR), contro una soglia del −3%; peggiorano anche FID, NIQE e DISTS. Migliorano solo LPIPS e PSNR: un normale compromesso fra fedeltà e percezione, non un guadagno.",
     "detail": [
      "Ipotesi: le viste concordano sul dettaglio vero e divergono su quello inventato; la media toglie l'inventato senza sfocare abbastanza da far crollare la qualità percepita.",
      "Contro: il self-ensemble ×8 è noto dai modelli di regressione (EDSR, 2017); per un modello generativo la media di solito sfoca. Serve la ricerca di novità sulla distillazione prima di addestrare.",
      "Test: data_tools/metrics.py su SR, media delle viste e sugli altri 5 modelli (Real-ESRNet, PiSA-SR, OSEDiff, FiDeSR, SeeSR), RealSR e DRealSR.",
      "Regola di kill fissata prima: la media delle viste perde più del 3% relativo su MUSIQ, MANIQA o CLIPIQA rispetto all'SR, su RealSR o DRealSR.",
+     "Job 1076008, 30 minuti; metriche in preset/train_output/view_mean/metrics.",
+     "RealSR, SR contro media: PSNR 26,39 / 27,64; LPIPS 0,255 / 0,244; DISTS 0,196 / 0,210; FID 111 / 132; NIQE 5,34 / 6,94; MUSIQ 69,0 / 63,1; MANIQA 0,453 / 0,397; CLIPIQA 0,661 / 0,427.",
+     "DRealSR, SR contro media: PSNR 29,25 / 30,50; LPIPS 0,279 / 0,256; DISTS 0,211 / 0,215; FID 127 / 147; NIQE 6,27 / 7,99; MUSIQ 65,6 / 58,5; MANIQA 0,458 / 0,386; CLIPIQA 0,687 / 0,485.",
+     "Riferimento sugli stessi dati (RealSR): FreqOrtho ha il miglior LPIPS fra i modelli generativi (0,255) e FID 111, alla pari con FiDeSR (0,261, 109); PiSA-SR, OSEDiff e SeeSR sono sopra in LPIPS e FID.",
      "Probabilità stimata prima del test: circa 30% di passarlo."
     ],
     "params": [
@@ -3009,7 +3013,7 @@
       "3%"
      ]
     ],
-    "ref": "cluster/view_mean_metrics.sh",
+    "ref": "commit e9f4789, cluster/view_mean_metrics.sh",
     "diagram": {
      "alt": "FreqOrtho congelato applicato alle 8 viste dell'LR (flip e rotazioni); le uscite riportate in posizione e mediate pixel per pixel",
      "nodes": [
