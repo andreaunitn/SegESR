@@ -224,15 +224,19 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .rm-params span { color: var(--muted); }
 .rm-detail.has-dg { max-width: none; display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.35fr); gap: 4px 32px; align-items: start; }
 @media (max-width: 1100px) { .rm-detail.has-dg { grid-template-columns: minmax(0, 1fr); } }
-.rm-diagram { margin: 6px 0 4px; min-width: 0; }
+.rm-diagram { margin: 6px 0 4px; min-width: 0; } .rm-dgcol { min-width: 0; }
 .rm-diagram svg { display: block; width: 100%; height: auto; overflow: visible; margin-left: auto; }
 .dg-n { --f: #f3f4f6; --s: #9aa3ad; }
 .dg-n.ext { --f: #e7f0fd; --s: #789cce; } .dg-n.back { --f: #fef2f2; --s: #e08b88; }
 .dg-n.enc, .dg-n.dec { --f: #eae0f0; --s: #9673a6; } .dg-n.cond { --f: #d5e8d4; --s: #82b366; }
 .dg-n.new, .dg-n.newc { --f: #fdebd9; --s: #e67e22; } .dg-n.oracle { --f: transparent; }
+.dg-n.bin, .dg-n.binc { --f: #e3e6f6; --s: #5b6bb5; } .dg-n.fp { --f: #f3f4f6; --s: #9aa3ad; }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dg-n:not(.oracle) { --f: color-mix(in srgb, var(--s) 22%, var(--panel)); } }
 .dg-n .b { fill: var(--f); stroke: var(--s); stroke-width: 1.3; }
-.dg-n.cond .b, .dg-n.newc .b, .dg-n.oracle .b { stroke-dasharray: 6 5; }
+.dg-n.cond .b, .dg-n.newc .b, .dg-n.oracle .b, .dg-n.binc .b { stroke-dasharray: 6 5; }
+.dg-n.zoomable { cursor: zoom-in; } .dg-n.zoomable:hover .b, .dg-n.zoomable.open .b { stroke-width: 2.4; }
+.dg-n.zoomable:focus { outline: none; } .dg-n.zoomable:focus-visible .b { stroke: var(--accent); stroke-width: 2.4; }
+.dg-n .zi { fill: none; stroke: var(--s); stroke-width: 1.5; stroke-linecap: round; }
 .dg-n .t { font: 500 15px system-ui, sans-serif; fill: var(--text); }
 .dg-n .s { font: 12.5px system-ui, sans-serif; fill: var(--muted); }
 .dg-n .th { stroke: var(--border); }
@@ -240,7 +244,7 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .dg-m tspan.sub { font-style: italic; font-weight: 400; font-size: 12.5px; }
 .dg-e { fill: none; stroke: var(--text); stroke-width: 1.3; }
 .dg-e.cond { stroke: #82b366; } .dg-e.new { stroke: #e67e22; stroke-width: 1.6; }
-.dg-e.oracle, .dg-e.loss { stroke-dasharray: 5 4; } .dg-e.loss { stroke: var(--muted); }
+.dg-e.oracle, .dg-e.loss, .dg-e.skip { stroke-dasharray: 5 4; } .dg-e.loss, .dg-e.skip { stroke: var(--muted); }
 .dg-a { fill: none; stroke: var(--text); stroke-width: 1.3; } .dg-a.cond { stroke: #82b366; } .dg-a.new { stroke: #e67e22; } .dg-a.loss { stroke: var(--muted); }
 .dg-l { font: 12.5px system-ui, sans-serif; fill: var(--muted); }
 .dg-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; font-size: 13px; color: var(--muted); margin-top: 10px; }
@@ -248,6 +252,13 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .dg-legend img { width: 13px; height: 14px; }
 .dg-legend i { display: inline-block; width: 18px; height: 12px; border-radius: 3px; border: 1.3px solid; }
 .dg-legend i.new { background: #fdebd9; border-color: #e67e22; } .dg-legend i.cond { background: #d5e8d4; border: 1.3px dashed #82b366; }
+.dg-legend i.bin { background: #e3e6f6; border-color: #5b6bb5; } .dg-legend i.binc { background: #e3e6f6; border: 1.3px dashed #5b6bb5; }
+.dg-legend i.fp { background: #f3f4f6; border-color: #9aa3ad; } .dg-legend i.skip { height: 0; border: 0; border-top: 1.5px dashed var(--muted); border-radius: 0; }
+.dg-zoom { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.dg-zoom-head { display: flex; align-items: baseline; gap: 12px; font-size: 14px; }
+.dg-zoom-head b { font-weight: 600; } .dg-zoom-head .muted { flex: 1; }
+.dg-zoom-head button { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+.dg-zoom-head button:hover { color: var(--text); }
 .dg-legend i.oracle { border: 1.3px dashed #9aa3ad; } .dg-legend i.loss { height: 0; border: 0; border-top: 1.5px dashed var(--muted); border-radius: 0; }
 .rm-detail code { font-size: 13.5px; background: var(--bar); padding: 1px 5px; border-radius: 4px; }
 .rm-status { white-space: nowrap; font-size: 13px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; }
@@ -752,7 +763,10 @@ function dgNode(n) {
   const lines = n.t.split("\n"), y0 = cy + 5.5 - 8.5 * (lines.length - 1) - (n.s ? 8 : 0);
   const tr = dgTrain(n), tx = tr !== null && g.w < 130 && !["enc", "dec"].includes(n.k) ? cx - 6 : cx, iy = n.k === "dec" ? g.y + 4 : n.k === "enc" ? g.y + i + 1 : g.y + 5;
   const icon = tr === null ? "" : `<image href="${DG_IMG[tr ? "fire" : "snow"]}" x="${g.x + g.w - 17}" y="${iy}" width="12" height="13"/>`;
-  return `<g class="dg-n ${esc(n.k)}">${shape}${icon}
+  const zoom = n.zoom ? `<g class="zi"><circle cx="${g.x + 12}" cy="${g.y + g.h - 12}" r="4.2"/><path d="M${g.x + 15},${g.y + g.h - 9} l3.6,3.6"/></g>` : "";
+  const open = n.zoom && dgZoom && dgZoom.id === n.id && dgZoom.node === rmSelected;
+  const attrs = n.zoom ? ` zoomable${open ? " open" : ""}" data-dg-zoom="${esc(n.id)}" tabindex="0" role="button" aria-expanded="${!!open}" aria-label="${open ? "Chiudi" : "Mostra"} l'interno di ${esc(n.t.replace("\n", " "))}` : "";
+  return `<g class="dg-n ${esc(n.k)}${attrs}">${shape}${icon}${zoom}
     ${lines.map((l, j) => `<text class="t" x="${tx}" y="${y0 + 17 * j}" text-anchor="middle">${esc(l)}</text>`).join("")}
     ${n.s ? `<text class="s" x="${tx}" y="${y0 + 17 * lines.length - 1}" text-anchor="middle">${esc(n.s)}</text>` : ""}</g>`;
 }
@@ -777,11 +791,28 @@ function rmDiagram(d) {
     (ks.has("new") || ks.has("newc")) && `<span><i class="new"></i>aggiunto da noi</span>`,
     ks.has("cond") && `<span><i class="cond"></i>feature</span>`,
     (ks.has("oracle") || es.has("oracle")) && `<span><i class="oracle"></i>dal GT (oracolo)</span>`,
-    es.has("loss") && `<span><i class="loss"></i>solo in training</span>`].filter(Boolean).join("");
+    es.has("loss") && `<span><i class="loss"></i>solo in training</span>`,
+    ks.has("bin") && `<span><i class="bin"></i>pesi a 1 bit</span>`,
+    ks.has("binc") && `<span><i class="binc"></i>a 1 bit, un gruppo alla volta</span>`,
+    ks.has("fp") && `<span><i class="fp"></i>precisione piena</span>`,
+    es.has("skip") && `<span><i class="skip"></i>connessione skip</span>`,
+    d.nodes.some(n => n.zoom) && `<span>clic sul blocco con la lente: l'interno</span>`].filter(Boolean).join("");
   return `<div class="rm-diagram"><svg viewBox="-2 -2 ${W + 4} ${H + 4}" style="max-width:${Math.round(W)}px" role="img" aria-label="${esc(d.alt || "Schema del modello")}">
     <defs>${kinds.map(marker).join("")}</defs>${paths}${d.nodes.map(dgNode).join("")}
     ${labels.map(l => `<text class="dg-l" x="${l.x}" y="${l.y}">${esc(l.t)}</text>`).join("")}</svg>
     <div class="dg-legend">${legend}</div></div>`;
+}
+
+// A diagram node with "zoom" (a diagram in the same format) opens it below the diagram when clicked
+let dgZoom = null;   // {node: roadmap node id, id: diagram node id}
+function rmDiagramWithZoom(n) {
+  const main = rmDiagram(n.diagram);
+  if (!main) return "";
+  const d = typeof n.diagram === "string" ? rmIndex[n.diagram] && rmIndex[n.diagram].diagram : n.diagram;
+  const z = dgZoom && dgZoom.node === n.id && d.nodes.find(x => x.id === dgZoom.id && x.zoom);
+  if (!z) return main;
+  return `<div class="rm-dgcol">${main}<div class="dg-zoom"><div class="dg-zoom-head"><b>Dentro: ${esc(z.t.replace("\n", " "))}</b>
+    <span class="muted">${esc(z.zoom.caption || "")}</span><button data-dg-close>Chiudi</button></div>${rmDiagram(z.zoom)}</div></div>`;
 }
 
 function rmDetail(n) {
@@ -793,7 +824,7 @@ function rmDetail(n) {
     <p>${esc(n.summary || "")}</p>
     ${(n.detail || []).length ? `<ul>${n.detail.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
     ${(n.params || []).length ? `<h4>Iperparametri</h4><ul class="rm-params">${n.params.map(([k, v]) => `<li><span>${esc(k)}:</span> ${esc(v)}</li>`).join("")}</ul>` : ""}
-    ${n.ref ? `<p class="muted">Riferimento: <code>${esc(n.ref)}</code></p>` : ""}</div>${rmDiagram(n.diagram)}`;
+    ${n.ref ? `<p class="muted">Riferimento: <code>${esc(n.ref)}</code></p>` : ""}</div>${rmDiagramWithZoom(n)}`;
 }
 
 function renderRoadmap() {
@@ -859,11 +890,24 @@ document.addEventListener("click", e => {
     rmOpen[n.id] = !rmIsOpen(n); store.set("roadmapOpen", rmOpen);
     renderRoadmap();
     document.querySelector(`[data-rm-toggle="${CSS.escape(n.id)}"]`)?.focus();
+  } else if (e.target.closest("[data-dg-zoom]")) {
+    const id = e.target.closest("[data-dg-zoom]").dataset.dgZoom;
+    dgZoom = dgZoom && dgZoom.node === rmSelected && dgZoom.id === id ? null : { node: rmSelected, id };
+    renderRoadmap();
+    document.querySelector(`[data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
+  } else if (e.target.closest("[data-dg-close]")) {
+    const id = dgZoom && dgZoom.id;
+    dgZoom = null; renderRoadmap();
+    if (id) document.querySelector(`[data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
   } else if (card) {
-    rmSelected = card.dataset.rm; store.set("roadmapSelected", rmSelected);
+    rmSelected = card.dataset.rm; store.set("roadmapSelected", rmSelected); dgZoom = null;
     renderRoadmap();
     document.querySelector(`[data-rm="${CSS.escape(rmSelected)}"]`)?.focus();
   }
+});
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-dg-zoom]")) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+  else if (e.key === "Escape" && dgZoom) { dgZoom = null; renderRoadmap(); }
 });
 loadRoadmap();
 setInterval(loadRoadmap, 60000);
