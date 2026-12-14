@@ -9,6 +9,10 @@ model (the same network with its original weights): MSE between the UNet outputs
 between the decoded images (--lambda_lpips), on the bicubic LR inputs of the LSDIR training set, with the empty prompt
 of inference.
 
+--mode calib (calibration, roadmap: binary-calib): the signs stay those of FreqOrtho-SR and only alpha (one per output
+channel) and the LoRA weights are trained; the teacher is then a separate full-precision copy of FreqOrtho-SR (the
+LoRAs of the student change).
+
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
 batch 1 with 2 accumulated batches per step fits a 24 GB GPU.
@@ -36,16 +40,19 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision.transforms import functional as TF
 
-from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, clear_gate_records, group_sizes, pack,
-                           selector)
+from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, clear_gate_records, group_sizes,
+                           lora_parameters, pack, selector)
 
 # Arguments that must not change when a run is resumed
-FIXED_ARGS = ["keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
+FIXED_ARGS = ["mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
               "lambda_lpips", "val_count", "seed"]
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     p.add_argument("--output_dir", required=True)
+    p.add_argument("--mode", choices=["weights", "calib"], default="weights",
+                   help="weights: the shadow weights are trained, signs can change (variant 3); calib: fixed signs, "
+                        "only alpha and the LoRAs are trained (variant 2).")
     p.add_argument("--keep_fp", nargs="*", default=[], choices=GROUPS,
                    help="Groups of layers kept in full precision (position: down0..down3, mid, up0..up3; type: res, "
                         "attn1, attn2, ff).")
@@ -120,24 +127,36 @@ def batches(dataset, args, start_step):
 
 # ---------------------------------------------------------------- model
 
-def encode(model, lq):
+def encode(model, lq, teacher=None):
     with torch.no_grad():
-        model.set_freq_features_for_lora(model.extract_freq_features(lq))
+        features = model.extract_freq_features(lq)
+        model.set_freq_features_for_lora(features)
+        if teacher is not None:
+            teacher.set_freq_features_for_lora(features)
         return model.vae.encode(lq).latent_dist.mode() * model.vae.config.scaling_factor
 
 def unet_pred(model, latents, prompt):
     return model.unet(latents, model.timesteps1, encoder_hidden_states=prompt.expand(len(latents), -1, -1)).sample
 
+@torch.no_grad()
+def teacher_pred(model, teacher, latents, prompt):
+    """UNet output of full-precision FreqOrtho-SR: the separate copy, or the student with its original weights."""
+
+    if teacher is not None:
+        return unet_pred(teacher, latents, prompt)
+    Switch.teacher = True
+    try:
+        return unet_pred(model, latents, prompt)
+    finally:
+        Switch.teacher = False
+
 def decode(model, z, pred):
     return model.vae.decode((z - pred) / model.vae.config.scaling_factor).sample.clamp(-1, 1)
 
-def compute_losses(model, prompt, net_lpips, lq, args):
+def compute_losses(model, teacher, prompt, net_lpips, lq, args):
     with torch.autocast("cuda", dtype=torch.float16):
-        z = encode(model, lq)
-        with torch.no_grad():
-            Switch.teacher = True
-            target = unet_pred(model, z, prompt)
-            Switch.teacher = False
+        z = encode(model, lq, teacher)
+        target = teacher_pred(model, teacher, z, prompt)
         pred = unet_pred(model, z.requires_grad_(True), prompt)
         mse = F.mse_loss(pred.float(), target.float())
         total, parts = args.lambda_mse * mse, {"mse": mse.item()}
@@ -156,7 +175,7 @@ def psnr(mse):
     return 10 * math.log10(4.0 / max(mse, 1e-12))   # images in [-1, 1]: peak-to-peak 2
 
 @torch.no_grad()
-def validate(model, prompt, net_lpips, val_set, batch=4):
+def validate(model, teacher, prompt, net_lpips, val_set, batch=4):
     model.unet.eval()
     sums = {"mse": 0.0, "lpips": 0.0, "mse_fp": 0.0, "lpips_fp": 0.0}
     for i in range(0, len(val_set), batch):
@@ -164,10 +183,8 @@ def validate(model, prompt, net_lpips, val_set, batch=4):
         lq = torch.stack([e["lq"] for e in items]).cuda()
         gt = torch.stack([e["gt"] for e in items]).cuda()
         with torch.autocast("cuda", dtype=torch.float16):
-            z = encode(model, lq)
-            Switch.teacher = True
-            ref = decode(model, z, unet_pred(model, z, prompt)).float()
-            Switch.teacher = False
+            z = encode(model, lq, teacher)
+            ref = decode(model, z, teacher_pred(model, teacher, z, prompt)).float()
             x = decode(model, z, unet_pred(model, z, prompt)).float()
         n = len(items)
         sums["mse"] += F.mse_loss(x, gt).item() * n
@@ -181,9 +198,9 @@ def validate(model, prompt, net_lpips, val_set, batch=4):
 
 # ---------------------------------------------------------------- state
 
-def save_checkpoint(out, model, names, step):
+def save_checkpoint(out, model, names, step, lora=False):
     path = out / "checkpoints" / f"binary_{step}.pt"
-    torch.save(pack(model.unet, names), f"{path}.tmp")
+    torch.save(pack(model.unet, names, lora=lora), f"{path}.tmp")
     os.replace(f"{path}.tmp", path)
 
 def save_state(path, params, optimizer, scaler, step):
@@ -245,8 +262,17 @@ def main(argv=None):
     net_lpips = lpips.LPIPS(net="alex").cuda().eval()
     net_lpips.requires_grad_(False)
     sizes = group_sizes(model.unet)
-    params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp))
-    n_bin = sum(p.numel() for p in params)
+    calib = args.mode == "calib"
+    params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp), fixed_signs=calib)
+    n_bin = sum(model.unet.get_submodule(n).weight.numel() for n in names)
+    teacher = None
+    if calib:   # the LoRAs of the student change: the teacher is a frozen full-precision copy
+        teacher = build_freqortho(args.init_weights, args.sd_path, mixed_precision="fp16")
+        loras = list(lora_parameters(model.unet).values())
+        for p in loras:
+            p.requires_grad_(True)
+        params = params + loras
+    print(f"Mode {args.mode}: {sum(p.numel() for p in params) / 1e6:.2f}M trainable parameters", flush=True)
     unet_total = sum(p.numel() for p in model.unet.parameters())
     optimizer = torch.optim.Adam(params, lr=args.lr, betas=(0.9, 0.99), foreach=False)
     scaler = torch.amp.GradScaler("cuda")
@@ -264,8 +290,8 @@ def main(argv=None):
         print(f"Resumed at step {step}", flush=True)
     else:
         step = 0
-        append_json(out / "val.jsonl", {"step": 0, **validate(model, prompt, net_lpips, val_set)})
-        save_checkpoint(out, model, names, 0)   # zero-shot binarization of FreqOrtho-SR
+        append_json(out / "val.jsonl", {"step": 0, **validate(model, teacher, prompt, net_lpips, val_set)})
+        save_checkpoint(out, model, names, 0, calib)   # zero-shot binarization of FreqOrtho-SR
     data = batches(train_set, args, step)
 
     sums, n_sums, t_log = {}, 0, time.time()
@@ -281,7 +307,7 @@ def main(argv=None):
             group["lr"] = args.lr * min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else args.lr
         optimizer.zero_grad(set_to_none=True)
         for _ in range(args.grad_accum):
-            loss, parts = compute_losses(model, prompt, net_lpips, next(data)["lq"].cuda(), args)
+            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args)
             scaler.scale(loss / args.grad_accum).backward()
             for k, v in parts.items():
                 sums[k] = sums.get(k, 0.0) + v / args.grad_accum
@@ -301,10 +327,10 @@ def main(argv=None):
             print(json.dumps(rec), flush=True)
             sums, n_sums, t_log = {}, 0, time.time()
         if step % args.val_every == 0 or step == args.max_steps:
-            append_json(out / "val.jsonl", {"step": step, **validate(model, prompt, net_lpips, val_set)})
+            append_json(out / "val.jsonl", {"step": step, **validate(model, teacher, prompt, net_lpips, val_set)})
             train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
-            save_checkpoint(out, model, names, step)
+            save_checkpoint(out, model, names, step, calib)
             save_state(state_path, params, optimizer, scaler, step)
         if args.stop_after_minutes and time.time() - start_time > 60 * args.stop_after_minutes and step < args.max_steps:
             save_state(state_path, params, optimizer, scaler, step)

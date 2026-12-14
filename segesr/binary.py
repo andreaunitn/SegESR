@@ -12,7 +12,11 @@ Groups of layers: by position (down0..down3, mid, up0..up3) and by type (res: co
 down/upsamplers and the time projections; attn1: self-attention; attn2: cross-attention; ff: feed-forward and the
 projections in/out of the transformers).
 
-A binary checkpoint holds, per binarized layer, the packed signs (1 bit per weight) and alpha: pack() / load_packed().
+With fixed_signs (calibration), the signs are those of the original weights and only alpha (one per output channel, an
+nn.Parameter of the layer) is trained, usually with the LoRAs.
+
+A binary checkpoint holds, per binarized layer, the packed signs (1 bit per weight) and alpha, and the LoRA weights when
+they were trained: pack() / load_packed().
 """
 
 import sys
@@ -103,7 +107,11 @@ class Switch:
     teacher = False
 
 def _weight(self):
-    return self.w0 if Switch.teacher else binarize(self.weight)
+    if Switch.teacher:
+        return self.w0
+    if getattr(self, "alpha", None) is not None:   # fixed signs: only alpha is trained
+        return self.alpha * signs(self.w0)
+    return binarize(self.weight)
 
 def _linear_forward(self, x):
     return F.linear(x, _weight(self), self.bias)
@@ -111,9 +119,10 @@ def _linear_forward(self, x):
 def _conv2d_forward(self, x):
     return self._conv_forward(x, _weight(self), self.bias)
 
-def binarize_layers(unet, select):
-    """Training form: the selected layers compute with binary weights (shadow weights trainable, original weights kept
-    in fp16 for the teacher). Returns the shadow weights and the layer names."""
+def binarize_layers(unet, select, fixed_signs=False):
+    """Training form: the selected layers compute with binary weights, original weights kept in fp16 (for the teacher
+    and the fixed signs). Returns the trainable tensors (the shadow weights, or with fixed_signs the alphas) and the
+    layer names."""
 
     params, names = [], []
     for name, m in binarizable(unet):
@@ -121,21 +130,39 @@ def binarize_layers(unet, select):
             continue
         m.w0 = m.weight.detach().clone().half()
         m.forward = types.MethodType(_linear_forward if isinstance(m, nn.Linear) else _conv2d_forward, m)
-        m.weight.requires_grad_(True)
-        params.append(m.weight)
+        if fixed_signs:
+            m.alpha = nn.Parameter(alpha_of(m.weight.detach().float()))
+            params.append(m.alpha)
+        else:
+            m.weight.requires_grad_(True)
+            params.append(m.weight)
         names.append(name)
     return params, names
 
-def pack(unet, names):
-    """Binary checkpoint of the named layers: packed signs (1 bit per weight) and alpha per output channel."""
+def lora_parameters(unet):
+    """The LoRA weights of FreqOrtho-SR (lora_A and lora_B of every adapter and expert; not the gates)."""
+
+    return {n: p for n, p in unet.named_parameters() if ".lora_A." in n or ".lora_B." in n}
+
+def pack(unet, names, lora=False):
+    """Binary checkpoint of the named layers: packed signs (1 bit per weight) and alpha per output channel; with lora,
+    also the LoRA weights (fp16)."""
 
     modules = dict(unet.named_modules())
     layers = {}
     for name in names:
-        w = modules[name].weight.detach().float().cpu()
-        layers[name] = {"shape": list(w.shape), "alpha": alpha_of(w).flatten().half(),
+        m = modules[name]
+        if getattr(m, "alpha", None) is not None:
+            w, alpha = m.w0.detach().float().cpu(), m.alpha.detach().float().cpu()
+        else:
+            w = m.weight.detach().float().cpu()
+            alpha = alpha_of(w)
+        layers[name] = {"shape": list(w.shape), "alpha": alpha.flatten().half(),
                         "bits": torch.from_numpy(np.packbits((w >= 0).numpy().reshape(-1)))}
-    return {"format": "binary-v1", "layers": layers}
+    out = {"format": "binary-v1", "layers": layers}
+    if lora:
+        out["lora"] = {n: p.detach().half().cpu() for n, p in lora_parameters(unet).items()}
+    return out
 
 def unpack(entry):
     n = int(np.prod(entry["shape"]))
@@ -151,6 +178,10 @@ def load_packed(unet, checkpoint):
         for name, entry in checkpoint["layers"].items():
             w = modules[name].weight
             w.copy_(unpack(entry).to(w.device, w.dtype))
+        if "lora" in checkpoint:
+            params = dict(unet.named_parameters())
+            for name, value in checkpoint["lora"].items():
+                params[name].copy_(value.to(params[name].device, params[name].dtype))
     return len(checkpoint["layers"])
 
 def clear_gate_records(unet):

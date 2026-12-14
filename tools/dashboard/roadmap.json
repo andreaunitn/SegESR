@@ -4186,7 +4186,7 @@
        "Ipotesi: gran parte del danno della binarizzazione si recupera riscalando i canali e adattando le LoRA, senza cambiare i segni.",
        "Training: come W1 (MSE fra le uscite della UNet binaria e di FreqOrtho FP, input LSDIR, prompt vuoto), ma addestrabili solo α (uno per canale d'uscita) e LoRA.",
        "Confronto: con la variante 1 (nessun training) e la 3 (anche i segni cambiano) dice quanto training serve davvero.",
-       "Da implementare in train.py (opzione per tenere fissi i segni)."
+       "Insegnante: una copia separata di FreqOrtho FP congelata (le LoRA dello studente cambiano). Checkpoint: segni, α addestrati e LoRA."
       ],
       "params": [
        [
@@ -4206,7 +4206,7 @@
         "123"
        ]
       ],
-      "ref": "train.py (da estendere)",
+      "ref": "train.py --mode calib",
       "diagram": {
        "alt": "FreqOrtho con la UNet a 1 bit a segni fissi; si addestrano solo α e LoRA, con MSE verso FreqOrtho FP",
        "nodes": [

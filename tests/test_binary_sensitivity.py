@@ -93,3 +93,22 @@ def test_pack_roundtrip_is_the_binarized_weight():
     assert ckpt["layers"]["down_blocks.0.resnets.0.conv1"]["bits"].numel() == (4 * 4 * 9 + 7) // 8
     assert sb.load_packed(net, ckpt) == len(names)
     assert torch.allclose(conv.weight, expected, atol=1e-3)   # alpha is stored in fp16
+
+
+def test_fixed_signs_train_only_alpha_and_pack_it():
+    torch.manual_seed(0)
+    net = Tiny()
+    x = torch.randn(2, 3, 8, 8)
+    conv = net.down_blocks[0].resnets[0].conv1
+    w = conv.weight.detach().clone()
+    params, names = sb.binarize_layers(net, sb.selector(binary=["down0"]), fixed_signs=True)
+    assert params == [conv.alpha] and conv.alpha.shape == (4, 1, 1, 1)
+    net(x).sum().backward()
+    assert conv.alpha.grad is not None and conv.weight.grad is None
+    with torch.no_grad():
+        conv.alpha.mul_(2)
+    ckpt = sb.pack(net, names)
+    fresh = Tiny()
+    sb.load_packed(fresh, ckpt)
+    expected = 2 * sb.alpha_of(w) * sb.signs(w)
+    assert torch.allclose(fresh.down_blocks[0].resnets[0].conv1.weight, expected, atol=1e-3)
