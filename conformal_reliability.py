@@ -32,6 +32,11 @@ code), its rho and windows computed the same way, scores from the 9 samples (<da
 Kill rule of this comparison, fixed before the results: at alpha = 0.10 within-dataset, the mask of FreqOrtho + v0 is
 smaller than the best SinSR mask (better of var_lab and var_hf) on RealSR or DRealSR.
 
+With --target <model> (and --head <checkpoint>): the certified output is another generator's (<dataset>/<model>),
+the head v0 (trained on FreqOrtho outputs only) is run on it zero-shot, and the agreement scores use the other
+generators with FreqOrtho in place of the target. Transfer rule, fixed before the results: the head transfers if the
+kill rule below passes on both datasets for at least 3 of the 4 generative models.
+
 Splits: within each dataset, `--splits` random halves (calibration / test); across datasets, calibration on one and
 test on the other (validity under distribution shift).
 
@@ -114,35 +119,62 @@ def load_sinsr(data_root, dataset, samples=9):
         var_lab = rgb_to_lab(rgb).var(0).mean(-1)
         var_hf = np.stack([highpass(a, 1 / 8) for a in y]).var(0)
         valid = e_sr > MIN_ENERGY
+        if not valid.any():
+            continue
         images.append({"rho": rho[valid].astype(np.float64),
                        "var_lab": windows(var_lab, 16).mean(-1)[valid], "var_hf": windows(var_hf, 16).mean(-1)[valid]})
     return images
 
-def load_dataset(data_root, maps_dir, dataset, others):
-    """Per image: dict of window arrays over its valid windows (scores, rho)."""
+def agreement_models(target):
+    """The 4 generative models the target is compared with: FreqOrtho ("sr") takes the place of the target."""
 
-    z = np.load(Path(maps_dir) / f"{dataset}.npz")
+    return [m for m in GENERATIVE + ["sr"] if m != target][:4]
+
+def head_logits(model, sr_path, lr_path):
+    """Logit of "invented" of the head on one image, (h, w)."""
+
+    import torch
+    from segesr.reliability.data import load_pair
+
+    sr, bic = load_pair(sr_path, lr_path)
+    with torch.no_grad():
+        return model(sr[None], bic[None])[0, 0].double().numpy()
+
+def load_dataset(data_root, maps_dir, dataset, others, target="sr", model=None):
+    """Per image: dict of window arrays over its valid windows (scores, rho). With `model`, the head is run on the
+    target here; otherwise its maps are read from <maps_dir>/<dataset>.npz (FreqOrtho only)."""
+
     root = Path(data_root) / dataset
+    gen = agreement_models(target)
+    others = [m for m in others if m != target] + (["sr"] if target != "sr" else [])
+    if model is None:
+        z = np.load(Path(maps_dir) / f"{dataset}.npz")
+        names, logits = z["names"], z["pred"][:, 0].astype(np.float64)
+    else:
+        names = sorted(p.name for p in (root / "hr").glob("*.png"))
+        logits = [head_logits(model, root / target / n, root / "lr" / n) for n in names]
     images = []
-    for i, name in enumerate(z["names"]):
-        sr, gt = luminance(root / "sr" / name), luminance(root / "hr" / name)
+    for i, name in enumerate(names):
+        sr, gt = luminance(root / target / name), luminance(root / "hr" / name)
         rho, e_sr, _ = window_stats(sr, gt)
-        if not np.allclose(rho, z["rho"][i], atol=1e-4):
-            raise ValueError(f"{dataset}/{name}: the SR in {root / 'sr'} is not the one the head was evaluated on")
+        if model is None and not np.allclose(rho, z["rho"][i], atol=1e-4):
+            raise ValueError(f"{dataset}/{name}: the SR in {root / target} is not the one the head was evaluated on")
         sr_hf = highpass(sr, 1 / 8)
         agree = {m: detail_corr(sr_hf, highpass(luminance(root / m / name), 1 / 8)) for m in others}
         lr_std = windows(luminance(root / "bic" / name), 16).std(-1)   # LR upscaled with bicubic to the HR grid
         valid = e_sr > MIN_ENERGY
+        if not valid.any():   # flat output (e.g. DRealSR sony_189 for some models): nothing generated to certify
+            continue
         s = {
-            "v0": 1 / (1 + np.exp(-z["pred"][i, 0].astype(np.float64))),
-            "agree_gen4": -np.mean([agree[m] for m in GENERATIVE], 0),
+            "v0": 1 / (1 + np.exp(-logits[i])),
+            "agree_gen4": -np.mean([agree[m] for m in gen], 0),
             "lr_std": lr_std,
             "sr_hf_energy": np.log(e_sr + 1e-9),
         }
         if "esrnet" in others:
             s["agree_all5"] = -np.mean([agree[m] for m in others], 0)
         tta = [root / f"tta{k}" / name for k in range(1, 8)]
-        if all(p.exists() for p in tta):
+        if target == "sr" and all(p.exists() for p in tta):
             s["agree_tta"] = -np.mean([detail_corr(sr_hf, highpass(luminance(p), 1 / 8)) for p in tta], 0)
         images.append({"rho": rho[valid].astype(np.float64), **{k: v[valid].astype(np.float64) for k, v in s.items()}})
     return images
@@ -234,7 +266,9 @@ def verdict(within):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.strip().split("\n\n")[0])
     parser.add_argument("--data_root", required=True)
-    parser.add_argument("--maps", required=True, help="Folder with the <dataset>.npz of test_reliability.py.")
+    parser.add_argument("--maps", help="Folder with the <dataset>.npz of test_reliability.py (target sr).")
+    parser.add_argument("--target", default="sr", help="Folder of the certified output; another model needs --head.")
+    parser.add_argument("--head", help="Checkpoint of the head, run here on the target (CPU).")
     parser.add_argument("--datasets", nargs="+", default=["RealSR", "DRealSR"])
     parser.add_argument("--others", nargs="+", default=GENERATIVE + ["esrnet"])
     parser.add_argument("--splits", type=int, default=200)
@@ -242,13 +276,23 @@ def main():
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
-    data = {ds: load_dataset(args.data_root, args.maps, ds, args.others) for ds in args.datasets}
+    model = None
+    if args.head:
+        import torch
+        from segesr.reliability.head import ReliabilityHead
+        ckpt = torch.load(args.head, map_location="cpu")
+        model = ReliabilityHead(**ckpt["config"]).eval()
+        model.load_state_dict(ckpt["model"])
+    elif args.target != "sr" or not args.maps:
+        parser.error("--head is needed without --maps or with a --target other than sr")
+    data = {ds: load_dataset(args.data_root, args.maps, ds, args.others, args.target, model) for ds in args.datasets}
     all5 = "esrnet" in args.others
     methods = (["v0", "agree_gen4"] + (["agree_all5"] if all5 else []) + ["combo_gen4"] + (["combo_all5"] if all5 else [])
                + TRIVIAL + ["random", "oracle"])
     if all("agree_tta" in img for images in data.values() for img in images):
         methods.insert(methods.index("combo_gen4"), "agree_tta")
     result = run(data, methods, args.splits)
+    result["target"] = args.target
     result["verdict"] = verdict(result["within"])
     if args.sinsr:
         sinsr = {ds: load_sinsr(args.data_root, ds) for ds in args.datasets}

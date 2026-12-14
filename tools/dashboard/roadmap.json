@@ -2130,9 +2130,9 @@
      {
       "id": "reliability",
       "title": "Mappe di affidabilità",
-      "status": "running",
+      "status": "failed",
       "when": "12 dic –",
-      "summary": "L'immagine più una mappa calibrata del dettaglio inventato, in un solo passaggio.",
+      "summary": "L'immagine più una mappa calibrata del dettaglio inventato, in un solo passaggio. Chiusa il 14 dic: la testa non batte mai l'accordo fra modelli o fra viste (0,02–0,05 sotto) e non si trasferisce ad altri generatori; resta solo il vantaggio di costo.",
       "detail": [
        "Target per finestra 16×16: correlazione fra il dettaglio sopra 1/8 dell'output e quello della GT; inventato se sotto 0,2.",
        "Probabilità stimata di arrivare a un metodo pubblicabile: circa 25–30%."
@@ -2572,6 +2572,44 @@
              ]
             ],
             "ref": "commit 372f11b, conformal_reliability.py --sinsr"
+           },
+           {
+            "id": "rel-transfer",
+            "title": "La v0 su altri generatori, senza riaddestrarla",
+            "status": "failed",
+            "when": "14 dic",
+            "summary": "Addestrata solo su FreqOrtho, la v0 applicata a PiSA-SR, OSEDiff, FiDeSR e SeeSR tiene la quota del margine su RealSR (0,55–0,60) ma su DRealSR passa la soglia 0,4 solo per 2 modelli su 4 (0,42 e 0,41; OSEDiff 0,38, SeeSR 0,35). La regola chiedeva 3 su 4: niente tesi \"una testa per ogni generatore\". L'accordo fra modelli resta sopra la v0 di 0,02–0,05 ovunque.",
+            "detail": [
+             "Regola fissata prima: la testa si trasferisce se la regola di kill del test conforme passa su entrambi i dataset per almeno 3 dei 4 modelli generativi.",
+             "Maschera a α 0,10, RealSR / DRealSR, v0 contro accordo con gli altri 4 modelli (FreqOrtho al posto del modello certificato): PiSA-SR 0,482 / 0,337 contro 0,509 / 0,362; OSEDiff 0,461 / 0,316 contro 0,498 / 0,348; FiDeSR 0,498 / 0,336 contro 0,516 / 0,358; SeeSR 0,458 / 0,287 contro 0,496 / 0,336.",
+             "Quota del margine fra caso e oracolo su DRealSR: PiSA-SR 0,42, OSEDiff 0,38, FiDeSR 0,41, SeeSR 0,35 (FreqOrtho 0,43).",
+             "Rischio empirico sotto α dentro ogni dataset; fra dataset sfora di poco su FiDeSR e SeeSR (0,104 e 0,110 calibrando su RealSR).",
+             "Su DRealSR sony_189 PiSA-SR, OSEDiff e FiDeSR non generano dettaglio: immagine esclusa per quei modelli.",
+             "Mappe della v0 calcolate in locale su CPU dal checkpoint best.pt (differenza massima dai logit del cluster 0,002)."
+            ],
+            "params": [
+             [
+              "immagini",
+              "193"
+             ],
+             [
+              "modelli",
+              "4"
+             ],
+             [
+              "α",
+              "0,10"
+             ],
+             [
+              "split",
+              "200"
+             ],
+             [
+              "soglia_modelli",
+              "3"
+             ]
+            ],
+            "ref": "conformal_reliability.py --target --head"
            }
           ]
          }
