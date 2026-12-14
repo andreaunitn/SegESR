@@ -3753,13 +3753,14 @@
      {
       "id": "binary-ptq",
       "title": "Variante 1: binarizzazione senza training",
-      "status": "planned",
+      "status": "running",
       "when": "14 dic",
-      "summary": "Da fare: FreqOrtho binarizzato così com'è (α·sign(W) su tutta la UNet), nessun training; valutazione come al solito. Misura quanto crolla a 1 bit senza correzione.",
+      "summary": "In corso: FreqOrtho binarizzato così com'è (α·sign(W) su tutta la UNet), nessun training; valutazione come al solito. Misura quanto crolla a 1 bit senza correzione.",
       "detail": [
        "Ipotesi: a 1 bit la binarizzazione diretta di un modello addestrato crolla (a 8–4 bit funziona, PassionSR); serve come punto zero delle varianti 2 e 3.",
        "Modello: il checkpoint binary_0.pt del training W1 (step 0, prima di ogni aggiornamento): segni e α presi dai pesi di FreqOrtho.",
-       "Valutazione: cluster/onestep_baselines.sh su RealSR, DRealSR, DIV2K, contro FreqOrtho FP."
+       "Valutazione: cluster/onestep_baselines.sh su RealSR, DRealSR, DIV2K, contro FreqOrtho FP.",
+       "Job 1076067: valutazione di preset/train_output/binary/w1_all/checkpoints/binary_0.pt come binary_ptq."
       ],
       "params": [
        [
@@ -4179,14 +4180,15 @@
      {
       "id": "binary-calib",
       "title": "Variante 2: calibrazione leggera (segni fissi)",
-      "status": "planned",
+      "status": "running",
       "when": "14 dic",
-      "summary": "Da fare: segni dei pesi fissi; si addestrano solo gli α per canale e le LoRA di FreqOrtho, per distillazione da FreqOrtho FP. Costa poco, come una quantizzazione post-training.",
+      "summary": "In corso: segni dei pesi fissi; si addestrano solo gli α per canale e le LoRA di FreqOrtho, per distillazione da FreqOrtho FP. Costa poco, come una quantizzazione post-training.",
       "detail": [
        "Ipotesi: gran parte del danno della binarizzazione si recupera riscalando i canali e adattando le LoRA, senza cambiare i segni.",
        "Training: come W1 (MSE fra le uscite della UNet binaria e di FreqOrtho FP, input LSDIR, prompt vuoto), ma addestrabili solo α (uno per canale d'uscita) e LoRA.",
        "Confronto: con la variante 1 (nessun training) e la 3 (anche i segni cambiano) dice quanto training serve davvero.",
-       "Insegnante: una copia separata di FreqOrtho FP congelata (le LoRA dello studente cambiano). Checkpoint: segni, α addestrati e LoRA."
+       "Insegnante: una copia separata di FreqOrtho FP congelata (le LoRA dello studente cambiano). Checkpoint: segni, α addestrati e LoRA.",
+       "Job 1076068 (run calib): 2000 passi, validazione e checkpoint ogni 500, valutazione standard automatica alla fine."
       ],
       "params": [
        [
