@@ -8,7 +8,8 @@ and logs on the cluster in `preset/archive/<direction>/`.
 to run from there. The git tag `pre-archive` is the last commit with everything at its original paths:
 `git worktree add ../SegESR-pre-archive pre-archive` gives a copy where every archived step runs as recorded.
 Track M and Track R were archived later: their tags are `pre-archive-m` and `pre-archive-r`. SegESR on SeeSR was archived
-on the branch `freqortho-sam`: its tag is `pre-archive-seesr` (also the head of the branch `pafb-hybrid`). The segmentation track
+on the branch `freqortho-sam`: its tag is `pre-archive-seesr` (also the head of the branch `pafb-hybrid`). SegESR on
+FreqOrtho-SR was archived on the branch `binary`: its tag is `pre-archive-freqortho-sam`. The segmentation track
 (SegESR) was archived with the others and is active again: its code is back at its original paths, and its models,
 outputs and logs are back in `preset/`.
 
@@ -24,6 +25,7 @@ outputs and logs are back in `preset/`.
 | Track M (where to generate) | stopped at gate M.0b | M.0, M.0b | `archive/track_m/` | `preset/archive/track_m/` |
 | Track R (representation alignment) | stopped at gate R.0 | R.0 | `archive/track_r/` | `preset/archive/track_r/` |
 | SegESR on SeeSR | moved to FreqOrtho-SR (branch `freqortho-sam`) | ECCV reproduction, spatial SMCA, hybrid PAFB | `archive/segesr_seesr/` | still in `preset/` (see below) |
+| SegESR on FreqOrtho-SR (SAM 2 branches, LR guidance, semantic LoRA) | closed after the GT-mask oracle (13 Dec 2026) | branches, hrmask, x8, lr-guide | `archive/freqortho_sam/` (root `train.py`, `test.py`, their tests; `segesr/onestep/` stays) | still in `preset/train_output/freqortho_sam/` |
 
 Each data folder has the same layout: `train_output/` (checkpoints), `output/<name>/<dataset>/` (SR images, as in
 `preset/datasets/output/`), `metrics/<dataset>/` (as in `metrics/`), `models/`, `tensorboard/`, `slurm_logs/`.

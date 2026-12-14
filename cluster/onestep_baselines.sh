@@ -6,7 +6,7 @@
 #SBATCH --mem=32G
 #SBATCH --output=slurm_logs/%x_%j.log
 #
-# FreqOrtho-SR and SegESR on it (test.py), scored with our protocol. Needs cluster/setup_onestep.sh first.
+# FreqOrtho-SR and binary FreqOrtho-SR (test.py), scored with our protocol. Needs cluster/setup_onestep.sh first.
 # The other one-step baselines (PiSA-SR, OSEDiff, FiDeSR) still have their cases below, but their code and weights are
 # archived in preset/archive/{external,models}: move them back to preset/external and preset/models to run them
 # (cluster/setup_fidesr.sh for FiDeSR).
@@ -20,10 +20,9 @@
 # resumes from the images in raw/.
 # A MODELS entry <name>=<weights> runs a model with other weights and scores it as <name>: PiSA-SR for a .pkl
 # (e.g. a checkpoint of the archived bibandsr/train.py), FreqOrtho-SR for a .pkl of preset/train_output/freqortho_sam/
-# (train.py --mode lora), FreqOrtho-SR with the SAM 2 branches for a sam_branches_<step>.pt
-# (test.py; the SAM 2 inputs of each dataset are cached in preset/datasets/sam_cache/<dataset>; TEST_ARGS adds flags of
-# test.py, e.g. TEST_ARGS="--disable_branch mask"). With SAM_ORACLE=1 the SAM 2 inputs are computed on the GT of each
-# dataset instead (test.py --sam_hr_dir, an oracle of the scene structure), cached in sam_cache/<dataset>_hr.
+# (train.py --mode lora of the archived SAM 2 direction), binary FreqOrtho-SR for a binary_<step>.pt of train.py (test.py).
+# (SegESR on FreqOrtho-SR with the SAM 2 branches ran here through its own test.py: archive/freqortho_sam/, tag
+# pre-archive-freqortho-sam.)
 # PiSA-SR and FreqOrtho-SR run in their default one-step mode. With LAMBDA_SEM set, they run instead in the adjustable
 # mode, once per value of lambda_sem (lambda_pix = LAMBDA_PIX, default 1), scored as <name>_ls<value>.
 #
@@ -31,12 +30,8 @@
 #   sbatch cluster/onestep_baselines.sh                                    # FreqOrtho-SR on RealSR, DRealSR, DIV2K
 #   MODELS=freqortho DATASETS=RealLR200 sbatch cluster/onestep_baselines.sh
 #   MODELS=freqortho LAMBDA_SEM="0 0.5 1 1.5" sbatch cluster/onestep_baselines.sh
-#   MODELS="freqortho_sam_full=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_4000.pt" sbatch cluster/onestep_baselines.sh
-#   MODELS="freqortho_sam_hrmask_hrtest=preset/train_output/freqortho_sam/hrmask/checkpoints/sam_branches_4000.pt" \
-#       SAM_ORACLE=1 DATASETS="RealSR DRealSR" sbatch cluster/onestep_baselines.sh
-#   MODELS="freqortho_sam_full_nomask=preset/train_output/freqortho_sam/full/checkpoints/sam_branches_3250.pt" \
-#       TEST_ARGS="--disable_branch mask" DATASETS=RealSR sbatch cluster/onestep_baselines.sh
-# Results: python3 data_tools/results_table.py freqortho freqortho_sam_full; ... --prefix finestruct
+#   MODELS="binary_w1_all=preset/train_output/binary/w1_all/checkpoints/binary_30000.pt" sbatch cluster/onestep_baselines.sh
+# Results: python3 data_tools/results_table.py freqortho binary_w1_all; ... --prefix finestruct
 
 set -euo pipefail
 
@@ -81,18 +76,11 @@ generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags
                 --ram_path "$MODELS_DIR/ram_swin_large_14m.pth" --hr_dir "$(dirname "$lr")/test_HR" \
                 --prompt "$prompt" --process_size 512 --upscale 4 --hf_scale 0.2 --lf_scale 0.2 \
                 -i "$lr" -o "$out" ;;
-        freqortho_sam)   # SegESR on FreqOrtho-SR (test.py); the SAM 2 inputs are cached per dataset
-            local oracle_suffix="" oracle_args=""
-            if [ "${SAM_ORACLE:-0}" = 1 ]; then
-                oracle_suffix="_hr"
-                oracle_args="--sam_hr_dir $(dirname "$lr")/test_HR"
-            fi
-            # shellcheck disable=SC2086  # oracle_args holds a flag and its value
+        binary)   # binary FreqOrtho-SR (test.py)
             in_onestep python test.py \
                 --pretrained_model_path "$MODELS_DIR/stable-diffusion-2-1-base" \
-                --pretrained_path "$MODELS_DIR/freqortho/freqortho_sr.pkl" --branches "$weights" \
-                --sam_cache "$ROOT/preset/datasets/sam_cache/$dataset$oracle_suffix" $oracle_args \
-                --process_size 512 --upscale 4 ${TEST_ARGS:-} -i "$lr" -o "$out" ;;
+                --pretrained_path "$MODELS_DIR/freqortho/freqortho_sr.pkl" --checkpoint "$weights" \
+                --process_size 512 --upscale 4 -i "$lr" -o "$out" ;;
         *) echo "Unknown model: $kind"; exit 1 ;;
     esac
 }
@@ -107,12 +95,12 @@ for spec in "${models[@]}"; do
     if [ "$spec" != "$name" ]; then
         weights="$ROOT/${spec#*=}"
         case "$weights" in
-            */sam_branches_*.pt) kind=freqortho_sam ;;      # branches of train.py
-            */freqortho_sam/*.pkl) kind=freqortho ;;        # FreqOrtho-SR weights of train.py --mode lora
+            */binary_*.pt) kind=binary ;;                   # binary FreqOrtho-SR of train.py
+            */freqortho_sam/*.pkl) kind=freqortho ;;        # FreqOrtho-SR weights of the archived train.py --mode lora
             *) kind=pisasr ;;
         esac
     fi
-    if [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "$kind" = freqortho_sam ] || [ ${#lambdas[@]} -eq 0 ]; then
+    if [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "$kind" = binary ] || [ ${#lambdas[@]} -eq 0 ]; then
         runs+=("$name $kind $weights --default")
     else
         for value in "${lambdas[@]}"; do
@@ -126,7 +114,7 @@ for dataset in "${datasets[@]}"; do
     for run in "${runs[@]}"; do
         read -r model kind weights mode <<< "$run"
         read -r -a mode <<< "$mode"
-        [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "$kind" = freqortho_sam ] && mode=()
+        [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "$kind" = binary ] && mode=()
         out_dir="$OUTPUT_DIR/$model/$dataset"
         n_lr=$(find "$data_dir/test_LR" -maxdepth 1 -type f | wc -l)
         n_out=0     # find fails on a missing folder, which would end the script (set -e with pipefail)

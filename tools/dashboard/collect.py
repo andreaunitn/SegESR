@@ -195,9 +195,9 @@ def training_runs(all_jobs):
     return list(runs.values())
 
 
-ONESTEP_OUT = "preset/train_output/freqortho_sam"
+ONESTEP_OUT = "preset/train_output/binary"
 ONESTEP_HEAD_RE = re.compile(r"^Run (\S+) \((.*?)\), segment (\d+)/(\d+), code (\S+), node (\S+)", re.M)
-ONESTEP_DEFAULT_STEPS = 4000  # default of --max_steps in train.py
+ONESTEP_DEFAULT_STEPS = 30000  # default of --max_steps in train.py
 
 
 def read_jsonl(path, tail_bytes=None):
@@ -217,7 +217,7 @@ def clock(seconds):
 
 
 def onestep_runs(all_jobs):
-    """One entry per folder of preset/train_output/freqortho_sam (train.py on FreqOrtho-SR).
+    """One entry per folder of preset/train_output/binary (train.py: binary FreqOrtho-SR).
 
     The run of a job comes from the first line of its log ("Run <name> (<TRAIN_ARGS>), segment ..."); a job that
     resubmits itself prints "Submitted batch job <id>", so the next segment is attributed even while it waits."""
@@ -262,7 +262,7 @@ def onestep_runs(all_jobs):
             progress = {
                 "step": last.get("step", 0), "total": total, "sec_per_it": rate, "jobid": run_jobs[-1]["jobid"] if run_jobs else None,
                 "eta": clock((total - last.get("step", 0)) * rate) if rate else "—",
-                "losses": {k: last[k] for k in ("l2", "lpips", "csd", "sam") if isinstance(last.get(k), (int, float))},
+                "losses": {k: last[k] for k in ("mse", "lpips") if isinstance(last.get(k), (int, float))},
                 "log_age_s": time.time() - os.path.getmtime(log_path),
                 "extra": {k: last.get(k) for k in ("grad_norm", "peak_mem_gb", "image_out_abs", "mask_gamma_abs")},
             }
@@ -274,7 +274,7 @@ def onestep_runs(all_jobs):
         state = ("RUNNING" if "RUNNING" in states else "PENDING" if "PENDING" in states
                  else "COMPLETED" if finished else states[-1] if states else "STOPPED")
         runs.append({
-            "output_dir": out, "name": f"freqortho_sam/{name}", "kind": "onestep", "train_args": train_args.get(name),
+            "output_dir": out, "name": f"binary/{name}", "kind": "onestep", "train_args": train_args.get(name),
             "jobs": run_jobs, "progress": progress, "checkpoints": checkpoints, "final_model": finished,
             "samples": [], "val": read_jsonl(os.path.join(out, "val.jsonl")), "state": state,
             "sort": max([int(j["jobid"].split("_")[0]) for j in run_jobs] or [0]),

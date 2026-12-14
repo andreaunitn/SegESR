@@ -2,25 +2,26 @@ import torch
 import torch.nn as nn
 
 import binary_sensitivity as bs
+from segesr import binary as sb
 
 
 def test_binarize_values_and_straight_through_gradient():
     w = torch.tensor([[0.5, -1.5], [2.0, -2.0]], requires_grad=True)
-    wb = bs.binarize(w)
+    wb = sb.binarize(w)
     assert torch.allclose(wb, torch.tensor([[1.0, -1.0], [2.0, -2.0]]))
     wb.sum().backward()
     assert torch.allclose(w.grad, torch.ones_like(w))
 
 
 def test_groups():
-    assert bs.position_group("down_blocks.2.resnets.0.conv1.base_layer") == "down2"
-    assert bs.position_group("mid_block.attentions.0.proj_in") == "mid"
-    assert bs.position_group("up_blocks.3.upsamplers.0.conv") == "up3"
-    assert bs.type_group("up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k.base_layer") == "attn2"
-    assert bs.type_group("down_blocks.0.attentions.0.transformer_blocks.0.ff.net.0.proj.base_layer") == "ff"
-    assert bs.type_group("down_blocks.0.attentions.1.proj_out.base_layer") == "ff"
-    assert bs.type_group("down_blocks.1.resnets.0.time_emb_proj") == "res"
-    assert bs.type_group("down_blocks.0.downsamplers.0.conv.base_layer") == "res"
+    assert sb.position_group("down_blocks.2.resnets.0.conv1.base_layer") == "down2"
+    assert sb.position_group("mid_block.attentions.0.proj_in") == "mid"
+    assert sb.position_group("up_blocks.3.upsamplers.0.conv") == "up3"
+    assert sb.type_group("up_blocks.1.attentions.0.transformer_blocks.0.attn2.to_k.base_layer") == "attn2"
+    assert sb.type_group("down_blocks.0.attentions.0.transformer_blocks.0.ff.net.0.proj.base_layer") == "ff"
+    assert sb.type_group("down_blocks.0.attentions.1.proj_out.base_layer") == "ff"
+    assert sb.type_group("down_blocks.1.resnets.0.time_emb_proj") == "res"
+    assert sb.type_group("down_blocks.0.downsamplers.0.conv.base_layer") == "res"
 
 
 class Tiny(nn.Module):
@@ -44,16 +45,16 @@ def test_binarize_layers_and_teacher_switch():
     net = Tiny()
     x = torch.randn(2, 3, 8, 8)
     ref = net(x)
-    sizes = bs.group_sizes(net)
+    sizes = sb.group_sizes(net)
     assert sizes["down0"] == 4 * 4 * 9 and sizes["up0"] == 16 and sizes["all"] == 4 * 4 * 9 + 16
-    params, names = bs.binarize_layers(net, "down0")
+    params, names = sb.binarize_layers(net, bs.config_selector("down0"))
     assert names == ["down_blocks.0.resnets.0.conv1"]
     out = net(x)
     assert not torch.allclose(out, ref)
-    bs.Switch.teacher = True
+    sb.Switch.teacher = True
     net.down_blocks[0].resnets[0].conv1.w0 = net.down_blocks[0].resnets[0].conv1.w0.float()
     assert torch.allclose(net(x), ref, atol=1e-3)  # w0 is kept in fp16
-    bs.Switch.teacher = False
+    sb.Switch.teacher = False
     out.sum().backward()
     assert params[0].grad is not None
 
@@ -71,3 +72,24 @@ def test_hf_energy_flat_and_textured():
     noise = torch.rand(1, 3, 32, 32) * 2 - 1
     assert bs.hf_energy(flat).item() == 0
     assert bs.hf_energy(noise).item() > 0
+
+
+def test_selector_keeps_groups_in_full_precision():
+    sel = sb.selector(keep_fp=["attn2", "up1"])
+    assert sel("down_blocks.0.resnets.0.conv1")
+    assert not sel("down_blocks.0.attentions.0.transformer_blocks.0.attn2.to_q")
+    assert not sel("up_blocks.1.resnets.0.conv1")
+    only = sb.selector(binary=["mid"])
+    assert only("mid_block.resnets.0.conv1") and not only("up_blocks.0.resnets.0.conv1")
+
+
+def test_pack_roundtrip_is_the_binarized_weight():
+    torch.manual_seed(0)
+    net = Tiny()
+    names = [n for n, _ in sb.binarizable(net)]
+    ckpt = sb.pack(net, names)
+    conv = net.down_blocks[0].resnets[0].conv1
+    expected = sb.binarize(conv.weight.detach())
+    assert ckpt["layers"]["down_blocks.0.resnets.0.conv1"]["bits"].numel() == (4 * 4 * 9 + 7) // 8
+    assert sb.load_packed(net, ckpt) == len(names)
+    assert torch.allclose(conv.weight, expected, atol=1e-3)   # alpha is stored in fp16

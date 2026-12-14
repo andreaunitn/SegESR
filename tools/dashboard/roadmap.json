@@ -3246,7 +3246,7 @@
     "title": "SR one-step su SD con pesi a 1 bit",
     "status": "running",
     "when": "14 dic",
-    "summary": "Direzione di efficienza: FreqOrtho (one-step su SD 2.1) binarizzato. Nessun one-step basato su SD a 1 bit in letteratura; BiMaCoSR binarizza SinSR e perde la texture generata. Primo passo: dove si concentra il danno.",
+    "summary": "Direzione di efficienza: FreqOrtho (one-step su SD 2.1) con pesi a 1 bit. Nessun one-step basato su SD a 1 bit in letteratura; BiMaCoSR binarizza SinSR e perde la texture generata. In corso: diagnosi per gruppi e training del modello tutto binario.",
     "detail": [
      "Idea dell'utente (14 dic): SR con un modello di diffusione binario a un passo; il metodo può essere di efficienza.",
      "Ricerca di novità (14 dic): quantizzazione dei one-step su SD solo su OSEDiff (PassionSR, CVPR 2025, 8/6 bit; QArtSR, arXiv 2503.05584, 4 bit ≈ FP e 2 bit), tutti del gruppo SJTU di Yulun Zhang; video e DiT: LSGQuant, QuantVSR, Q-DiT4SR (2026).",
@@ -3261,14 +3261,14 @@
       "title": "Sensibilità ai pesi a 1 bit per gruppi di layer",
       "status": "running",
       "when": "14 dic",
-      "summary": "In corso: ogni gruppo di layer della UNet di FreqOrtho (9 per posizione, 4 per tipo) binarizzato da solo e riaddestrato brevemente contro il modello a precisione piena. Il danno si concentra in pochi gruppi, o è diffuso?",
+      "summary": "In corso: ogni gruppo di layer della UNet di FreqOrtho (9 per posizione, 4 per tipo) binarizzato da solo e riaddestrato brevemente contro il modello a precisione piena. Diagnostico: dice in quali gruppi si concentra il danno, cioè quali tenere a precisione piena.",
       "detail": [
        "Ipotesi: il crollo di qualità della binarizzazione (BiMaCoSR perde la texture generata) viene da pochi gruppi di layer; tenendoli a precisione piena, o con un ramo dedicato, il resto della UNet può andare a 1 bit.",
        "Rischio: il danno è diffuso su tutta la UNet; allora una UNet SD quasi binaria non regge e la direzione cade.",
        "Test: pesi W = α·sign(W) per canale (XNOR, solo pesi, attivazioni fp16) nel gruppo scelto; LoRA di FreqOrtho, bias, conv_in, conv_out ed embedding del tempo restano FP. 2000 passi di distillazione (MSE sull'uscita della UNet contro FreqOrtho FP, prompt vuoto) sugli input LSDIR. Configurazioni: fp, down0–down3, mid, up0–up3, res, attn1, attn2, ff, all (UNet tutta binaria, riferimento).",
        "Misure su RealSR (100) e DRealSR (93), prima e dopo il riaddestramento: LPIPS e PSNR verso l'uscita FP, LPIPS verso la GT, rapporto dell'energia sopra 1/8 cicli/pixel (la texture sparisce?), MUSIQ e CLIPIQA.",
-       "Regola di kill fissata prima: danno d_g = LPIPS verso l'uscita FP dopo il riaddestramento (media dei due dataset). In almeno una delle due partizioni (posizione o tipo), i gruppi più dannosi che insieme fanno ≥ 50% della somma dei danni devono contenere ≤ 20% dei parametri binarizzati. Altrimenti kill.",
-       "Probabilità stimata prima del test: circa 55% di passarlo; passarlo è solo la condizione necessaria, circa 20–25% di arrivare a un paper."
+       "Regola di concentrazione fissata prima: danno d_g = LPIPS verso l'uscita FP dopo il riaddestramento (media dei due dataset). In almeno una delle due partizioni (posizione o tipo), i gruppi più dannosi che insieme fanno ≥ 50% della somma dei danni devono contenere ≤ 20% dei parametri binarizzati. Su richiesta dell'utente (14 dic) non chiude la direzione: il modello binario si addestra e si valuta comunque (binary-w1).",
+       "Probabilità stimata prima del test: circa 55% che il danno risulti concentrato."
       ],
       "params": [
        [
@@ -3391,6 +3391,142 @@
          "bin",
          "unet",
          "new"
+        ],
+        [
+         "unet",
+         "mse",
+         "loss"
+        ],
+        [
+         "teach",
+         "mse",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
+      "id": "binary-w1",
+      "title": "FreqOrtho binario W1 (UNet tutta a 1 bit)",
+      "status": "running",
+      "when": "14 dic",
+      "summary": "In corso: tutta la UNet di FreqOrtho a 1 bit (solo pesi), addestrata per distillazione dal modello a precisione piena, poi valutata come al solito su RealSR, DRealSR e DIV2K.",
+      "detail": [
+       "Ipotesi: una UNet SD one-step con pesi a 1 bit, distillata da FreqOrtho, resta vicina al modello FP nelle metriche percettive con un sedicesimo della memoria dei pesi.",
+       "Rischio: perde la texture generata come BiMaCoSR (MUSIQ, CLIPIQA, FID peggiori); allora si passa a tenere FP i gruppi indicati da binary-sens o ad aggiungere LPIPS sulle immagini.",
+       "Modello: pesi α·sign(W) per canale in tutti i Linear e Conv2d della UNet tranne conv_in, conv_out ed embedding del tempo; LoRA di FreqOrtho, bias, VAE e text encoder FP. Pesi ombra FP inizializzati da FreqOrtho, gradiente straight-through.",
+       "Training: distillazione, MSE fra le uscite della UNet binaria e di FreqOrtho FP, prompt vuoto, input bicubici LSDIR; Adam (0,9; 0,99), 30 000 passi, batch 2, lr 5e-5 con 500 passi di warm-up. Validazione ogni 2000 passi sulle ultime 64 immagini LSDIR (PSNR e LPIPS verso GT e verso FP).",
+       "Checkpoint binari: segni impacchettati (1 bit per peso) e α per canale, letti da test.py.",
+       "Valutazione: cluster/onestep_baselines.sh (protocollo di sempre, AdaIN) sull'ultimo checkpoint, confronto con FreqOrtho FP; riferimento esterno BiMaCoSR (numeri del paper, altro protocollo)."
+      ],
+      "params": [
+       [
+        "passi",
+        "30000"
+       ],
+       [
+        "batch",
+        "2"
+       ],
+       [
+        "lr",
+        "5e-5"
+       ],
+       [
+        "warmup",
+        "500"
+       ],
+       [
+        "lambda_mse",
+        "1"
+       ],
+       [
+        "lambda_lpips",
+        "0"
+       ],
+       [
+        "seed",
+        "123"
+       ]
+      ],
+      "ref": "train.py, test.py, segesr/binary.py, cluster/onestep_train.sh",
+      "diagram": {
+       "alt": "FreqOrtho con tutta la UNet a 1 bit (addestrabile tramite pesi ombra, LoRA FP congelate); l'uscita della UNet è confrontata con MSE con quella di FreqOrtho a precisione piena",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet a 1 bit",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "α·sign(W), STE; LoRA in FP"
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "mse",
+         "k": "op",
+         "t": "MSE",
+         "x": 410,
+         "y": 130,
+         "w": 68
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "FreqOrtho FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "insegnante"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
         ],
         [
          "unet",

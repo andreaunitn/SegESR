@@ -6,13 +6,11 @@ layers (which a nearly-binary model would keep in full precision, or give a dedi
 whole UNet? BiMaCoSR (ICML 2025, on SinSR) loses exactly the generated texture (RealSR: MUSIQ -8.9, FID +30); a binary
 one-step SD model is only viable if that loss can be localized.
 
-For each configuration, the weights of one group of layers of the UNet are binarized, the rest stays as in FreqOrtho-SR:
-    W_b = alpha * sign(W),   alpha = mean |W| per output channel (XNOR-Net),
-weights only (W1A16: activations in fp16), every nn.Linear and nn.Conv2d of the group except conv_in, conv_out and the
-time embedding; the LoRAs of FreqOrtho-SR (14M parameters, rank 4, mixture of experts with frequency gate) and the biases
-stay in full precision. The binarized weights are then retrained briefly (straight-through estimator on full-precision
-shadow weights) to match the full-precision model (distillation: MSE between the UNet outputs of the binarized and of
-the original model, empty prompt as at inference), on the bicubic LR inputs of the LSDIR training set.
+For each configuration, the weights of one group of layers of the UNet are binarized (segesr/binary.py: alpha * sign(W)
+per output channel, weights only), the rest stays as in FreqOrtho-SR. The binarized weights are then retrained briefly
+(straight-through estimator on full-precision shadow weights) to match the full-precision model (distillation: MSE
+between the UNet outputs of the binarized and of the original model, empty prompt as at inference), on the bicubic LR
+inputs of the LSDIR training set.
 
 Groups: by position in the UNet (down0..down3, mid, up0..up3) and by layer type (res: convolutions of the ResNet blocks,
 down/upsamplers and their time projections; attn1: self-attention; attn2: cross-attention; ff: feed-forward and the
@@ -24,10 +22,12 @@ against the full-precision output, LPIPS against the GT, ratio of the energy abo
 that of the full-precision output (does the binary model stop generating texture?). The outputs after the retraining are
 saved for MUSIQ and CLIPIQA (subcommand noref, SegESR environment with pyiqa).
 
-Kill rule, fixed before the results: d_g = LPIPS against the full-precision output after the retraining, mean of the two
+Concentration rule, fixed before the results: d_g = LPIPS against the full-precision output after the retraining, mean of the two
 datasets. In each partition (position: 9 groups, type: 4 groups) the groups are sorted by d_g; the most damaging ones
 that together reach at least DAMAGE_SHARE of the sum of d_g must hold at most PARAM_SHARE of the binarized parameters, in
-at least one of the two partitions. Otherwise the damage is spread over the UNet: kill.
+at least one of the two partitions. Otherwise the damage is spread over the UNet. At the user's request (14 Dec) this
+rule does not close the direction: the binary model is trained and evaluated anyway (train.py); the test says which
+groups to keep in full precision.
 
 Usage (from the repository root; on the cluster: cluster/binary_sensitivity.sh, one job per configuration):
     python binary_sensitivity.py run --config up1 --out preset/train_output/binary_sens        (one-step environment)
@@ -37,127 +37,27 @@ Usage (from the repository root; on the cluster: cluster/binary_sensitivity.sh, 
 
 import argparse
 import json
-import math
 import random
-import sys
 import time
-import types
 from pathlib import Path
 
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 
-ROOT = Path(__file__).resolve().parent
-FREQORTHO_DIR = ROOT / "preset" / "external" / "FreqOrtho-SR"
+from segesr.binary import (POSITION, TYPE, Switch, binarize_layers, build_freqortho, clear_gate_records,
+                           group_sizes, selector)
 
-POSITION = ["down0", "down1", "down2", "down3", "mid", "up0", "up1", "up2", "up3"]
-TYPE = ["res", "attn1", "attn2", "ff"]
+ROOT = Path(__file__).resolve().parent
 CONFIGS = ["fp"] + POSITION + TYPE + ["all"]
 DATASETS = ["RealSR", "DRealSR"]
 DAMAGE_SHARE, PARAM_SHARE = 0.5, 0.2
 CUTOFF = 1 / 8
-EXCLUDED = ("conv_in", "conv_out", "time_embedding", "add_embedding")
 
-# --- binarization ------------------------------------------------------------------------------------------------------
-
-def binarize(w):
-    """alpha * sign(w) per output channel, with the straight-through gradient (identity) on w."""
-
-    alpha = w.abs().mean(dim=tuple(range(1, w.dim())), keepdim=True)
-    return w + (alpha * torch.sign(w) - w).detach()
-
-def position_group(name):
-    parts = name.split(".")
-    if parts[0] == "mid_block":
-        return "mid"
-    if parts[0] in ("down_blocks", "up_blocks"):
-        return parts[0].split("_")[0] + parts[1]
-    return None
-
-def type_group(name):
-    if ".attn1." in name:
-        return "attn1"
-    if ".attn2." in name:
-        return "attn2"
-    if ".ff." in name or ".proj_in" in name or ".proj_out" in name:
-        return "ff"
-    if ".resnets." in name or "samplers." in name:
-        return "res"
-    return None
-
-def binarizable(unet):
-    """(name, module) of the Linear and Conv2d layers of the UNet that a configuration can binarize (not the LoRAs)."""
-
-    out = []
-    for name, m in unet.named_modules():
-        if not isinstance(m, (nn.Linear, nn.Conv2d)) or "lora_" in name or name.startswith(EXCLUDED):
-            continue
-        if position_group(name) is None or type_group(name) is None:
-            raise SystemExit(f"layer without a group: {name}")
-        out.append((name, m))
-    return out
-
-def in_config(name, config):
-    return config == "all" or config in (position_group(name), type_group(name))
-
-class Switch:
-    """teacher=True: the selected layers use their original weights (the full-precision model)."""
-    teacher = False
-
-def _weight(self):
-    return self.w0 if Switch.teacher else binarize(self.weight)
-
-def _linear_forward(self, x):
-    return F.linear(x, _weight(self), self.bias)
-
-def _conv2d_forward(self, x):
-    return self._conv_forward(x, _weight(self), self.bias)
-
-def binarize_layers(unet, config):
-    """Turns the layers of the configuration binary; returns their shadow weights (trainable) and their names."""
-
-    params, names = [], []
-    for name, m in binarizable(unet):
-        if not in_config(name, config):
-            continue
-        m.w0 = m.weight.detach().clone().half()
-        m.forward = types.MethodType(_linear_forward if isinstance(m, nn.Linear) else _conv2d_forward, m)
-        m.weight.requires_grad_(True)
-        params.append(m.weight)
-        names.append(name)
-    return params, names
-
-def group_sizes(unet):
-    """Parameters of the binarizable weights per group (of both partitions) and in all."""
-
-    sizes = {g: 0 for g in POSITION + TYPE}
-    total = 0
-    for name, m in binarizable(unet):
-        n = m.weight.numel()
-        sizes[position_group(name)] += n
-        sizes[type_group(name)] += n
-        total += n
-    sizes["all"] = total
-    return sizes
-
-# --- model and data ----------------------------------------------------------------------------------------------------
+def config_selector(config):
+    return selector(None if config == "all" else [config])
 
 def build_model(args):
-    sys.path.insert(0, str(FREQORTHO_DIR))   # pisasr.py puts its vendored peft first on the path itself
-    from pisasr import PiSASR_eval
-
-    ns = types.SimpleNamespace(
-        pretrained_model_path=args.sd_path, pretrained_path=args.weights, mixed_precision="fp32", default=True,
-        lambda_pix=1.0, lambda_sem=1.0, vae_encoder_tiled_size=1024, vae_decoder_tiled_size=224,
-        latent_tiled_size=96, latent_tiled_overlap=32)
-    model = PiSASR_eval(ns)
-    model.set_eval()
-    if not model.use_mole:
-        raise SystemExit("expected the FreqOrtho-SR checkpoint (mixture of LoRA experts)")
-    model.unet.set_adapter(["default_encoder_pix", "default_decoder_pix", "default_others_pix",
-                            "default_encoder_sem", "default_decoder_sem", "default_others_sem"])
-    return model
+    return build_freqortho(args.weights, args.sd_path)
 
 class Inputs(torch.utils.data.Dataset):
     """The bicubic LR inputs (512 x 512) of the LSDIR training set, in [-1, 1], randomly flipped."""
@@ -175,13 +75,6 @@ class Inputs(torch.utils.data.Dataset):
         from torchvision.transforms import functional as TF
         x = TF.to_tensor(Image.open(self.files[i]).convert("RGB")) * 2 - 1
         return x.flip(-1) if random.random() < 0.5 else x
-
-def clear_gate_records(unet):
-    """In train mode the mixture-of-experts gates of the LoRAs keep their outputs (for a loss not used here)."""
-
-    for m in unet.modules():
-        if hasattr(m, "gate_weights_for_lb"):
-            m.gate_weights_for_lb.clear()
 
 def unet_pred(model, latents, prompt):
     return model.unet(latents, model.timesteps1, encoder_hidden_states=prompt.expand(len(latents), -1, -1)).sample
@@ -281,7 +174,7 @@ def run(args):
     net_lpips.requires_grad_(False)
 
     sizes = group_sizes(model.unet)
-    params, names = ([], []) if args.config == "fp" else binarize_layers(model.unet, args.config)
+    params, names = ([], []) if args.config == "fp" else binarize_layers(model.unet, config_selector(args.config))
     result = {"config": args.config, "layers": len(names), "params": sum(p.numel() for p in params),
               "group_sizes": sizes, "settings": {k: v for k, v in vars(args).items() if k != "func"}}
     print(f"{args.config}: {len(names)} layers, {result['params'] / 1e6:.1f}M parameters binarized", flush=True)
