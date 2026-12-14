@@ -2534,21 +2534,41 @@
             "title": "Contro Adame et al. (SinSR)",
             "status": "planned",
             "when": "",
-            "summary": "Ognuno certifica il proprio modello: FreqOrtho più v0 contro SinSR con la varianza su M campioni. Kill se a α 0,10 le nostre maschere sono più piccole sul nostro rischio.",
+            "summary": "Ognuno certifica il proprio modello: FreqOrtho più v0 (1 passaggio) contro SinSR con la varianza su 9 campioni (9 passaggi). Kill se a α 0,10 la nostra maschera è più piccola della migliore di SinSR su RealSR o DRealSR.",
             "detail": [
-             "Codice di Adame et al. pubblico; SinSR da scaricare in preset.",
-             "Probabilità stimata: circa 45–50% sul nostro rischio, circa 25% sul loro (L1 in Lab)."
+             "SinSR v1, un passo, 9 campioni con seed diversi; l'output certificato è il campione 0, come nel codice di Adame et al.",
+             "Punteggi di SinSR: varianza fra i campioni in Lab (il loro) e varianza del dettaglio sopra 1/8; vale il migliore dei due.",
+             "Stesso rischio e stesse finestre del test conforme; solo il nostro rischio, non il loro L1 in Lab.",
+             "Codice SinSR in preset/external/SinSR, pesi in preset/models/sinsr (700 MB).",
+             "Probabilità stimata: circa 45–50%."
             ],
             "params": [
              [
               "campioni",
-              "10"
+              "9"
              ],
              [
-              "α",
+              "passi",
+              "1"
+             ],
+             [
+              "immagini",
+              "193"
+             ],
+             [
+              "α_kill",
               "0,10"
+             ],
+             [
+              "split",
+              "200"
+             ],
+             [
+              "seed",
+              "12345"
              ]
-            ]
+            ],
+            "ref": "cluster/sinsr_samples.sh, data_tools/sinsr_samples.py, conformal_reliability.py --sinsr"
            }
           ]
          }

@@ -24,6 +24,14 @@ Scores (higher = less trusted):
     random       uniform scores: the floor
     oracle       -rho from the GT: the ceiling
 
+With --sinsr, the baseline of Adame et al. 2025 on its own model: SinSR sample 0 is the certified output (as in their
+code), its rho and windows computed the same way, scores from the 9 samples (<dataset>/sinsr/s<m>):
+    var_lab      their score: per-pixel variance across the samples in Lab (scaled to [0, 1] as in their code),
+                 mean of the 3 channels, mean over the window
+    var_hf       variance across the samples of the luminance detail above 1/8 cycles/pixel, mean over the window
+Kill rule of this comparison, fixed before the results: at alpha = 0.10 within-dataset, the mask of FreqOrtho + v0 is
+smaller than the best SinSR mask (better of var_lab and var_hf) on RealSR or DRealSR.
+
 Splits: within each dataset, `--splits` random halves (calibration / test); across datasets, calibration on one and
 test on the other (validity under distribution shift).
 
@@ -47,6 +55,7 @@ import json
 from pathlib import Path
 
 import numpy as np
+from PIL import Image
 
 from data_tools.reliability_targets import highpass, luminance, window_stats, windows
 from segesr.reliability.head import INVENTED_RHO, MIN_ENERGY, auroc
@@ -80,6 +89,34 @@ def detail_corr(a_hf, b_hf, window=16):
     a = a - a.mean(-1, keepdims=True)
     b = b - b.mean(-1, keepdims=True)
     return (a * b).mean(-1) / np.sqrt((a * a).mean(-1) * (b * b).mean(-1) + 1e-12)
+
+def rgb_to_lab(rgb):
+    """sRGB in [0, 1] (..., 3) -> CIE Lab (D65), scaled as in the code of Adame et al.: L / 100, a / 254 + 0.5, b / 254 + 0.5."""
+
+    lin = np.where(rgb > 0.04045, ((rgb + 0.055) / 1.055) ** 2.4, rgb / 12.92)
+    xyz = lin @ np.array([[0.412453, 0.357580, 0.180423],
+                          [0.212671, 0.715160, 0.072169],
+                          [0.019334, 0.119193, 0.950227]]).T / np.array([0.95047, 1.0, 1.08883])
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    lab = np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+    return lab / np.array([100, 254, 254]) + np.array([0, 0.5, 0.5])
+
+def load_sinsr(data_root, dataset, samples=9):
+    """Per image of <dataset>/hr: valid windows of SinSR sample 0 with the scores var_lab, var_hf (see the docstring)."""
+
+    root = Path(data_root) / dataset
+    images = []
+    for p in sorted((root / "hr").glob("*.png")):
+        paths = [root / "sinsr" / f"s{m}" / p.name for m in range(samples)]
+        rgb = np.stack([np.asarray(Image.open(q).convert("RGB"), dtype=np.float64) / 255 for q in paths])
+        y = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+        rho, e_sr, _ = window_stats(y[0], luminance(p))
+        var_lab = rgb_to_lab(rgb).var(0).mean(-1)
+        var_hf = np.stack([highpass(a, 1 / 8) for a in y]).var(0)
+        valid = e_sr > MIN_ENERGY
+        images.append({"rho": rho[valid].astype(np.float64),
+                       "var_lab": windows(var_lab, 16).mean(-1)[valid], "var_hf": windows(var_hf, 16).mean(-1)[valid]})
+    return images
 
 def load_dataset(data_root, maps_dir, dataset, others):
     """Per image: dict of window arrays over its valid windows (scores, rho)."""
@@ -201,6 +238,7 @@ def main():
     parser.add_argument("--datasets", nargs="+", default=["RealSR", "DRealSR"])
     parser.add_argument("--others", nargs="+", default=GENERATIVE + ["esrnet"])
     parser.add_argument("--splits", type=int, default=200)
+    parser.add_argument("--sinsr", action="store_true", help="Also the SinSR baseline (<dataset>/sinsr/s0 ... s8).")
     parser.add_argument("--out", required=True)
     args = parser.parse_args()
 
@@ -212,6 +250,14 @@ def main():
         methods.insert(methods.index("combo_gen4"), "agree_tta")
     result = run(data, methods, args.splits)
     result["verdict"] = verdict(result["within"])
+    if args.sinsr:
+        sinsr = {ds: load_sinsr(args.data_root, ds) for ds in args.datasets}
+        result["sinsr"] = run(sinsr, ["var_lab", "var_hf", "random", "oracle"], args.splits)
+        a = str(KILL_ALPHA)
+        vs = {ds: {"v0": result["within"][ds]["v0"][a]["size"],
+                   "sinsr": max(result["sinsr"]["within"][ds][m][a]["size"] for m in ("var_lab", "var_hf"))}
+              for ds in args.datasets}
+        result["vs_sinsr"] = {"datasets": vs, "alpha": KILL_ALPHA, "kill": any(v["v0"] < v["sinsr"] for v in vs.values())}
     Path(args.out).write_text(json.dumps(result, indent=2))
     for ds, r in result["within"].items():
         print(f"== {ds} (calibration/test halves, {args.splits} splits): mask size (risk) per alpha")
@@ -227,6 +273,15 @@ def main():
         print("Complementarity at alpha 0.10 (combo_gen4 - max(v0, agree_gen4)): "
               + ", ".join(f"{ds} {o['combo_gain']:+.3f}" for ds, o in v["datasets"].items())
               + (" -> complementary" if v["complementary"] else f" -> not complementary (< {MIN_COMBO_GAIN})"))
+    if args.sinsr:
+        for ds, r in result["sinsr"]["within"].items():
+            print(f"== SinSR on {ds} (sample 0 certified, 9 samples): mask size (risk) per alpha")
+            for m in ("var_lab", "var_hf", "random", "oracle"):
+                print(f"   {m:13s}" + "".join(f"  a={a}: {r[m][str(a)]['size']:.3f} ({r[m][str(a)]['risk']:.3f})"
+                                           for a in ALPHAS))
+        v = result["vs_sinsr"]
+        print("FreqOrtho + v0 against SinSR at alpha 0.10: " + ", ".join(
+            f"{ds} {o['v0']:.3f} vs {o['sinsr']:.3f}" for ds, o in v["datasets"].items()) + (" -> KILL" if v["kill"] else " -> PASS"))
     print(f"Results in {args.out}")
 
 if __name__ == "__main__":

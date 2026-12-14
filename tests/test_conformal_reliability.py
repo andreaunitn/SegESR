@@ -56,3 +56,22 @@ def test_tta_views_are_eight_distinct_and_invertible():
     a = np.random.default_rng(0).random((5, 7, 3))
     assert all(np.array_equal(inverse(forward(a, k), k), a) for k in range(8))
     assert len({forward(a, k).tobytes() for k in range(8)}) == 8
+
+def test_sinsr_scores_follow_the_sample_variance(tmp_path):
+    from PIL import Image
+    from conformal_reliability import load_sinsr, rgb_to_lab
+    rng = np.random.default_rng(0)
+    hr = rng.random((64, 64, 3))
+    (tmp_path / "D" / "hr").mkdir(parents=True)
+    Image.fromarray((hr * 255).astype(np.uint8)).save(tmp_path / "D" / "hr" / "a.png")
+    for m in range(9):   # the samples differ only in the right half
+        x = hr.copy()
+        x[:, 32:] = rng.random((64, 32, 3))
+        (tmp_path / "D" / "sinsr" / f"s{m}").mkdir(parents=True)
+        Image.fromarray((x * 255).astype(np.uint8)).save(tmp_path / "D" / "sinsr" / f"s{m}" / "a.png")
+    img = load_sinsr(tmp_path, "D")[0]
+    assert len(img["rho"]) == 16 and img["var_lab"].shape == img["var_hf"].shape == (16,)
+    left = np.tile([True, True, False, False], 4)   # windows of the 4x4 grid, row-major
+    assert img["var_lab"][left].max() < 1e-4 < img["var_lab"][~left].min()
+    assert img["var_hf"][left].max() < img["var_hf"][~left].min()
+    assert np.allclose(rgb_to_lab(np.ones((1, 3))), [[1, 0.5, 0.5]], atol=1e-4)
