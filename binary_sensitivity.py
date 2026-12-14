@@ -188,8 +188,6 @@ def run(args):
         scaler = torch.cuda.amp.GradScaler()
         loader = torch.utils.data.DataLoader(Inputs(args.train_dir), batch_size=args.batch_size, shuffle=True,
                                              num_workers=4, drop_last=True, generator=torch.Generator().manual_seed(args.seed))
-        model.unet.train()   # only for the gradient checkpointing (no dropout in the SD UNet)
-        model.unet.enable_gradient_checkpointing()
         it, start = iter(loader), time.time()
         for step in range(1, args.steps + 1):
             try:
@@ -197,18 +195,20 @@ def run(args):
             except StopIteration:
                 it = iter(loader)
                 lq = next(it)
-            lq = lq.cuda()
             for g in opt.param_groups:
                 g["lr"] = args.lr * min(1.0, step / args.warmup)
-            with torch.autocast("cuda", dtype=torch.float16):
-                z = encode(model, lq)
-                with torch.no_grad():
-                    Switch.teacher = True
-                    target = unet_pred(model, z, prompt).float()
-                    Switch.teacher = False
-                loss = F.mse_loss(unet_pred(model, z.requires_grad_(True), prompt).float(), target)
             opt.zero_grad(set_to_none=True)
-            scaler.scale(loss).backward()
+            # Batches of --batch_size, --grad_accum per step; no gradient checkpointing: the routing of the LoRA
+            # experts depends on the data, and a recomputation can take another path (CheckpointError)
+            for half in lq.cuda().split(args.batch_size // args.grad_accum):
+                with torch.autocast("cuda", dtype=torch.float16):
+                    z = encode(model, half)
+                    with torch.no_grad():
+                        Switch.teacher = True
+                        target = unet_pred(model, z, prompt).float()
+                        Switch.teacher = False
+                    loss = F.mse_loss(unet_pred(model, z.requires_grad_(True), prompt).float(), target)
+                scaler.scale(loss / args.grad_accum).backward()
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(params, 1.0)
             scaler.step(opt)
@@ -308,6 +308,7 @@ def parse_args(argv=None):
     r.add_argument("--train_dir", default="preset/datasets/train_datasets/LSDIR/sr_bicubic")
     r.add_argument("--steps", type=int, default=2000)
     r.add_argument("--batch_size", type=int, default=2)
+    r.add_argument("--grad_accum", type=int, default=2, help="The batch is split in this many backward passes.")
     r.add_argument("--lr", type=float, default=5e-5)
     r.add_argument("--warmup", type=int, default=100)
     r.add_argument("--seed", type=int, default=0)

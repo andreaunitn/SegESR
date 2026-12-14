@@ -3268,7 +3268,8 @@
        "Test: pesi W = α·sign(W) per canale (XNOR, solo pesi, attivazioni fp16) nel gruppo scelto; LoRA di FreqOrtho, bias, conv_in, conv_out ed embedding del tempo restano FP. 2000 passi di distillazione (MSE sull'uscita della UNet contro FreqOrtho FP, prompt vuoto) sugli input LSDIR. Configurazioni: fp, down0–down3, mid, up0–up3, res, attn1, attn2, ff, all (UNet tutta binaria, riferimento).",
        "Misure su RealSR (100) e DRealSR (93), prima e dopo il riaddestramento: LPIPS e PSNR verso l'uscita FP, LPIPS verso la GT, rapporto dell'energia sopra 1/8 cicli/pixel (la texture sparisce?), MUSIQ e CLIPIQA.",
        "Regola di concentrazione fissata prima: danno d_g = LPIPS verso l'uscita FP dopo il riaddestramento (media dei due dataset). In almeno una delle due partizioni (posizione o tipo), i gruppi più dannosi che insieme fanno ≥ 50% della somma dei danni devono contenere ≤ 20% dei parametri binarizzati. Su richiesta dell'utente (14 dic) non chiude la direzione: il modello binario si addestra e si valuta comunque (binary-w1).",
-       "Probabilità stimata prima del test: circa 55% che il danno risulti concentrato."
+       "Probabilità stimata prima del test: circa 55% che il danno risulti concentrato.",
+       "Job 1076046: la configurazione fp è finita; le altre, ferme per lo stesso errore del gradient checkpointing, ripartono senza checkpointing (batch 2 diviso in 2 backward)."
       ],
       "params": [
        [
@@ -3281,6 +3282,10 @@
        ],
        [
         "batch",
+        "2"
+       ],
+       [
+        "accumulo",
         "2"
        ],
        [
@@ -4642,9 +4647,10 @@
        "Ipotesi: una UNet SD one-step con pesi a 1 bit, distillata da FreqOrtho, resta vicina al modello FP nelle metriche percettive con un sedicesimo della memoria dei pesi.",
        "Rischio: perde la texture generata come BiMaCoSR (MUSIQ, CLIPIQA, FID peggiori); allora si passa a tenere FP i gruppi indicati da binary-sens o ad aggiungere LPIPS sulle immagini.",
        "Modello: pesi α·sign(W) per canale in tutti i Linear e Conv2d della UNet tranne conv_in, conv_out ed embedding del tempo; LoRA di FreqOrtho, bias, VAE e text encoder FP. Pesi ombra FP inizializzati da FreqOrtho, gradiente straight-through.",
-       "Training: distillazione, MSE fra le uscite della UNet binaria e di FreqOrtho FP, prompt vuoto, input bicubici LSDIR; Adam (0,9; 0,99), 30 000 passi, batch 2, lr 5e-5 con 500 passi di warm-up. Validazione ogni 2000 passi sulle ultime 64 immagini LSDIR (PSNR e LPIPS verso GT e verso FP).",
+       "Training: distillazione, MSE fra le uscite della UNet binaria e di FreqOrtho FP, prompt vuoto, input bicubici LSDIR; Adam (0,9; 0,99), 30 000 passi, batch 1 con 2 batch accumulati per passo, senza gradient checkpointing, lr 5e-5 con 500 passi di warm-up. Validazione ogni 2000 passi sulle ultime 64 immagini LSDIR (PSNR e LPIPS verso GT e verso FP).",
        "Checkpoint binari: segni impacchettati (1 bit per peso) e α per canale, letti da test.py.",
-       "Valutazione: cluster/onestep_baselines.sh (protocollo di sempre, AdaIN) sull'ultimo checkpoint, confronto con FreqOrtho FP; riferimento esterno BiMaCoSR (numeri del paper, altro protocollo)."
+       "Valutazione: cluster/onestep_baselines.sh (protocollo di sempre, AdaIN) sull'ultimo checkpoint, confronto con FreqOrtho FP; riferimento esterno BiMaCoSR (numeri del paper, altro protocollo).",
+       "Primo lancio (job 1076045, run w1_all) fallito al primo passo: con il gradient checkpointing il ricalcolo nel backward prende un'altra strada nel routing degli esperti LoRA di FreqOrtho (CheckpointError). Rilanciato senza checkpointing come run w1."
       ],
       "params": [
        [
@@ -4653,6 +4659,10 @@
        ],
        [
         "batch",
+        "1"
+       ],
+       [
+        "accumulo",
         "2"
        ],
        [

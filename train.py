@@ -10,7 +10,8 @@ between the decoded images (--lambda_lpips), on the bicubic LR inputs of the LSD
 of inference.
 
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
-LPIPS and PSNR against the full-precision output.
+LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
+batch 1 with 2 accumulated batches per step fits a 24 GB GPU.
 
 Outputs in --output_dir: checkpoints/binary_<step>.pt (the binary weights: packed signs and alpha per layer, read by
 test.py), state.pt (resuming), log.jsonl (losses), val.jsonl (validation), config.json, FINISHED. With
@@ -39,7 +40,7 @@ from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, cle
                            selector)
 
 # Arguments that must not change when a run is resumed
-FIXED_ARGS = ["keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "lr", "warmup_steps", "lambda_mse",
+FIXED_ARGS = ["keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
               "lambda_lpips", "val_count", "seed"]
 
 def parse_args(argv=None):
@@ -52,7 +53,8 @@ def parse_args(argv=None):
     p.add_argument("--init_weights", default="preset/models/freqortho/freqortho_sr.pkl")
     p.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
     p.add_argument("--max_steps", type=int, default=30000, help="Optimizer steps.")
-    p.add_argument("--batch_size", type=int, default=2)
+    p.add_argument("--batch_size", type=int, default=1)
+    p.add_argument("--grad_accum", type=int, default=2, help="Batches per optimizer step (effective batch: their product).")
     p.add_argument("--lr", type=float, default=5e-5)
     p.add_argument("--warmup_steps", type=int, default=500)
     p.add_argument("--lambda_mse", type=float, default=1.0, help="MSE between the UNet outputs of student and teacher.")
@@ -64,6 +66,10 @@ def parse_args(argv=None):
     p.add_argument("--log_every", type=int, default=10)
     p.add_argument("--stop_after_minutes", type=float, default=None,
                    help="Save the state and stop after this time (resume by running the same command again).")
+    p.add_argument("--gradient_checkpointing", action=argparse.BooleanOptionalAction, default=False,
+                   help="Recompute the UNet activations in the backward pass. Off by default: the routing of the LoRA "
+                        "experts of FreqOrtho-SR depends on the data, and the recomputation can take another path "
+                        "(torch.utils.checkpoint.CheckpointError).")
     p.add_argument("--num_workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=123)
     return p.parse_args(argv)
@@ -262,24 +268,29 @@ def main(argv=None):
         save_checkpoint(out, model, names, 0)   # zero-shot binarization of FreqOrtho-SR
     data = batches(train_set, args, step)
 
-    model.unet.train()   # only for the gradient checkpointing (no dropout in the SD UNet)
-    model.unet.enable_gradient_checkpointing()
     sums, n_sums, t_log = {}, 0, time.time()
     torch.cuda.reset_peak_memory_stats()
+    def train_mode():
+        if args.gradient_checkpointing:   # train mode only for the checkpointing (no dropout in the SD UNet)
+            model.unet.train()
+            model.unet.enable_gradient_checkpointing()
+
+    train_mode()
     while step < args.max_steps:
-        loss, parts = compute_losses(model, prompt, net_lpips, next(data)["lq"].cuda(), args)
         for group in optimizer.param_groups:
             group["lr"] = args.lr * min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else args.lr
         optimizer.zero_grad(set_to_none=True)
-        scaler.scale(loss).backward()
+        for _ in range(args.grad_accum):
+            loss, parts = compute_losses(model, prompt, net_lpips, next(data)["lq"].cuda(), args)
+            scaler.scale(loss / args.grad_accum).backward()
+            for k, v in parts.items():
+                sums[k] = sums.get(k, 0.0) + v / args.grad_accum
         scaler.unscale_(optimizer)
         grad_norm = torch.nn.utils.clip_grad_norm_(params, 1.0).item()
         scaler.step(optimizer)
         scaler.update()
         clear_gate_records(model.unet)
         step += 1
-        for k, v in parts.items():
-            sums[k] = sums.get(k, 0.0) + v
         n_sums += 1
 
         if step % args.log_every == 0:
@@ -291,7 +302,7 @@ def main(argv=None):
             sums, n_sums, t_log = {}, 0, time.time()
         if step % args.val_every == 0 or step == args.max_steps:
             append_json(out / "val.jsonl", {"step": step, **validate(model, prompt, net_lpips, val_set)})
-            model.unet.train()
+            train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
             save_checkpoint(out, model, names, step)
             save_state(state_path, params, optimizer, scaler, step)

@@ -21,7 +21,7 @@
 # (SegESR on FreqOrtho-SR, the SAM 2 branches, used this script with its own train.py: archive/freqortho_sam/.)
 #
 # Usage (from the repository root):
-#   RUN=w1_all EVAL=1 sbatch --comment="code:<rev> run:w1_all" cluster/onestep_train.sh
+#   RUN=w1 EVAL=1 sbatch --comment="code:<rev> run:w1" cluster/onestep_train.sh
 #   RUN=w1_keep TRAIN_ARGS="--keep_fp attn2" sbatch cluster/onestep_train.sh
 
 set -euo pipefail
