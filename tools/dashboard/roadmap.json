@@ -2408,10 +2408,56 @@
          },
          {
           "id": "rel-conformal",
-          "title": "Maschere conformi contro Adame et al.",
+          "title": "Maschere conformi del dettaglio vero",
           "status": "planned",
-          "when": "",
-          "summary": "Maschere più grandi a parità di α, o uguali a un costo molto minore."
+          "when": "14 dic",
+          "summary": "Quanta parte dell'output si può garantire come non inventata a rischio α: la v0 contro l'accordo fra modelli e gli indicatori banali. Kill se a α 0,10 la v0 non batte gli indicatori banali di 0,05 o copre meno del 40% del margine fra caso e oracolo.",
+          "detail": [
+           "Conformal risk control (procedura di Adame et al.) sul nostro rischio: frazione delle finestre valide fidate ma inventate (ρ < 0,2).",
+           "Punteggi: v0, accordo con 4 modelli generativi (5 modelli in tutto), accordo con 5 modelli più Real-ESRNet, std dell'LR, energia HF dell'output, caso, oracolo dalla GT.",
+           "Split: metà calibrazione e metà test dentro RealSR e DRealSR, 200 volte; poi calibrazione su un dataset e test sull'altro.",
+           "Il confronto con SinSR sulla metrica di Adame (L1 in Lab) è rimandato: metrica diversa dalla nostra e testa fuori dominio.",
+           "Solo CPU, in locale, sugli output già calcolati.",
+           "Probabilità stimata che passi: circa 55%."
+          ],
+          "params": [
+           [
+            "immagini",
+            "193"
+           ],
+           [
+            "finestra",
+            "16"
+           ],
+           [
+            "α_min",
+            "0,05"
+           ],
+           [
+            "α_max",
+            "0,20"
+           ],
+           [
+            "α_kill",
+            "0,10"
+           ],
+           [
+            "split",
+            "200"
+           ],
+           [
+            "margine_banali",
+            "0,05"
+           ],
+           [
+            "quota_margine",
+            "0,4"
+           ],
+           [
+            "seed",
+            "0"
+           ]
+          ]
          }
         ],
         "params": [

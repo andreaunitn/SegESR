@@ -1,0 +1,187 @@
+"""
+Conformal masks of trusted detail (docs/reliability_maps_plan.md, section 5, step 2): how much of an SR output can be
+certified as "not invented" at a given risk alpha, with the reliability head v0 against GT-free alternatives.
+
+Windows 16x16 of the HR grid, the same targets as the head (data_tools/reliability_targets.py): rho = correlation of
+the SR and GT detail above 1/8 cycles/pixel, "invented" if rho < 0.2; only windows with non-negligible SR detail
+(e_sr > 1e-5: the others contain no generated detail). Each score ranks the windows from most to least trusted
+(low score = trusted); the mask of an image is the set of its windows with score <= t. Loss of an image:
+    L_i(t) = fraction of its valid windows that are in the mask AND invented,
+non-decreasing in t and bounded by 1. Conformal risk control (Angelopoulos et al. 2024, the procedure of Adame et
+al. 2025) picks on n calibration images the largest t with (sum_i L_i(t) + 1) / (n + 1) <= alpha, so that on new
+images of the same distribution E[L(t)] <= alpha. Reported on the test images: mask size (fraction of the valid
+windows that are trusted) and the empirical risk.
+
+Scores (higher = less trusted):
+    v0           P(invented) of the reliability head v0 (maps saved by test_reliability.py)
+    agree_gen4   minus the mean detail correlation of FreqOrtho with PiSA-SR, OSEDiff, FiDeSR and SeeSR (5 models run)
+    agree_all5   the same plus Real-ESRNet (6 models run)
+    lr_std, sr_hf_energy   trivial GT-free indicators, sign chosen on the calibration images
+    random       uniform scores: the floor
+    oracle       -rho from the GT: the ceiling
+
+Splits: within each dataset, `--splits` random halves (calibration / test); across datasets, calibration on one and
+test on the other (validity under distribution shift).
+
+Kill rule, fixed before the results: at alpha = 0.10, within-dataset, on RealSR or DRealSR,
+    v0 mask size - best trivial mask size < 0.05,  or
+    (v0 - random) / (oracle - random) < 0.4   (share of the headroom between floor and ceiling).
+
+Data layout (--data_root): <dataset>/{sr,hr,bic,<model>...}/<name>.png, sr = FreqOrtho outputs, bic = bicubic LR, one folder per other
+model; --maps: <dataset>.npz of test_reliability.py (names, pred, rho, e_sr).
+
+Usage:
+    python conformal_reliability.py --data_root <root> --maps preset/train_output/reliability_head/v0/eval_best \
+        --out preset/train_output/reliability_head/v0/conformal.json
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+
+from data_tools.reliability_targets import highpass, luminance, window_stats, windows
+from segesr.reliability.head import INVENTED_RHO, MIN_ENERGY, auroc
+
+GENERATIVE = ["pisasr", "osediff", "fidesr", "seesr"]
+ALPHAS = [0.05, 0.10, 0.15, 0.20]
+KILL_ALPHA, MIN_OVER_TRIVIAL, MIN_HEADROOM = 0.10, 0.05, 0.4
+TRIVIAL = ["lr_std", "sr_hf_energy"]
+
+def detail_corr(a_hf, b_hf, window=16):
+    """Per-window correlation of two high-passed luminance images."""
+
+    a, b = windows(a_hf, window), windows(b_hf, window)
+    a = a - a.mean(-1, keepdims=True)
+    b = b - b.mean(-1, keepdims=True)
+    return (a * b).mean(-1) / np.sqrt((a * a).mean(-1) * (b * b).mean(-1) + 1e-12)
+
+def load_dataset(data_root, maps_dir, dataset, others):
+    """Per image: dict of window arrays over its valid windows (scores, rho)."""
+
+    z = np.load(Path(maps_dir) / f"{dataset}.npz")
+    root = Path(data_root) / dataset
+    images = []
+    for i, name in enumerate(z["names"]):
+        sr, gt = luminance(root / "sr" / name), luminance(root / "hr" / name)
+        rho, e_sr, _ = window_stats(sr, gt)
+        if not np.allclose(rho, z["rho"][i], atol=1e-4):
+            raise ValueError(f"{dataset}/{name}: the SR in {root / 'sr'} is not the one the head was evaluated on")
+        sr_hf = highpass(sr, 1 / 8)
+        agree = {m: detail_corr(sr_hf, highpass(luminance(root / m / name), 1 / 8)) for m in others}
+        lr_std = windows(luminance(root / "bic" / name), 16).std(-1)   # LR upscaled with bicubic to the HR grid
+        valid = e_sr > MIN_ENERGY
+        s = {
+            "v0": 1 / (1 + np.exp(-z["pred"][i, 0].astype(np.float64))),
+            "agree_gen4": -np.mean([agree[m] for m in GENERATIVE], 0),
+            "lr_std": lr_std,
+            "sr_hf_energy": np.log(e_sr + 1e-9),
+        }
+        if "esrnet" in others:
+            s["agree_all5"] = -np.mean([agree[m] for m in others], 0)
+        images.append({"rho": rho[valid].astype(np.float64), **{k: v[valid].astype(np.float64) for k, v in s.items()}})
+    return images
+
+def crc_threshold(scores, invented, alpha):
+    """Largest t (inf if all, -inf if none) with (sum_i L_i(t) + 1) / (n + 1) <= alpha.
+    scores, invented: lists of per-image 1-D arrays."""
+
+    n = len(scores)
+    s = np.concatenate(scores)
+    w = np.concatenate([inv / len(inv) for inv in invented])      # each window weighs 1/|V_i| if invented, else 0
+    order = np.argsort(s, kind="stable")
+    s, risk = s[order], np.cumsum(w[order])                      # risk[k] = sum_i L_i(s[k])
+    last = np.r_[s[1:] != s[:-1], True]                          # a threshold includes every tie of its value
+    ok = last & ((risk + 1) / (n + 1) <= alpha)
+    if not ok.any():
+        return -np.inf
+    k = np.flatnonzero(ok)[-1]
+    return np.inf if k == len(s) - 1 else s[k]
+
+def evaluate(cal, test, method, alpha, rng):
+    """(mean mask size, mean risk) on the test images of a mask calibrated on the calibration images."""
+
+    def score(img, sign=1.0):
+        if method == "random":
+            return rng.random(len(img["rho"]))
+        if method == "oracle":
+            return -img["rho"]
+        return sign * img[method]
+
+    sign = 1.0
+    if method in TRIVIAL:   # orientation chosen on the calibration images only
+        a = auroc(np.concatenate([i[method] for i in cal]), np.concatenate([i["rho"] for i in cal]) < INVENTED_RHO)
+        sign = 1.0 if a >= 0.5 else -1.0
+    t = crc_threshold([score(i, sign) for i in cal], [(i["rho"] < INVENTED_RHO).astype(float) for i in cal], alpha)
+    size, risk = [], []
+    for img in test:
+        m = score(img, sign) <= t
+        size.append(m.mean())
+        risk.append((m & (img["rho"] < INVENTED_RHO)).mean())
+    return float(np.mean(size)), float(np.mean(risk))
+
+def run(data, methods, splits, seed=0):
+    rng = np.random.default_rng(seed)
+    out = {"within": {}, "across": {}}
+    for ds, images in data.items():
+        res = {m: {a: [] for a in ALPHAS} for m in methods}
+        for _ in range(splits):
+            perm = rng.permutation(len(images))
+            cal, test = [images[i] for i in perm[: len(images) // 2]], [images[i] for i in perm[len(images) // 2:]]
+            for m in methods:
+                for a in ALPHAS:
+                    res[m][a].append(evaluate(cal, test, m, a, rng))
+        out["within"][ds] = {m: {str(a): {"size": float(np.mean([r[0] for r in v])),
+                                          "size_std": float(np.std([r[0] for r in v])),
+                                          "risk": float(np.mean([r[1] for r in v]))}
+                                 for a, v in res[m].items()} for m in methods}
+    names = list(data)
+    for cal_ds in names:
+        for test_ds in names:
+            if cal_ds != test_ds:
+                out["across"][f"{cal_ds}->{test_ds}"] = {
+                    m: {str(a): dict(zip(("size", "risk"), evaluate(data[cal_ds], data[test_ds], m, a, rng)))
+                        for a in ALPHAS} for m in methods}
+    return out
+
+def verdict(within):
+    a = str(KILL_ALPHA)
+    out = {}
+    for ds, r in within.items():
+        v0, rnd, orc = r["v0"][a]["size"], r["random"][a]["size"], r["oracle"][a]["size"]
+        trivial = max(r[m][a]["size"] for m in TRIVIAL)
+        out[ds] = {"over_trivial": v0 - trivial, "headroom": (v0 - rnd) / (orc - rnd)}
+    kill = any(o["over_trivial"] < MIN_OVER_TRIVIAL or o["headroom"] < MIN_HEADROOM for o in out.values())
+    return {"datasets": out, "alpha": KILL_ALPHA, "min_over_trivial": MIN_OVER_TRIVIAL,
+            "min_headroom": MIN_HEADROOM, "kill": kill}
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.strip().split("\n\n")[0])
+    parser.add_argument("--data_root", required=True)
+    parser.add_argument("--maps", required=True, help="Folder with the <dataset>.npz of test_reliability.py.")
+    parser.add_argument("--datasets", nargs="+", default=["RealSR", "DRealSR"])
+    parser.add_argument("--others", nargs="+", default=GENERATIVE + ["esrnet"])
+    parser.add_argument("--splits", type=int, default=200)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+
+    data = {ds: load_dataset(args.data_root, args.maps, ds, args.others) for ds in args.datasets}
+    methods = ["v0", "agree_gen4"] + (["agree_all5"] if "esrnet" in args.others else []) + TRIVIAL + ["random", "oracle"]
+    result = run(data, methods, args.splits)
+    result["verdict"] = verdict(result["within"])
+    Path(args.out).write_text(json.dumps(result, indent=2))
+    for ds, r in result["within"].items():
+        print(f"== {ds} (calibration/test halves, {args.splits} splits): mask size (risk) per alpha")
+        for m in methods:
+            print(f"   {m:13s}" + "".join(f"  a={a}: {r[m][str(a)]['size']:.3f} ({r[m][str(a)]['risk']:.3f})" for a in ALPHAS))
+    for k, r in result["across"].items():
+        print(f"== {k}: v0 " + "  ".join(f"a={a}: {r['v0'][str(a)]['size']:.3f} ({r['v0'][str(a)]['risk']:.3f})"
+                                         for a in ALPHAS))
+    v = result["verdict"]
+    print("Verdict at alpha 0.10: " + ", ".join(f"{ds} +{o['over_trivial']:.3f} over trivial, headroom {o['headroom']:.2f}"
+                                               for ds, o in v["datasets"].items()) + (" -> KILL" if v["kill"] else " -> PASS"))
+    print(f"Results in {args.out}")
+
+if __name__ == "__main__":
+    main()
