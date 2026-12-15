@@ -127,3 +127,23 @@ def test_checkpoint_modules_same_output_and_gradients():
     assert torch.allclose(out, ref_out) and torch.allclose(x.grad, ref_gx)
     with torch.no_grad():
         assert torch.allclose(net(x), ref_out)
+
+
+def test_random_crop_same_square_and_config_compat(tmp_path):
+    import json
+    import train
+    a = torch.arange(2 * 4 * 8 * 8.).view(2, 4, 8, 8)
+    b, c = a + 1000, a + 2000
+    ca, cb, cc = train.random_crop(3, a, b, c)
+    assert ca.shape == (2, 4, 3, 3) and torch.equal(cb, ca + 1000) and torch.equal(cc, ca + 2000)
+    assert train.random_crop(0, a)[0] is a and train.random_crop(8, a)[0] is a
+    args = train.parse_args(["--output_dir", str(tmp_path)])
+    old = {k: getattr(args, k) for k in train.FIXED_ARGS if k != "lpips_crop"}
+    (tmp_path / "config.json").write_text(json.dumps(old))
+    train.check_config(tmp_path, args)
+    args.lpips_crop = 32
+    try:
+        train.check_config(tmp_path, args)
+        assert False, "a changed lpips_crop must be refused"
+    except SystemExit:
+        pass

@@ -45,7 +45,9 @@ from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, che
 
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
-              "lambda_lpips", "val_count", "seed"]
+              "lambda_lpips", "lpips_crop", "val_count", "seed"]
+# settings added after some runs started: a config.json without them had the default
+LATER_ARGS = {"lpips_crop": 0}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -67,6 +69,8 @@ def parse_args(argv=None):
     p.add_argument("--lambda_mse", type=float, default=1.0, help="MSE between the UNet outputs of student and teacher.")
     p.add_argument("--lambda_lpips", type=float, default=0.0,
                    help="LPIPS between the decoded images of student and teacher (decodes in training: more memory).")
+    p.add_argument("--lpips_crop", type=int, default=0,
+                   help="LPIPS on a random square of this many latent pixels (x8 image pixels), decoded alone; 0: whole image.")
     p.add_argument("--val_count", type=int, default=64, help="Last stems of the data, held out for validation.")
     p.add_argument("--val_every", type=int, default=2000)
     p.add_argument("--save_every", type=int, default=2000)
@@ -153,6 +157,14 @@ def teacher_pred(model, teacher, latents, prompt):
 def decode(model, z, pred):
     return model.vae.decode((z - pred) / model.vae.config.scaling_factor).sample.clamp(-1, 1)
 
+def random_crop(size, *latents):
+    """The same random size x size square of each latent; all of them when size is 0 or not smaller."""
+    h, w = latents[0].shape[-2:]
+    if size <= 0 or size >= min(h, w):
+        return latents
+    i, j = torch.randint(h - size + 1, ()).item(), torch.randint(w - size + 1, ()).item()
+    return tuple(t[..., i:i + size, j:j + size] for t in latents)
+
 def compute_losses(model, teacher, prompt, net_lpips, lq, args):
     with torch.autocast("cuda", dtype=torch.float16):
         z = encode(model, lq, teacher)
@@ -161,9 +173,10 @@ def compute_losses(model, teacher, prompt, net_lpips, lq, args):
         mse = F.mse_loss(pred.float(), target.float())
         total, parts = args.lambda_mse * mse, {"mse": mse.item()}
         if args.lambda_lpips > 0:
-            x = decode(model, z, pred).float()
+            zc, pc, tc = random_crop(args.lpips_crop, z, pred, target)
+            x = decode(model, zc, pc).float()
             with torch.no_grad():
-                ref = decode(model, z, target).float()
+                ref = decode(model, zc, tc).float()
     if args.lambda_lpips > 0:
         with torch.autocast("cuda", enabled=False):
             lp = net_lpips(x, ref).mean()
@@ -236,7 +249,7 @@ def check_config(out, args):
     cfg = {k: getattr(args, k) for k in FIXED_ARGS}
     if path.exists():
         old = json.loads(path.read_text())
-        changed = {k: (old.get(k), v) for k, v in cfg.items() if old.get(k) != v}
+        changed = {k: (old.get(k), v) for k, v in cfg.items() if old.get(k, LATER_ARGS.get(k)) != v}
         if changed:
             raise SystemExit(f"Settings differ from the run in {out} (old, new): {changed}")
     else:
