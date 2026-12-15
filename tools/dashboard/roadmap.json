@@ -5127,8 +5127,7 @@
       "status": "running",
       "summary": "In corso: come la variante 3 ma con la loss LPIPS verso l'uscita di FreqOrtho (lambda_lpips 1). Serve a capire se la perdita di texture della variante 2 viene dalla sola loss MSE o dalla binarizzazione.",
       "detail": [
-       "Job 1076169 (run w1_lpips), codice cb0b6e7, valutazione standard automatica alla fine.",
-       "Rischio: la decodifica VAE con gradiente per LPIPS aumenta la memoria (w1 sta a 20,2 GB su 24)."
+       "Primo lancio (job 1076169) fuori memoria al primo passo: la decodifica VAE a 512 px con gradiente non stava accanto alla UNet. Corretto ricalcolando i blocchi del decoder nel backward (484b61b) e rilanciato come job 1076192, valutazione standard automatica alla fine."
       ],
       "ref": "train.py --lambda_lpips 1",
       "params": [
