@@ -5125,11 +5125,12 @@
       "id": "binary-w1-lpips",
       "title": "Variante 3 con LPIPS",
       "status": "running",
-      "summary": "In corso: come la variante 3 ma con la loss LPIPS verso l'uscita di FreqOrtho (lambda_lpips 1). Serve a capire se la perdita di texture della variante 2 viene dalla sola loss MSE o dalla binarizzazione.",
+      "summary": "In corso: come la variante 3 ma con la loss LPIPS verso l'uscita di FreqOrtho (lambda_lpips 1, su un ritaglio casuale di 256 px). Serve a capire se la perdita di texture della variante 2 viene dalla sola loss MSE o dalla binarizzazione.",
       "detail": [
-       "Primo lancio (job 1076169) fuori memoria al primo passo: la decodifica VAE a 512 px con gradiente non stava accanto alla UNet. Corretto ricalcolando i blocchi del decoder nel backward (484b61b) e rilanciato come job 1076192, valutazione standard automatica alla fine."
+       "Primo lancio (job 1076169) fuori memoria al primo passo: la decodifica VAE a 512 px con gradiente non stava accanto alla UNet. Corretto ricalcolando i blocchi del decoder nel backward (484b61b) e rilanciato come job 1076192, valutazione standard automatica alla fine.",
+       "Secondo lancio (job 1076192) ancora fuori memoria, nel ricalcolo del backward. LPIPS ora su un ritaglio casuale di 32×32 pixel latenti (256 px) decodificato da solo (--lpips_crop 32, 3067d23); rilanciato come run w1_lpips32, job 1076196."
       ],
-      "ref": "train.py --lambda_lpips 1",
+      "ref": "train.py --lambda_lpips 1 --lpips_crop 32",
       "params": [
        [
         "passi",
@@ -5158,6 +5159,10 @@
        [
         "lambda_lpips",
         "1"
+       ],
+       [
+        "ritaglio_lpips",
+        "32"
        ],
        [
         "seed",
