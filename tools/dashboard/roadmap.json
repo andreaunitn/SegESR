@@ -3259,9 +3259,9 @@
      {
       "id": "binary-sens",
       "title": "Sensibilità ai pesi a 1 bit per gruppi di layer",
-      "status": "running",
+      "status": "done",
       "when": "14 dic",
-      "summary": "In corso: ogni gruppo di layer della UNet di FreqOrtho (9 per posizione, 4 per tipo) binarizzato da solo e riaddestrato brevemente contro il modello a precisione piena. Diagnostico: dice in quali gruppi si concentra il danno, cioè quali tenere a precisione piena.",
+      "summary": "Concluso: il danno è concentrato nei blocchi ad alta risoluzione. down0, down1, up2 e up3 (140M parametri, 16% dei binarizzabili) fanno la maggior parte del danno; down3, mid e up0 (322M, 37%) sono quasi senza perdita a 1 bit anche senza training. Per tipo, i ResNet da soli danno quasi tutto il crollo (MUSIQ RealSR 42,8 contro 41,8 di tutta la UNet a 1 bit), ma valgono il 68% dei parametri. Regola: posizione passa (down1, up2, down0: 58% del danno con il 14% dei parametri), tipo no.",
       "detail": [
        "Ipotesi: il crollo di qualità della binarizzazione (BiMaCoSR perde la texture generata) viene da pochi gruppi di layer; tenendoli a precisione piena, o con un ramo dedicato, il resto della UNet può andare a 1 bit.",
        "Rischio: il danno è diffuso su tutta la UNet; allora una UNet SD quasi binaria non regge e la direzione cade.",
@@ -3269,7 +3269,8 @@
        "Misure su RealSR (100) e DRealSR (93), prima e dopo il riaddestramento: LPIPS e PSNR verso l'uscita FP, LPIPS verso la GT, rapporto dell'energia sopra 1/8 cicli/pixel (la texture sparisce?), MUSIQ e CLIPIQA.",
        "Regola di concentrazione fissata prima: danno d_g = LPIPS verso l'uscita FP dopo il riaddestramento (media dei due dataset). In almeno una delle due partizioni (posizione o tipo), i gruppi più dannosi che insieme fanno ≥ 50% della somma dei danni devono contenere ≤ 20% dei parametri binarizzati. Su richiesta dell'utente (14 dic) non chiude la direzione: il modello binario si addestra e si valuta comunque (binary-w1).",
        "Probabilità stimata prima del test: circa 55% che il danno risulti concentrato.",
-       "Job 1076046: la configurazione fp è finita; le altre, ferme per lo stesso errore del gradient checkpointing, ripartono senza checkpointing (batch 2 diviso in 2 backward)."
+       "Job 1076046: la configurazione fp è finita; le altre, ferme per lo stesso errore del gradient checkpointing, ripartono senza checkpointing (batch 2 diviso in 2 backward).",
+       "Risultati dopo 2000 passi (sola MSE), LPIPS rispetto a FreqOrtho / MUSIQ RealSR / MUSIQ DRealSR: FP 0 / 69,2 / 66,0; tutta la UNet 0,327 / 41,8 / 33,9. Posizione: down0 0,107 / 66,5 / 62,0; down1 0,140 / 66,5 / 62,0; down2 0,070 / 68,4 / 64,4; down3 0,002 / 69,1 / 66,0; mid 0,001 / 69,2 / 66,1; up0 0,004 / 69,1 / 66,0; up1 0,084 / 67,7 / 63,0; up2 0,111 / 64,6 / 59,6; up3 0,096 / 65,0 / 60,8. Tipo: res 0,321 / 42,8 / 34,6; attn1 0,155 / 63,6 / 57,1; attn2 0,032 / 68,5 / 65,1; ff 0,190 / 60,4 / 53,4. Senza training (LPIPS rispetto a FreqOrtho): down3 0,004, mid 0,003, up0 0,021; up3 0,628, down0 0,415."
       ],
       "params": [
        [
