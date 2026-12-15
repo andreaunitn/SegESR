@@ -4181,15 +4181,16 @@
      {
       "id": "binary-calib",
       "title": "Variante 2: calibrazione leggera (segni fissi)",
-      "status": "running",
+      "status": "done",
       "when": "14 dic",
-      "summary": "In corso: segni dei pesi fissi; si addestrano solo gli α per canale e le LoRA di FreqOrtho, per distillazione da FreqOrtho FP. Costa poco, come una quantizzazione post-training.",
+      "summary": "Concluso: con segni fissi, α e LoRA recuperano la fedeltà (PSNR pari o sopra FreqOrtho) ma non la texture: RealSR MUSIQ 37,3 contro 69,0, FID 189 contro 111, LPIPS 0,40 contro 0,26. Uscite lisce, tipiche della sola loss MSE.",
       "detail": [
        "Ipotesi: gran parte del danno della binarizzazione si recupera riscalando i canali e adattando le LoRA, senza cambiare i segni.",
        "Training: come W1 (MSE fra le uscite della UNet binaria e di FreqOrtho FP, input LSDIR, prompt vuoto), ma addestrabili solo α (uno per canale d'uscita) e LoRA.",
        "Confronto: con la variante 1 (nessun training) e la 3 (anche i segni cambiano) dice quanto training serve davvero.",
        "Insegnante: una copia separata di FreqOrtho FP congelata (le LoRA dello studente cambiano). Checkpoint: segni, α addestrati e LoRA.",
-       "Job 1076068 (run calib): 2000 passi, validazione e checkpoint ogni 500, valutazione standard automatica alla fine."
+       "Job 1076068 (run calib): 2000 passi, validazione e checkpoint ogni 500, valutazione standard automatica alla fine.",
+       "Risultati (binary_calib contro freqortho), PSNR / LPIPS / DISTS / FID / CLIPIQA / MUSIQ / MANIQA. RealSR: 26,25 / 0,399 / 0,302 / 189 / 0,303 / 37,3 / 0,212 contro 26,39 / 0,255 / 0,196 / 111 / 0,661 / 69,0 / 0,453. DRealSR: 29,76 / 0,398 / 0,312 / 186 / 0,292 / 30,1 / 0,205 contro 29,25 / 0,279 / 0,211 / 127 / 0,687 / 65,6 / 0,458. DIV2K: 24,79 / 0,503 / 0,349 / 70 / 0,280 / 28,7 / 0,171 contro 24,46 / 0,275 / 0,189 / 23,6 / 0,672 / 68,6 / 0,434."
       ],
       "params": [
        [
