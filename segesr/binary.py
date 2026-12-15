@@ -27,6 +27,7 @@ import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
+import torch.utils.checkpoint
 
 ROOT = Path(__file__).resolve().parent.parent
 FREQORTHO_DIR = ROOT / "preset" / "external" / "FreqOrtho-SR"
@@ -183,6 +184,27 @@ def load_packed(unet, checkpoint):
             for name, value in checkpoint["lora"].items():
                 params[name].copy_(value.to(params[name].device, params[name].dtype))
     return len(checkpoint["layers"])
+
+def checkpoint_modules(modules):
+    """Recompute these modules in the backward pass instead of keeping their activations (only while gradients
+    are on). Safe outside the UNet: the expert routing that broke the UNet recomputation is not there."""
+    for m in modules:
+        def forward(*a, _f=m.forward, **k):
+            if torch.is_grad_enabled():
+                return torch.utils.checkpoint.checkpoint(_f, *a, use_reentrant=False, **k)
+            return _f(*a, **k)
+        m.forward = forward
+
+
+def decoder_blocks(vae):
+    """The VAE decoder blocks that hold the 512px activations: the ResNets and upsamplers of each up block,
+    and the mid block."""
+    dec = vae.decoder
+    blocks = [dec.mid_block]
+    for b in dec.up_blocks:
+        blocks += list(b.resnets) + list(b.upsamplers or [])
+    return blocks
+
 
 def clear_gate_records(unet):
     """In train mode the mixture-of-experts gates of the LoRAs keep their outputs (for a loss not used here)."""

@@ -40,8 +40,8 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision.transforms import functional as TF
 
-from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, clear_gate_records, group_sizes,
-                           lora_parameters, pack, selector)
+from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, checkpoint_modules, clear_gate_records,
+                           decoder_blocks, group_sizes, lora_parameters, pack, selector)
 
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
@@ -260,6 +260,9 @@ def main(argv=None):
     with torch.no_grad():
         prompt = model.encode_prompt([""]).float()
     net_lpips = lpips.LPIPS(net="alex").cuda().eval()
+    if args.lambda_lpips > 0:
+        # the decoded image needs gradients for LPIPS: without recomputation the 512px decoder does not fit
+        checkpoint_modules(decoder_blocks(model.vae))
     net_lpips.requires_grad_(False)
     sizes = group_sizes(model.unet)
     calib = args.mode == "calib"

@@ -112,3 +112,18 @@ def test_fixed_signs_train_only_alpha_and_pack_it():
     sb.load_packed(fresh, ckpt)
     expected = 2 * sb.alpha_of(w) * sb.signs(w)
     assert torch.allclose(fresh.down_blocks[0].resnets[0].conv1.weight, expected, atol=1e-3)
+
+
+def test_checkpoint_modules_same_output_and_gradients():
+    torch.manual_seed(0)
+    net = nn.Sequential(nn.Conv2d(3, 8, 3, padding=1), nn.SiLU(), nn.Conv2d(8, 3, 3, padding=1))
+    x = torch.randn(2, 3, 8, 8, requires_grad=True)
+    net(x).square().sum().backward()
+    ref_out, ref_gx = net(x).detach(), x.grad.clone()
+    x.grad = None
+    sb.checkpoint_modules([net[0], net[2]])
+    out = net(x)
+    out.square().sum().backward()
+    assert torch.allclose(out, ref_out) and torch.allclose(x.grad, ref_gx)
+    with torch.no_grad():
+        assert torch.allclose(net(x), ref_out)
