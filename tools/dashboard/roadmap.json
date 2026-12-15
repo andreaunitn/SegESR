@@ -5170,7 +5170,7 @@
        ]
       ],
       "diagram": {
-       "alt": "FreqOrtho con tutta la UNet a 1 bit (addestrabile tramite pesi ombra, LoRA FP congelate); l'uscita della UNet è confrontata con MSE con quella di FreqOrtho a precisione piena",
+       "alt": "FreqOrtho con tutta la UNet a 1 bit (addestrabile tramite pesi ombra, LoRA FP congelate); l'uscita della UNet è confrontata con MSE con quella di FreqOrtho a precisione piena, e le immagini decodificate di studente e insegnante con LPIPS su un ritaglio casuale di 256 px",
        "nodes": [
         {
          "id": "lr",
@@ -5566,6 +5566,15 @@
          "y": 130,
          "w": 170,
          "s": "insegnante"
+        },
+        {
+         "id": "lpips",
+         "k": "op",
+         "t": "LPIPS",
+         "x": 720,
+         "y": 130,
+         "w": 110,
+         "s": "ritaglio 256 px"
         }
        ],
        "edges": [
@@ -5593,6 +5602,16 @@
         [
          "teach",
          "mse",
+         "loss"
+        ],
+        [
+         "out",
+         "lpips",
+         "loss"
+        ],
+        [
+         "teach",
+         "lpips",
          "loss"
         ]
        ],
