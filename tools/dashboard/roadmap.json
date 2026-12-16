@@ -4645,9 +4645,9 @@
      {
       "id": "binary-w1",
       "title": "Variante 3: fine-tuning dei pesi a 1 bit (W1, UNet tutta)",
-      "status": "running",
+      "status": "done",
       "when": "14 dic",
-      "summary": "In corso: tutta la UNet di FreqOrtho a 1 bit (solo pesi), addestrata per distillazione dal modello a precisione piena, poi valutata come al solito su RealSR, DRealSR e DIV2K.",
+      "summary": "Concluso: allenare anche i segni recupera molto più della variante 2 (RealSR MUSIQ 56,6 contro 37,3, LPIPS 0,33 contro 0,40, PSNR 26,44 pari a FreqOrtho), ma resta lontano da FreqOrtho FP nelle metriche percettive (MUSIQ 69,0, LPIPS 0,26, FID 111 contro 180). Contenuto presente, texture più morbide.",
       "detail": [
        "Ipotesi: una UNet SD one-step con pesi a 1 bit, distillata da FreqOrtho, resta vicina al modello FP nelle metriche percettive con un sedicesimo della memoria dei pesi.",
        "Rischio: perde la texture generata come BiMaCoSR (MUSIQ, CLIPIQA, FID peggiori); allora si passa a tenere FP i gruppi indicati da binary-sens o ad aggiungere LPIPS sulle immagini.",
@@ -4655,7 +4655,9 @@
        "Training: distillazione, MSE fra le uscite della UNet binaria e di FreqOrtho FP, prompt vuoto, input bicubici LSDIR; Adam (0,9; 0,99), 30 000 passi, batch 1 con 2 batch accumulati per passo, senza gradient checkpointing, lr 5e-5 con 500 passi di warm-up. Validazione ogni 2000 passi sulle ultime 64 immagini LSDIR (PSNR e LPIPS verso GT e verso FP).",
        "Checkpoint binari: segni impacchettati (1 bit per peso) e α per canale, letti da test.py.",
        "Valutazione: cluster/onestep_baselines.sh (protocollo di sempre, AdaIN) sull'ultimo checkpoint, confronto con FreqOrtho FP; riferimento esterno BiMaCoSR (numeri del paper, altro protocollo).",
-       "Primo lancio (job 1076045, run w1_all) fallito al primo passo: con il gradient checkpointing il ricalcolo nel backward prende un'altra strada nel routing degli esperti LoRA di FreqOrtho (CheckpointError). Rilanciato senza checkpointing come run w1."
+       "Primo lancio (job 1076045, run w1_all) fallito al primo passo: con il gradient checkpointing il ricalcolo nel backward prende un'altra strada nel routing degli esperti LoRA di FreqOrtho (CheckpointError). Rilanciato senza checkpointing come run w1.",
+       "Job 1076066 e 1076214 (run w1): 30 000 passi, valutazione automatica 1076261.",
+       "Risultati (binary_w1 contro freqortho), PSNR / LPIPS / DISTS / FID / CLIPIQA / MUSIQ / MANIQA. RealSR: 26,44 / 0,329 / 0,268 / 180 / 0,546 / 56,6 / 0,375 contro 26,39 / 0,255 / 0,196 / 111 / 0,661 / 69,0 / 0,453. DRealSR: 29,54 / 0,327 / 0,268 / 192 / 0,483 / 49,5 / 0,318 contro 29,25 / 0,279 / 0,211 / 127 / 0,687 / 65,6 / 0,458. DIV2K: 25,04 / 0,405 / 0,288 / 60 / 0,473 / 46,6 / 0,282 contro 24,46 / 0,275 / 0,189 / 23,6 / 0,672 / 68,6 / 0,434."
       ],
       "params": [
        [
