@@ -5620,6 +5620,507 @@
       }
      },
      {
+      "id": "binary-mix",
+      "title": "Variante 5: precisione mista per risoluzione",
+      "status": "running",
+      "summary": "In corso: i quattro blocchi ad alta risoluzione (down0, down1, up2, up3: 140M parametri) restano in fp16, il resto della UNet (723M) a 1 bit; ricetta della variante 3 con LPIPS. Motivata dalla diagnosi per gruppi: quei blocchi fanno la maggior parte del danno con il 16% dei parametri. UNet circa 0,37 GB contro 1,7 GB (4,7×).",
+      "detail": [
+       "Job 1076247 (run mix_hr), codice 3067d23, valutazione standard automatica alla fine.",
+       "Cautela: i danni per gruppo non si sommano per forza; la diagnosi era a 2000 passi con sola MSE."
+      ],
+      "ref": "train.py --lambda_lpips 1 --lpips_crop 32 --keep_fp down0 down1 up2 up3",
+      "params": [
+       [
+        "passi",
+        "30000"
+       ],
+       [
+        "batch",
+        "1"
+       ],
+       [
+        "accumulo",
+        "2"
+       ],
+       [
+        "lr",
+        "5e-5"
+       ],
+       [
+        "warmup",
+        "500"
+       ],
+       [
+        "lambda_mse",
+        "1"
+       ],
+       [
+        "lambda_lpips",
+        "1"
+       ],
+       [
+        "ritaglio_lpips",
+        "32"
+       ],
+       [
+        "seed",
+        "123"
+       ],
+       [
+        "blocchi_fp",
+        "4"
+       ]
+      ],
+      "diagram": {
+       "alt": "FreqOrtho con la UNet a precisione mista: blocchi ad alta risoluzione in fp16, il resto a 1 bit; MSE sulle uscite della UNet e LPIPS su un ritaglio di 256 px rispetto a FreqOrtho FP",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet mista",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "alta ris. fp16, resto α·sign(W)",
+         "zoom": {
+          "alt": "Interno della UNet SD 2.1 di FreqOrtho: blocchi down0-down3, mid, up0-up3 con skip; dentro i blocchi ResNet e Transformer, down0, down1, up2, up3 in fp16; negli altri blocchi quali layer sono a 1 bit e quali in precisione piena",
+          "caption": "SD 2.1: i blocchi ad alta risoluzione restano in fp16, gli altri a 1 bit.",
+          "nodes": [
+           {
+            "id": "cin",
+            "k": "fp",
+            "t": "conv_in",
+            "x": 0,
+            "y": 0,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "down0",
+            "k": "fp",
+            "t": "down0 (320 ch)",
+            "x": 144,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down1",
+            "k": "fp",
+            "t": "down1 (640 ch)",
+            "x": 288,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down2",
+            "k": "bin",
+            "t": "down2 (1280 ch)",
+            "x": 432,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res + 2 Tr"
+           },
+           {
+            "id": "down3",
+            "k": "bin",
+            "t": "down3 (1280 ch)",
+            "x": 576,
+            "y": 0,
+            "w": 124,
+            "s": "2 Res"
+           },
+           {
+            "id": "mid",
+            "k": "bin",
+            "t": "mid (1280 ch)",
+            "x": 720,
+            "y": 0,
+            "w": 124,
+            "s": "Res, Tr, Res"
+           },
+           {
+            "id": "up0",
+            "k": "bin",
+            "t": "up0 (1280 ch)",
+            "x": 576,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res"
+           },
+           {
+            "id": "up1",
+            "k": "bin",
+            "t": "up1 (1280 ch)",
+            "x": 432,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "up2",
+            "k": "fp",
+            "t": "up2 (640 ch)",
+            "x": 288,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "up3",
+            "k": "fp",
+            "t": "up3 (320 ch)",
+            "x": 144,
+            "y": 120,
+            "w": 124,
+            "s": "3 Res + 3 Tr"
+           },
+           {
+            "id": "cout",
+            "k": "fp",
+            "t": "conv_out",
+            "x": 0,
+            "y": 120,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "rgn",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 0,
+            "y": 252,
+            "w": 124,
+            "s": "+ SiLU, FP"
+           },
+           {
+            "id": "rc1",
+            "k": "bin",
+            "t": "conv1 3×3",
+            "x": 144,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rte",
+            "k": "bin",
+            "t": "time_emb_proj",
+            "x": 288,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rgn2",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 432,
+            "y": 252,
+            "w": 124,
+            "s": "+ SiLU, FP"
+           },
+           {
+            "id": "rc2",
+            "k": "bin",
+            "t": "conv2 3×3",
+            "x": 576,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "rsc",
+            "k": "bin",
+            "t": "shortcut 1×1",
+            "x": 720,
+            "y": 252,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "tgn",
+            "k": "fp",
+            "t": "GroupNorm",
+            "x": 0,
+            "y": 372,
+            "w": 124,
+            "s": "FP"
+           },
+           {
+            "id": "tpi",
+            "k": "bin",
+            "t": "proj_in",
+            "x": 144,
+            "y": 372,
+            "w": 124,
+            "s": "1 bit"
+           },
+           {
+            "id": "ta1",
+            "k": "bin",
+            "t": "self-attn",
+            "x": 288,
+            "y": 372,
+            "w": 124,
+            "s": "q k v out"
+           },
+           {
+            "id": "ta2",
+            "k": "bin",
+            "t": "cross-attn",
+            "x": 432,
+            "y": 372,
+            "w": 124,
+            "s": "q k v out"
+           },
+           {
+            "id": "tff",
+            "k": "bin",
+            "t": "FF GEGLU",
+            "x": 576,
+            "y": 372,
+            "w": 124,
+            "s": "2 linear"
+           },
+           {
+            "id": "tpo",
+            "k": "bin",
+            "t": "proj_out",
+            "x": 720,
+            "y": 372,
+            "w": 124,
+            "s": "1 bit"
+           }
+          ],
+          "edges": [
+           [
+            "cin",
+            "down0"
+           ],
+           [
+            "down0",
+            "down1"
+           ],
+           [
+            "down1",
+            "down2"
+           ],
+           [
+            "down2",
+            "down3"
+           ],
+           [
+            "down3",
+            "mid"
+           ],
+           [
+            "mid",
+            "up0",
+            "",
+            "v"
+           ],
+           [
+            "up0",
+            "up1"
+           ],
+           [
+            "up1",
+            "up2"
+           ],
+           [
+            "up2",
+            "up3"
+           ],
+           [
+            "up3",
+            "cout"
+           ],
+           [
+            "down0",
+            "up3",
+            "skip"
+           ],
+           [
+            "down1",
+            "up2",
+            "skip"
+           ],
+           [
+            "down2",
+            "up1",
+            "skip"
+           ],
+           [
+            "down3",
+            "up0",
+            "skip"
+           ],
+           [
+            "rgn",
+            "rc1"
+           ],
+           [
+            "rc1",
+            "rte"
+           ],
+           [
+            "rte",
+            "rgn2"
+           ],
+           [
+            "rgn2",
+            "rc2"
+           ],
+           [
+            "rc2",
+            "rsc"
+           ],
+           [
+            "tgn",
+            "tpi"
+           ],
+           [
+            "tpi",
+            "ta1"
+           ],
+           [
+            "ta1",
+            "ta2"
+           ],
+           [
+            "ta2",
+            "tff"
+           ],
+           [
+            "tff",
+            "tpo"
+           ]
+          ],
+          "labels": [
+           {
+            "t": "Dentro un blocco ResNet (i down/upsample sono conv come queste)",
+            "x": 0,
+            "y": 240
+           },
+           {
+            "t": "Dentro un Transformer (LayerNorm in FP prima di ogni sotto-blocco)",
+            "x": 0,
+            "y": 360
+           },
+           {
+            "t": "In parallelo a ogni layer a 1 bit: LoRA di FreqOrtho (rango 4, esperti) in FP; bias in FP.",
+            "x": 0,
+            "y": 458
+           },
+           {
+            "t": "Embedding del tempo, VAE e text encoder: FP.",
+            "x": 0,
+            "y": 478
+           }
+          ]
+         }
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "mse",
+         "k": "op",
+         "t": "MSE",
+         "x": 410,
+         "y": 130,
+         "w": 68
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "FreqOrtho FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "insegnante"
+        },
+        {
+         "id": "lpips",
+         "k": "op",
+         "t": "LPIPS",
+         "x": 720,
+         "y": 130,
+         "w": 110,
+         "s": "ritaglio 256 px"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ],
+        [
+         "unet",
+         "mse",
+         "loss"
+        ],
+        [
+         "teach",
+         "mse",
+         "loss"
+        ],
+        [
+         "out",
+         "lpips",
+         "loss"
+        ],
+        [
+         "teach",
+         "lpips",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
       "id": "binary-prog",
       "title": "Variante 4: binarizzazione progressiva",
       "status": "planned",
