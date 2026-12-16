@@ -296,8 +296,10 @@ const METRICS = [
   ["psnr", "PSNR", 1, 2], ["ssim", "SSIM", 1, 4], ["lpips", "LPIPS", -1, 4], ["dists", "DISTS", -1, 4],
   ["fid", "FID", -1, 2], ["niqe", "NIQE", -1, 4], ["maniqa", "MANIQA", 1, 4], ["musiq", "MUSIQ", 1, 2],
   ["clipiqa", "CLIPIQA", 1, 4],
+  // Efficienza (data_tools/efficiency.py): UNet weights and MACs of one pass at 512x512, theoretical
+  ["unet_mb", "Pesi UNet (MB)", -1, 0], ["gmac", "GMAC", -1, 0], ["gmac_fp", "GMAC con pesi FP", -1, 0],
 ];
-const DATASETS = ["DIV2K", "RealSR", "DRealSR", "RealLR200"];
+const DATASETS = ["DIV2K", "RealSR", "DRealSR", "Efficienza", "RealLR200"];
 const ACTIVE = new Set(["RUNNING", "PENDING"]);
 const DAY = 86400e3;
 
