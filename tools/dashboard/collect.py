@@ -248,7 +248,8 @@ def onestep_runs(all_jobs):
     for name in names:
         out = os.path.join(ONESTEP_OUT, name)
         run_jobs = [{k: by_id[i].get(k) for k in ("jobid", "state", "elapsed", "start", "end", "nodelist", "reason")}
-                    for i in sorted(job_run, key=int) if job_run[i] == name and i in by_id]
+                    for i in sorted(job_run, key=int) if job_run[i] == name and i in by_id
+                    and by_id[i].get("jobname") == "onestep_train"]   # not the eval job it submits at the end
         args = shlex.split(train_args.get(name, ""))
         total = int(flag(args, "max_steps") or ONESTEP_DEFAULT_STEPS)
         log_path = os.path.join(out, "log.jsonl")
