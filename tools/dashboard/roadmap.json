@@ -6121,6 +6121,105 @@
       }
      },
      {
+      "id": "binary-auto",
+      "title": "Precisione mista automatica e generale",
+      "status": "planned",
+      "summary": "Da fare (idea, da vagliare): trasformare la diagnosi per gruppi in un metodo plug-and-play per UNet one-step: prova a 1 bit senza training per ogni gruppo (minuti), scelta dei gruppi da tenere in fp16 sotto un budget di memoria, poi training come la variante 3 con LPIPS. Da mostrare su più modelli (FreqOrtho, OSEDiff, PiSA-SR).",
+      "detail": [
+       "Già esistente: MixDQ (ECCV 2024, sensibilità per layer, text-to-image a pochi passi), BitsFusion (SD 1.5 a 1,99 bit, MSE per layer pesata sui parametri), LSGQuant (ICML 2026, sensibilità per layer, one-step VSR, più bit). Novità possibili: diagnosi senza training che predice il danno dopo il training (nei nostri dati: stessi 4 blocchi peggiori), criterio sulla texture invece della MSE, generalità su 3+ modelli.",
+       "Rischio: se il pattern è uguale in tutti i modelli il metodo si riduce alla regola fissa 'alta risoluzione in fp16'.",
+       "Test economico proposto: (a) sui dati della diagnosi, il criterio MSE di BitsFusion ordina i gruppi come i criteri sulla texture? (b) prova a 1 bit senza training per gruppo su OSEDiff e PiSA-SR. Probabilità stimate: workshop 50-60%, conferenza principale 25-30%. Dipende dall'esito della variante 5."
+      ],
+      "params": [
+       [
+        "modelli",
+        "3"
+       ],
+       [
+        "gruppi",
+        "13"
+       ],
+       [
+        "immagini",
+        "193"
+       ],
+       [
+        "passi",
+        "0"
+       ]
+      ],
+      "diagram": {
+       "alt": "Metodo proposto: UNet FP di un modello one-step; prova a 1 bit senza training per ogni gruppo; scelta dei gruppi in fp16 sotto un budget di memoria; UNet mista addestrata per distillazione",
+       "nodes": [
+        {
+         "id": "fp",
+         "k": "back",
+         "t": "UNet FP",
+         "x": 0,
+         "y": 0,
+         "w": 140,
+         "s": "qualsiasi one-step"
+        },
+        {
+         "id": "probe",
+         "k": "op",
+         "t": "Prova a 1 bit",
+         "x": 175,
+         "y": 0,
+         "w": 190,
+         "s": "per gruppo, senza training"
+        },
+        {
+         "id": "alloc",
+         "k": "op",
+         "t": "Scelta fp16 / 1 bit",
+         "x": 400,
+         "y": 0,
+         "w": 210,
+         "s": "sotto un budget di memoria"
+        },
+        {
+         "id": "mix",
+         "k": "bin",
+         "t": "UNet mista",
+         "x": 645,
+         "y": 0,
+         "w": 130,
+         "s": "distillazione"
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "insegnante FP",
+         "x": 645,
+         "y": 110,
+         "w": 130,
+         "s": "MSE + LPIPS"
+        }
+       ],
+       "edges": [
+        [
+         "fp",
+         "probe"
+        ],
+        [
+         "probe",
+         "alloc"
+        ],
+        [
+         "alloc",
+         "mix"
+        ],
+        [
+         "teach",
+         "mix",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
       "id": "binary-prog",
       "title": "Variante 4: binarizzazione progressiva",
       "status": "planned",
