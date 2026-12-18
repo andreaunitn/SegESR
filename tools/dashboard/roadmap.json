@@ -5127,11 +5127,13 @@
      {
       "id": "binary-w1-lpips",
       "title": "Variante 3 con LPIPS",
-      "status": "running",
-      "summary": "In corso: come la variante 3 ma con la loss LPIPS verso l'uscita di FreqOrtho (lambda_lpips 1, su un ritaglio casuale di 256 px). Serve a capire se la perdita di texture della variante 2 viene dalla sola loss MSE o dalla binarizzazione.",
+      "status": "done",
+      "summary": "Concluso: la LPIPS (su ritagli 32×32 del latente) migliora tutte le metriche percettive rispetto a w1 (RealSR MUSIQ 60,8 contro 56,6, FID 168 contro 180, NIQE 6,25 contro 8,16; DIV2K MUSIQ 56,2 contro 46,6) al costo di 0,3–0,45 dB di PSNR, ma resta lontana da FreqOrtho FP (MUSIQ 69,0, FID 111). Il blur dipende in parte dalla loss, non solo da essa.",
       "detail": [
        "Primo lancio (job 1076169) fuori memoria al primo passo: la decodifica VAE a 512 px con gradiente non stava accanto alla UNet. Corretto ricalcolando i blocchi del decoder nel backward (484b61b) e rilanciato come job 1076192, valutazione standard automatica alla fine.",
-       "Secondo lancio (job 1076192) ancora fuori memoria, nel ricalcolo del backward. LPIPS ora su un ritaglio casuale di 32×32 pixel latenti (256 px) decodificato da solo (--lpips_crop 32, 3067d23); rilanciato come run w1_lpips32, job 1076196."
+       "Secondo lancio (job 1076192) ancora fuori memoria, nel ricalcolo del backward. LPIPS ora su un ritaglio casuale di 32×32 pixel latenti (256 px) decodificato da solo (--lpips_crop 32, 3067d23); rilanciato come run w1_lpips32, job 1076196.",
+       "Job 1076196 e 1076257 (run w1_lpips32): 30 000 passi, valutazione automatica 1076312.",
+       "Risultati (binary_w1_lpips32 contro freqortho), PSNR / LPIPS / DISTS / FID / NIQE / CLIPIQA / MUSIQ / MANIQA. RealSR: 26,10 / 0,311 / 0,252 / 168 / 6,25 / 0,576 / 60,8 / 0,407 contro 26,39 / 0,255 / 0,196 / 111 / 5,34 / 0,661 / 69,0 / 0,453. DRealSR: 29,09 / 0,306 / 0,251 / 174 / 7,15 / 0,555 / 55,8 / 0,382 contro 29,25 / 0,279 / 0,211 / 127 / 6,27 / 0,687 / 65,6 / 0,458. DIV2K: 24,68 / 0,352 / 0,260 / 55 / 5,39 / 0,565 / 56,2 / 0,362 contro 24,46 / 0,275 / 0,189 / 23,6 / 4,67 / 0,672 / 68,6 / 0,434. Pesi UNet 142 MB contro 1760."
       ],
       "ref": "train.py --lambda_lpips 1 --lpips_crop 32",
       "params": [
