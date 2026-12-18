@@ -81,7 +81,7 @@ def main(argv=None):
         macs = total_macs + lora_macs
         row = [["unet_mb", size / 1e6], ["gmac", macs / 1e9], ["gmac_fp", (macs - binary_macs) / 1e9]]
         with open(os.path.join(args.out_dir, f"results_{name}.json"), "w") as f:
-            json.dump({name: row}, f, indent=1)
+            json.dump({os.path.basename(os.path.normpath(args.out_dir)): row}, f, indent=1)
         print(f"{name}: {len(chosen)} binary layers, UNet {size / 1e6:.0f} MB, {macs / 1e9:.0f} GMAC, "
               f"{(macs - binary_macs) / 1e9:.0f} GMAC with fp weights", flush=True)
 
