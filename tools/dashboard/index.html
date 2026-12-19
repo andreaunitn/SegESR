@@ -158,6 +158,8 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .rm-node.failed { --st: var(--fail); } .rm-node.passed { --st: var(--run); } .rm-node.running { --st: var(--pend); }
 .rm-node.mixed { --st: var(--accent); } .rm-node.done { --st: var(--done); }
 .rm-title { font-size: 15px; font-weight: 650; line-height: 1.3; }
+/* inline-block: not struck through in the failed nodes */
+.rm-model { display: inline-block; max-width: 100%; font-weight: 450; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .rm-when { grid-column: 2; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .rm-sum { grid-column: 2; font-size: 13.5px; line-height: 1.4; color: var(--muted); margin-top: 2px;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -706,6 +708,19 @@ function rmProgress(n) {
   return `<span class="rm-prog" title="${esc(title)}"><span class="rm-bar">${segs}</span><span>${closed}/${total}</span></span>`;
 }
 
+// The names of the node's models in the results table; several with a common start are shortened to it
+function rmModels(n) {
+  const names = n.models || [];
+  if (!names.length) return "";
+  let short = names.join(", ");
+  if (names.length > 2) {
+    let k = 0;
+    while (names.every(m => k < m.length && m[k] === names[0][k])) k++;
+    short = `${names[0].slice(0, k)}*`;
+  }
+  return ` <span class="rm-model" title="${esc(names.join(", "))}">(${esc(short)})</span>`;
+}
+
 function rmNode(n) {
   const kids = rmKids(n);
   const open = kids.length > 0 && rmIsOpen(n);
@@ -716,7 +731,7 @@ function rmNode(n) {
   return `<li class="${live ? "live" : ""}">
     <div class="rm-node ${esc(n.status)}${rmSelected === n.id ? " sel" : ""}">
       <button class="rm-card" data-rm="${esc(n.id)}" aria-label="${esc(n.title)}: ${esc(label)}">
-        ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}</span>
+        ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}${rmModels(n)}</span>
         ${n.when ? `<span class="rm-when">${esc(n.when)}</span>` : ""}
         <span class="rm-sum">${esc(n.summary || "")}</span>${rmProgress(n)}
       </button>${toggle}
@@ -825,6 +840,7 @@ function rmDetail(n) {
     <div class="meta">${[n.when, kids.length ? `${kids.length} ${kids.length === 1 ? "ramo" : "rami"}` : ""].filter(Boolean).map(esc).join(", ")}</div>
     <p>${esc(n.summary || "")}</p>
     ${(n.detail || []).length ? `<ul>${n.detail.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+    ${(n.models || []).length ? `<p>Nella tabella dei risultati: ${n.models.map(m => `<code>${esc(m)}</code>`).join(", ")}</p>` : ""}
     ${(n.params || []).length ? `<h4>Iperparametri</h4><ul class="rm-params">${n.params.map(([k, v]) => `<li><span>${esc(k)}:</span> ${esc(v)}</li>`).join("")}</ul>` : ""}
     ${n.ref ? `<p class="muted">Riferimento: <code>${esc(n.ref)}</code></p>` : ""}</div>${rmDiagramWithZoom(n)}`;
 }

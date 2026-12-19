@@ -561,6 +561,9 @@
      {
       "id": "smca-b",
       "title": "SMCA spaziale",
+      "models": [
+       "segesr_spatial_checkpoint-14000"
+      ],
       "status": "failed",
       "when": "29 nov",
       "summary": "Circa uguale alla baseline, FID peggiore, sempre circa 1 dB sotto SeeSR.",
@@ -726,11 +729,17 @@
          "y": 104
         }
        ]
-      }
+      },
+      "detail": [
+       "Baseline del confronto nella tabella dei risultati: segesr_eccv_bs8_checkpoint-14000 (versione ECCV riallenata con batch 8)."
+      ]
      },
      {
       "id": "pafb-hybrid",
       "title": "PAFB ibrido",
+      "models": [
+       "segesr_hybrid_checkpoint-24000"
+      ],
       "status": "failed",
       "when": "4 dic",
       "summary": "Circa 1,5 dB sotto i metodi one-step del 2026: si passa a FreqOrtho.",
@@ -915,6 +924,16 @@
        {
         "id": "sam-branches",
         "title": "Rami SAM e ablation delle maschere",
+        "models": [
+         "freqortho_sam_full",
+         "freqortho_sam_full_noimage",
+         "freqortho_sam_full_nomask",
+         "freqortho_sam_mask_only",
+         "freqortho_sam_mask_nobeta",
+         "freqortho_sam_mask_nobeta_noimage",
+         "freqortho_sam_mask_coarse",
+         "freqortho_sam_mask_coarse_noimage"
+        ],
         "status": "mixed",
         "when": "6–8 dic",
         "summary": "Meglio su SSIM, LPIPS e DISTS, peggio in PSNR. La variante migliore è full_noimage.",
@@ -1227,6 +1246,9 @@
        {
         "id": "lr-guide",
         "title": "Guida dall'LR (stile GuideSR)",
+        "models": [
+         "freqortho_guide_lr_guide"
+        ],
         "status": "failed",
         "when": "10 dic",
         "summary": "PSNR −0,16/−0,20 dB e banda bassa peggiorata, l'opposto dell'obiettivo.",
@@ -3754,6 +3776,9 @@
      {
       "id": "binary-ptq",
       "title": "Variante 1: binarizzazione senza training",
+      "models": [
+       "binary_ptq"
+      ],
       "status": "done",
       "when": "14 dic",
       "summary": "Concluso: senza training FreqOrtho binarizzato crolla, come previsto. RealSR: LPIPS 0,68 contro 0,26 di FreqOrtho, MUSIQ 15,1 contro 69,0, FID 253 contro 111; stesso quadro su DRealSR e DIV2K. È il punto zero delle varianti 2, 3 e 4.",
@@ -4182,6 +4207,9 @@
      {
       "id": "binary-calib",
       "title": "Variante 2: calibrazione leggera (segni fissi)",
+      "models": [
+       "binary_calib"
+      ],
       "status": "done",
       "when": "14 dic",
       "summary": "Concluso: con segni fissi, α e LoRA recuperano la fedeltà (PSNR pari o sopra FreqOrtho) ma non la texture: RealSR MUSIQ 37,3 contro 69,0, FID 189 contro 111, LPIPS 0,40 contro 0,26. Uscite lisce, tipiche della sola loss MSE.",
@@ -4645,6 +4673,9 @@
      {
       "id": "binary-w1",
       "title": "Variante 3: fine-tuning dei pesi a 1 bit (W1, UNet tutta)",
+      "models": [
+       "binary_w1"
+      ],
       "status": "done",
       "when": "14 dic",
       "summary": "Concluso: allenare anche i segni recupera molto più della variante 2 (RealSR MUSIQ 56,6 contro 37,3, LPIPS 0,33 contro 0,40, PSNR 26,44 pari a FreqOrtho), ma resta lontano da FreqOrtho FP nelle metriche percettive (MUSIQ 69,0, LPIPS 0,26, FID 111 contro 180). Contenuto presente, texture più morbide.",
@@ -5127,6 +5158,9 @@
      {
       "id": "binary-w1-lpips",
       "title": "Variante 3 con LPIPS",
+      "models": [
+       "binary_w1_lpips32"
+      ],
       "status": "done",
       "summary": "Concluso: la LPIPS (su ritagli 32×32 del latente) migliora tutte le metriche percettive rispetto a w1 (RealSR MUSIQ 60,8 contro 56,6, FID 168 contro 180, NIQE 6,25 contro 8,16; DIV2K MUSIQ 56,2 contro 46,6) al costo di 0,3–0,45 dB di PSNR, ma resta lontana da FreqOrtho FP (MUSIQ 69,0, FID 111). Il blur dipende in parte dalla loss, non solo da essa.",
       "detail": [
@@ -5626,6 +5660,9 @@
      {
       "id": "binary-mix",
       "title": "Variante 5: precisione mista per risoluzione",
+      "models": [
+       "binary_mix_hr"
+      ],
       "status": "done",
       "summary": "Concluso, la variante migliore: con i quattro blocchi ad alta risoluzione (down0, down1, up2, up3) in fp16 e il resto della UNet a 1 bit, su RealSR MUSIQ 67,8 contro 69,0 di FreqOrtho (w1_lpips32: 60,8), FID 125 contro 111 (168), LPIPS 0,262 contro 0,255 (0,311), PSNR 26,64 contro 26,39. UNet 404 MB contro 1760 (4,4×), in media circa 3,7 bit per peso: va confrontata con i metodi a 4 bit.",
       "detail": [
@@ -6289,6 +6326,7 @@
        "Tutta la UNet, LPIPS / PSNR verso FP (pesi alta risoluzione, attivazioni alta risoluzione, attivazioni layer a 1 bit): 8, 8, 8 bit 0,085 / 30,9, 264 MB, gratis; 4, 8, 8 bit 0,201 / 27,5, 194 MB, allenabile; 4, 8, 4 bit 0,229 / 27,0, 194 MB, allenabile; 4, 4, 4 bit 0,350 / 25,3, 194 MB, scartata.",
        "Solo alta risoluzione, LPIPS verso FP (pesi, attivazioni): 8, fp16 0,083; 4, fp16 0,167; 8, 8 0,085; 4, 8 0,198; 8, 4 0,128; 4, 4 0,341. Senza spostare la scala nei pesi: 8, 8 0,091; 4, 4 0,411.",
        "A 4 bit (pesi e attivazioni) un gruppo alla volta, LPIPS verso FP: down0 0,126, down1 0,213, up2 0,176, up3 0,138; res 0,166, attn1 0,102, attn2 0,269, ff 0,131. La cross-attention è la più fragile e pesa poco: tenerla a 8 bit costa circa 7 MB.",
+       "Scelta per il training: pesi a 4 bit, cross-attention dei blocchi ad alta risoluzione a 8 bit, attivazioni a 8 bit ovunque: 202 MB, 8,7 volte meno di FreqOrtho. Si allenano tutti i pesi, i passi dei pesi e gli intervalli delle attivazioni (LSQ).",
        "Poi, se serve: training da mix_hr con la quantizzazione simulata (5 000-10 000 passi) e valutazione su RealSR, DRealSR e DIV2K.",
        "Rischi: QArtSR dichiara già risultati vicini al FP a 4 bit; LoRA e prodotti dell'attenzione per ora restano in fp16."
       ],
@@ -6307,7 +6345,7 @@
        ],
        [
         "memoria_unet_mb",
-        "194"
+        "202"
        ],
        [
         "configurazioni",
@@ -6318,7 +6356,7 @@
         "0"
        ]
       ],
-      "ref": "TEST=hr cluster/binary_act_quant.sh, binary_hr_quant.py",
+      "ref": "cluster/binary_lowbit.sh (binary_lowbit.py, train.py --lowbit); test: binary_hr_quant.py",
       "diagram": {
        "alt": "FreqOrtho con la UNet tutta a pochi bit: blocchi ad alta risoluzione con pesi a 4 bit, il resto a 1 bit, attivazioni a 8 o 4 bit; MSE e LPIPS rispetto a FreqOrtho FP",
        "nodes": [
