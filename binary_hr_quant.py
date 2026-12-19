@@ -34,28 +34,13 @@ import time
 
 import torch
 
-from binary_act_quant import Bench, Quantizer, best_range, fake_quant, is_conv, parse_args
+from binary_act_quant import Bench, Quantizer, best_range, is_conv, parse_args
 from segesr.binary import TYPE, position_group, type_group
+from segesr.lowbit import along_inputs, fake_quant, quant_weight
 
 FREE_RISE = 0.02
 STRENGTHS = (0.0, 0.25, 0.5, 0.75, 1.0)
 FP = 16
-
-def quant_weight(w, bits, steps=24):
-    """Symmetric grid of 2^bits - 1 values per output channel, with the scale of smallest squared error."""
-
-    flat = w.flatten(1)
-    top, n = flat.abs().amax(1, keepdim=True).clamp_min(1e-12), 2 ** (bits - 1) - 1
-    best, out = torch.full_like(top, float("inf")), flat.clone()
-    for f in torch.linspace(1, 0.2, steps, device=w.device):
-        scale = top * f / n
-        q = torch.round(flat / scale).clamp(-n, n) * scale
-        err = (q - flat).square().mean(1, keepdim=True)
-        out, best = torch.where(err < best, q, out), torch.minimum(err, best)
-    return out.view_as(w)
-
-def along_inputs(v, w):
-    return v.reshape(1, -1, *[1] * (w.dim() - 2))
 
 def channel_scale(span, strength):
     """One factor per input channel; dead channels follow the smallest allowed span."""

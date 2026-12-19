@@ -13,6 +13,11 @@ of inference.
 channel) and the LoRA weights are trained; the teacher is then a separate full-precision copy of FreqOrtho-SR (the
 LoRAs of the student change).
 
+--lowbit <checkpoint of binary_lowbit.py> (roadmap: binary-lowbit): the whole UNet at low bits, starting from a finished
+run: 1-bit weights where that run has them, 8- or 4-bit weights in the layers it kept in full precision, inputs at 8 or 4
+bits (segesr/lowbit.py; bits and layers are those of the checkpoint). All the weights, the weight steps and the input
+ranges are trained; the 1-bit layers start from the shadow weights in the state.pt of that run.
+
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
 batch 1 with 2 accumulated batches per step fits a 24 GB GPU.
@@ -42,12 +47,13 @@ from torchvision.transforms import functional as TF
 
 from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, checkpoint_modules, clear_gate_records,
                            decoder_blocks, group_sizes, lora_parameters, pack, selector)
+from segesr.lowbit import attach, load_shadows, pack_lowbit
 
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
-              "lambda_lpips", "lpips_crop", "val_count", "seed"]
+              "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit"]
 # settings added after some runs started: a config.json without them had the default
-LATER_ARGS = {"lpips_crop": 0}
+LATER_ARGS = {"lpips_crop": 0, "lowbit": None}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -58,6 +64,8 @@ def parse_args(argv=None):
     p.add_argument("--keep_fp", nargs="*", default=[], choices=GROUPS,
                    help="Groups of layers kept in full precision (position: down0..down3, mid, up0..up3; type: res, "
                         "attn1, attn2, ff).")
+    p.add_argument("--lowbit", default=None,
+                   help="Low-bit checkpoint of binary_lowbit.py to start from; its layers replace --keep_fp.")
     p.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
     p.add_argument("--init_weights", default="preset/models/freqortho/freqortho_sr.pkl")
     p.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
@@ -83,7 +91,10 @@ def parse_args(argv=None):
                         "(torch.utils.checkpoint.CheckpointError).")
     p.add_argument("--num_workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=123)
-    return p.parse_args(argv)
+    args = p.parse_args(argv)
+    if args.lowbit and (args.keep_fp or args.mode != "weights"):
+        p.error("--lowbit goes with --mode weights and without --keep_fp: the layers are those of the checkpoint")
+    return args
 
 # ---------------------------------------------------------------- data
 
@@ -211,9 +222,12 @@ def validate(model, teacher, prompt, net_lpips, val_set, batch=4):
 
 # ---------------------------------------------------------------- state
 
-def save_checkpoint(out, model, names, step, lora=False):
+def save_checkpoint(out, model, names, step, lora=False, source=None):
     path = out / "checkpoints" / f"binary_{step}.pt"
-    torch.save(pack(model.unet, names, lora=lora), f"{path}.tmp")
+    content = pack(model.unet, names, lora=lora)
+    if source:
+        content.update(pack_lowbit(model.unet, source))
+    torch.save(content, f"{path}.tmp")
     os.replace(f"{path}.tmp", path)
 
 def save_state(path, params, optimizer, scaler, step):
@@ -272,6 +286,8 @@ def main(argv=None):
     model = build_freqortho(args.init_weights, args.sd_path)
     with torch.no_grad():
         prompt = model.encode_prompt([""]).float()
+    model.text_encoder = None   # not needed any more: 1.3 GB
+    torch.cuda.empty_cache()
     net_lpips = lpips.LPIPS(net="alex").cuda().eval()
     if args.lambda_lpips > 0:
         # the decoded image needs gradients for LPIPS: without recomputation the 512px decoder does not fit
@@ -279,7 +295,17 @@ def main(argv=None):
     net_lpips.requires_grad_(False)
     sizes = group_sizes(model.unet)
     calib = args.mode == "calib"
-    params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp), fixed_signs=calib)
+    lowbit, source, ranges = None, None, []
+    if args.lowbit:
+        lowbit = torch.load(args.lowbit, map_location="cpu", weights_only=True)
+        source = lowbit["source"]
+        params, names = binarize_layers(model.unet, lambda n: n in lowbit["layers"] or n in lowbit["weights"])
+        ranges = attach(model.unet, lowbit)
+        names = [n for n in names if n in lowbit["layers"]]
+        print(f"{args.lowbit}: {len(lowbit['weights'])} layers with 8- or 4-bit weights, {len(lowbit['inputs'])} with "
+              f"quantized inputs", flush=True)
+    else:
+        params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp), fixed_signs=calib)
     n_bin = sum(model.unet.get_submodule(n).weight.numel() for n in names)
     teacher = None
     if calib:   # the LoRAs of the student change: the teacher is a frozen full-precision copy
@@ -288,6 +314,7 @@ def main(argv=None):
         for p in loras:
             p.requires_grad_(True)
         params = params + loras
+    weights, params = params, params + ranges
     print(f"Mode {args.mode}: {sum(p.numel() for p in params) / 1e6:.2f}M trainable parameters", flush=True)
     unet_total = sum(p.numel() for p in model.unet.parameters())
     optimizer = torch.optim.Adam(params, lr=args.lr, betas=(0.9, 0.99), foreach=False)
@@ -306,8 +333,11 @@ def main(argv=None):
         print(f"Resumed at step {step}", flush=True)
     else:
         step = 0
+        if lowbit:
+            n = load_shadows(model.unet, lowbit, Path(source["run"]) / "state.pt")
+            print(f"Shadow weights of {n} 1-bit layers from {source['run']}, step {source['step']}", flush=True)
         append_json(out / "val.jsonl", {"step": 0, **validate(model, teacher, prompt, net_lpips, val_set)})
-        save_checkpoint(out, model, names, 0, calib)   # zero-shot binarization of FreqOrtho-SR
+        save_checkpoint(out, model, names, 0, calib, source)   # zero-shot binarization of FreqOrtho-SR
     data = batches(train_set, args, step)
 
     sums, n_sums, t_log = {}, 0, time.time()
@@ -328,7 +358,9 @@ def main(argv=None):
             for k, v in parts.items():
                 sums[k] = sums.get(k, 0.0) + v / args.grad_accum
         scaler.unscale_(optimizer)
-        grad_norm = torch.nn.utils.clip_grad_norm_(params, 1.0).item()
+        grad_norm = torch.nn.utils.clip_grad_norm_(weights, 1.0).item()
+        if ranges:   # apart: their gradients sum over whole feature maps and would dominate the norm
+            torch.nn.utils.clip_grad_norm_(ranges, 1.0)
         scaler.step(optimizer)
         scaler.update()
         clear_gate_records(model.unet)
@@ -346,7 +378,7 @@ def main(argv=None):
             append_json(out / "val.jsonl", {"step": step, **validate(model, teacher, prompt, net_lpips, val_set)})
             train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
-            save_checkpoint(out, model, names, step, calib)
+            save_checkpoint(out, model, names, step, calib, source)
             save_state(state_path, params, optimizer, scaler, step)
         if args.stop_after_minutes and time.time() - start_time > 60 * args.stop_after_minutes and step < args.max_steps:
             save_state(state_path, params, optimizer, scaler, step)

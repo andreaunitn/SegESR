@@ -1,0 +1,228 @@
+"""
+8- and 4-bit weights and low-bit inputs for the UNet of FreqOrtho-SR, on top of the 1-bit weights of segesr/binary.py
+(roadmap: binary).
+
+Inputs of a layer: x / s rounded to a uniform grid of 2^bits values with zero point between lo and hi, one range per
+layer. s is one factor per input channel (as in SmoothQuant), folded into the weights: only the layers with 8- or 4-bit
+weights have it, for those with 1-bit weights (+-1) s = 1. Weights of 4 or 8 bits: W s rounded to 2^bits - 1 symmetric
+values, one step per output channel. LoRAs (they read the original input), biases, conv_in, conv_out, the time embedding
+and the products between activations in the attention are not quantized. The quantization is simulated in floating point.
+
+A low-bit checkpoint (binary_lowbit.py makes the first one, train.py --lowbit trains it) is a binary checkpoint
+(segesr/binary.py) with two more entries:
+  inputs   layer -> bits, lo, hi and, with 8- or 4-bit weights, scale (s)
+  weights  layer -> shape, bits, codes (packed integers) and step
+and source, the run and step whose 1-bit weights it holds.
+
+In training (attach) s is fixed, while lo, hi and the steps are learned (LSQ) as a factor exp(p) of their initial value,
+so that the learning rate is a relative change; weights and inputs get the straight-through gradient, zero where they
+are clipped. The two autograd functions keep only their arguments for the backward pass, to save memory.
+"""
+
+import numpy as np
+import torch
+import torch.nn as nn
+
+# ---------------------------------------------------------------- quantizers
+
+def fake_quant(x, lo, hi, bits):
+    """x on the uniform grid of 2^bits values between lo <= 0 and hi >= 0 (zero is on the grid), clipped to it."""
+
+    n = 2 ** bits - 1
+    scale = ((hi - lo) / n).clamp_min(1e-8)
+    zero = torch.round(-lo / scale)
+    return ((torch.round(x / scale) + zero).clamp(0, n) - zero) * scale
+
+def weight_step(w, bits, steps=24):
+    """The step of smallest squared error on a symmetric grid of 2^bits - 1 values, one per output channel."""
+
+    flat = w.flatten(1)
+    top, n = flat.abs().amax(1, keepdim=True).clamp_min(1e-12), 2 ** (bits - 1) - 1
+    best, out = torch.full_like(top, float("inf")), top / n
+    for f in torch.linspace(1, 0.2, steps, device=w.device):
+        step = top * f / n
+        err = (torch.round(flat / step).clamp(-n, n) * step - flat).square().mean(1, keepdim=True)
+        out, best = torch.where(err < best, step, out), torch.minimum(err, best)
+    return out.reshape(-1, *[1] * (w.dim() - 1))
+
+def weight_codes(w, step, bits):
+    n = 2 ** (bits - 1) - 1
+    return torch.round(w / step).clamp(-n, n)
+
+def quant_weight(w, bits):
+    step = weight_step(w, bits)
+    return weight_codes(w, step, bits) * step
+
+def along_inputs(v, w):
+    return v.reshape(1, -1, *[1] * (w.dim() - 2))
+
+class QuantInput(torch.autograd.Function):
+    """s * fake_quant(x / s), in the precision of x."""
+
+    @staticmethod
+    def forward(ctx, x, s, lo, hi, bits):
+        ctx.save_for_backward(x, s, lo, hi)
+        ctx.bits = bits
+        return (fake_quant(x.float() / s, lo, hi, bits) * s).to(x.dtype)
+
+    @staticmethod
+    def backward(ctx, g):
+        x, s, lo, hi = ctx.saved_tensors
+        n = 2 ** ctx.bits - 1
+        step = ((hi - lo) / n).clamp_min(1e-8)
+        v = x.float() / s / step
+        code = torch.round(v) + torch.round(-lo / step)
+        below, above = code < 0, code > n
+        inside = ~(below | above)
+        g_lo = g_hi = None
+        if ctx.needs_input_grad[2] or ctx.needs_input_grad[3]:
+            gs = g.float() * s
+            rounding = (gs * inside * (torch.round(v) - v)).sum() / n
+            g_lo = ((gs * below).sum() - rounding).reshape(lo.shape)
+            g_hi = ((gs * above).sum() + rounding).reshape(hi.shape)
+        return g * inside, None, g_lo, g_hi, None
+
+class QuantWeight(torch.autograd.Function):
+    """step * codes(w s) / s."""
+
+    @staticmethod
+    def forward(ctx, w, s, step, bits):
+        ctx.save_for_backward(w, s, step)
+        ctx.bits = bits
+        return weight_codes(w * s, step, bits) * step / s
+
+    @staticmethod
+    def backward(ctx, g):
+        w, s, step = ctx.saved_tensors
+        n = 2 ** (ctx.bits - 1) - 1
+        v = w * s / step
+        inside = torch.round(v).abs() <= n
+        d_step = torch.where(inside, torch.round(v) - v, v.sign() * n)
+        g_step = (g / s * d_step).sum(tuple(range(1, w.dim())), keepdim=True)
+        return g * inside, None, g_step, None
+
+# ---------------------------------------------------------------- checkpoint
+
+def pack_codes(codes, bits):
+    codes = codes.detach().cpu().to(torch.int8).numpy().reshape(-1)
+    if bits == 8:
+        return torch.from_numpy(codes.copy())
+    codes = (codes + 8).astype(np.uint8)
+    codes = np.append(codes, np.uint8(0)) if len(codes) % 2 else codes
+    return torch.from_numpy(codes[::2] << 4 | codes[1::2])
+
+def unpack_codes(entry):
+    codes = entry["codes"].numpy()
+    if entry["bits"] == 4:
+        codes = np.stack([codes >> 4, codes & 15], 1).reshape(-1).astype(np.int16) - 8
+    return torch.from_numpy(codes[:int(np.prod(entry["shape"]))].astype(np.float32)).reshape(entry["shape"])
+
+def pack_weight(w, s, step, bits):
+    """Entry of `weights`: w is the full-precision weight, s one factor per input channel (any shape)."""
+
+    if bits not in (4, 8):
+        raise ValueError(f"weights of {bits} bits")
+    w = w.detach().float()
+    return {"shape": list(w.shape), "bits": bits, "step": step.detach().float().flatten().cpu(),
+            "codes": pack_codes(weight_codes(w * along_inputs(s, w), step, bits), bits)}
+
+def pack_input(lo, hi, bits, s=None):
+    out = {"bits": bits, "lo": lo.detach().float().cpu().reshape(()), "hi": hi.detach().float().cpu().reshape(())}
+    return out if s is None else {**out, "scale": s.detach().float().flatten().cpu()}
+
+def unpack_weight(entry, scale):
+    w = unpack_codes(entry)
+    return w * entry["step"].reshape(-1, *[1] * (w.dim() - 1)) / along_inputs(scale, w)
+
+def input_scale(entry, module):
+    """s in the shape that multiplies the input of the layer."""
+
+    s = entry.get("scale", torch.ones(1))
+    return s.reshape((1, -1, 1, 1) if isinstance(module, nn.Conv2d) else (-1,)).to(module.weight.device)
+
+def load_lowbit(unet, checkpoint):
+    """Inference form: the 4- and 8-bit weights replace the originals, a forward pre-hook quantizes the inputs. Returns
+    the hooks. A checkpoint with 1-bit weights only (no inputs, no weights) changes nothing."""
+
+    modules, handles = dict(unet.named_modules()), []
+    with torch.no_grad():
+        for name, entry in checkpoint.get("weights", {}).items():
+            w = modules[name].weight
+            w.copy_(unpack_weight(entry, checkpoint["inputs"][name]["scale"]).to(w.device, w.dtype))
+    for name, entry in checkpoint.get("inputs", {}).items():
+        m = modules[name]
+        args = input_scale(entry, m), entry["lo"].to(m.weight.device), entry["hi"].to(m.weight.device), entry["bits"]
+        handles.append(m.register_forward_pre_hook(
+            lambda module, inputs, args=args: (QuantInput.apply(inputs[0], *args), *inputs[1:])))
+    return handles
+
+# ---------------------------------------------------------------- training
+
+class LowBit(nn.Module):
+    """Quantizers of one layer in training: fixed s, learned factors of lo, hi and (4 and 8 bits) the weight steps."""
+
+    def __init__(self, module, inputs, weights=None):
+        super().__init__()
+        device = module.weight.device
+        self.a_bits, self.w_bits = inputs["bits"], weights["bits"] if weights else 1
+        self.register_buffer("s", input_scale(inputs, module))
+        self.register_buffer("lo0", inputs["lo"].to(device))
+        self.register_buffer("hi0", inputs["hi"].to(device))
+        self.p_lo, self.p_hi = (nn.Parameter(torch.zeros((), device=device)) for _ in range(2))
+        if weights:
+            self.register_buffer("s_w", along_inputs(inputs["scale"], module.weight).to(device))
+            self.register_buffer("step0", weights["step"].reshape(-1, *[1] * (module.weight.dim() - 1)).to(device))
+            self.p_step = nn.Parameter(torch.zeros_like(self.step0))
+
+    def range(self):
+        return self.lo0 * self.p_lo.exp(), self.hi0 * self.p_hi.exp()
+
+    def step(self):
+        return self.step0 * self.p_step.exp()
+
+    def input(self, x):
+        return QuantInput.apply(x, self.s, *self.range(), self.a_bits)
+
+    def weight(self, w):
+        return QuantWeight.apply(w, self.s_w, self.step(), self.w_bits)
+
+def attach(unet, checkpoint):
+    """Training form, after binarize_layers() on every layer of the checkpoint. Returns the learned factors."""
+
+    modules, params = dict(unet.named_modules()), []
+    for name, inputs in checkpoint["inputs"].items():
+        modules[name].low = LowBit(modules[name], inputs, checkpoint["weights"].get(name))
+        params += list(modules[name].low.parameters())
+    return params
+
+def pack_lowbit(unet, source):
+    """`inputs`, `weights` and `source` of the checkpoint, from the training form."""
+
+    out = {"format": "lowbit-v1", "inputs": {}, "weights": {}, "source": source}
+    with torch.no_grad():
+        for name, m in unet.named_modules():
+            low = getattr(m, "low", None)
+            if low is None:
+                continue
+            out["inputs"][name] = pack_input(*low.range(), low.a_bits, low.s if low.w_bits > 1 else None)
+            if low.w_bits > 1:
+                out["weights"][name] = pack_weight(m.weight, low.s, low.step(), low.w_bits)
+    return out
+
+def load_shadows(unet, checkpoint, state_path):
+    """The full-precision shadow weights behind the 1-bit weights of the checkpoint, from the state of the run that
+    trained them; refuses a state with other signs."""
+
+    state = torch.load(state_path, map_location="cpu", weights_only=False, mmap=True)   # our own file
+    modules, layers = dict(unet.named_modules()), checkpoint["layers"]
+    names = [n for n in modules if n in layers]   # the order of binarize_layers()
+    if state["step"] != checkpoint["source"]["step"] or len(state["shadow"]) != len(names):
+        raise SystemExit(f"{state_path}: step {state['step']}, {len(state['shadow'])} tensors; the checkpoint has "
+                         f"{len(names)} layers of step {checkpoint['source']['step']}")
+    with torch.no_grad():
+        for name, value in zip(names, state["shadow"]):
+            bits = np.packbits((value.float() >= 0).numpy().reshape(-1))
+            if list(value.shape) != layers[name]["shape"] or not np.array_equal(bits, layers[name]["bits"].numpy()):
+                raise SystemExit(f"{state_path}: the signs of {name} are not those of the checkpoint")
+            modules[name].weight.copy_(value)
+    return len(names)

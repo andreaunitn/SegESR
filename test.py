@@ -1,8 +1,8 @@
 """
 Inference of binary FreqOrtho-SR (train.py), for the evaluation of cluster/onestep_baselines.sh.
 
-The weights of the binarized UNet layers are replaced by alpha * sign of the checkpoint (segesr/binary.py); everything
-else is test_pisasr.py of FreqOrtho-SR, so that the outputs compare with the `freqortho` baseline: the same
+The weights of the binarized UNet layers are replaced by alpha * sign of the checkpoint (segesr/binary.py); a low-bit
+checkpoint also has 8- or 4-bit weights and quantized inputs, simulated (segesr/lowbit.py). Everything else is test_pisasr.py of FreqOrtho-SR, so that the outputs compare with the `freqortho` baseline: the same
 preprocessing (small inputs enlarged to the process size, x4 bicubic upsampling, multiple of 8), the default one-pass
 mode, the empty prompt, the latent and VAE tiling and the AdaIN color fix.
 
@@ -21,6 +21,7 @@ from torchvision import transforms
 import torchvision.transforms.functional as TF
 
 from segesr.binary import build_freqortho, load_packed
+from segesr.lowbit import load_lowbit
 
 def preprocess(path, process_size, upscale):
     """test_pisasr.py of FreqOrtho-SR: the model input, and the original LR size if the input was enlarged."""
@@ -39,7 +40,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--input_image", "-i", required=True, help="An LR image or a folder of PNG LR images.")
     parser.add_argument("--output_dir", "-o", required=True)
-    parser.add_argument("--checkpoint", required=True, help="binary_<step>.pt of train.py.")
+    parser.add_argument("--checkpoint", required=True, help="binary_<step>.pt of train.py, or binary_<config>.pt of binary_lowbit.py.")
     parser.add_argument("--pretrained_model_path", default="preset/models/stable-diffusion-2-1-base")
     parser.add_argument("--pretrained_path", default="preset/models/freqortho/freqortho_sr.pkl")
     parser.add_argument("--process_size", type=int, default=512)
@@ -60,6 +61,9 @@ def main(argv=None):
                             latent_tiled_size=args.latent_tiled_size, latent_tiled_overlap=args.latent_tiled_overlap)
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
     print(f"{load_packed(model.unet, checkpoint)} binary layers from {args.checkpoint}", flush=True)
+    quantized = load_lowbit(model.unet, checkpoint)
+    if quantized:
+        print(f"{len(checkpoint['weights'])} layers with 8- or 4-bit weights, {len(quantized)} with quantized inputs", flush=True)
     from src.my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix   # FreqOrtho-SR, on the path now
 
     names = sorted(glob.glob(f"{args.input_image}/*.png")) if os.path.isdir(args.input_image) else [args.input_image]

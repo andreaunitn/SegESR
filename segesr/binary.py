@@ -16,7 +16,8 @@ With fixed_signs (calibration), the signs are those of the original weights and 
 nn.Parameter of the layer) is trained, usually with the LoRAs.
 
 A binary checkpoint holds, per binarized layer, the packed signs (1 bit per weight) and alpha, and the LoRA weights when
-they were trained: pack() / load_packed().
+they were trained: pack() / load_packed(). The layers can also have low-bit inputs, and 8- or 4-bit weights in place of
+1-bit ones: segesr/lowbit.py.
 """
 
 import sys
@@ -110,15 +111,20 @@ class Switch:
 def _weight(self):
     if Switch.teacher:
         return self.w0
+    if getattr(self, "low", None) is not None and self.low.w_bits > 1:
+        return self.low.weight(self.weight)
     if getattr(self, "alpha", None) is not None:   # fixed signs: only alpha is trained
         return self.alpha * signs(self.w0)
     return binarize(self.weight)
 
+def _input(self, x):
+    return x if Switch.teacher or getattr(self, "low", None) is None else self.low.input(x)
+
 def _linear_forward(self, x):
-    return F.linear(x, _weight(self), self.bias)
+    return F.linear(_input(self, x), _weight(self), self.bias)
 
 def _conv2d_forward(self, x):
-    return self._conv_forward(x, _weight(self), self.bias)
+    return self._conv_forward(_input(self, x), _weight(self), self.bias)
 
 def binarize_layers(unet, select, fixed_signs=False):
     """Training form: the selected layers compute with binary weights, original weights kept in fp16 (for the teacher

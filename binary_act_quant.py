@@ -36,19 +36,12 @@ import torch
 import torch.nn.functional as F
 
 from segesr.binary import GROUPS, binarizable, clear_gate_records, position_group, type_group
+from segesr.lowbit import fake_quant
 
 A8_MAX_RISE = 0.02
 REPRODUCE_TOL = 0.005
 
 # ---------------------------------------------------------------- quantizer
-
-def fake_quant(x, lo, hi, bits):
-    """x on the uniform grid of 2^bits values between lo <= 0 and hi >= 0 (zero is on the grid), clipped to it."""
-
-    n = 2 ** bits - 1
-    scale = ((hi - lo) / n).clamp_min(1e-8)
-    zero = torch.round(-lo / scale)
-    return ((torch.round(x / scale) + zero).clamp(0, n) - zero) * scale
 
 def best_range(sample, lo, hi, bits, per_channel, steps=20):
     """The fractions of (lo, hi) with the smallest squared error on the sample (positions x channels)."""

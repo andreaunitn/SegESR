@@ -2,6 +2,7 @@ import torch
 import torch.nn as nn
 
 import binary_hr_quant as hq
+from segesr import lowbit as lb
 
 
 def outliers(n=2048, c=16):
@@ -13,10 +14,10 @@ def outliers(n=2048, c=16):
 def test_quant_weight_levels_and_error():
     torch.manual_seed(0)
     for w in (torch.randn(8, 32), torch.randn(8, 16, 3, 3)):
-        q4, q8 = hq.quant_weight(w, 4), hq.quant_weight(w, 8)
+        q4, q8 = lb.quant_weight(w, 4), lb.quant_weight(w, 8)
         assert q4.shape == w.shape and all(len(r.unique()) <= 15 for r in q4.flatten(1))
         assert (q8 - w).square().mean() < (q4 - w).square().mean() < 0.02
-    assert torch.equal(hq.quant_weight(torch.zeros(2, 3), 4), torch.zeros(2, 3))
+    assert torch.equal(lb.quant_weight(torch.zeros(2, 3), 4), torch.zeros(2, 3))
 
 
 def test_scaling_is_chosen_with_outliers_and_lowers_the_real_error():
@@ -49,9 +50,9 @@ def test_folded_scale_is_the_integer_computation():
     r = hq.InputRanges(flat, flat.amin(0).clamp_max(0), flat.amax(0).clamp_min(0), 4)
     s, lo, hi, _ = r.options[0.5]
     w = conv.weight.detach().clone()
-    folded = hq.quant_weight(w * hq.along_inputs(s, w), 4)
-    integer = torch.nn.functional.conv2d(hq.fake_quant(x / s.view(1, -1, 1, 1), lo, hi, 4), folded, padding=1)
-    conv.weight.data.copy_(folded / hq.along_inputs(s, w))
+    folded = lb.quant_weight(w * lb.along_inputs(s, w), 4)
+    integer = torch.nn.functional.conv2d(lb.fake_quant(x / s.view(1, -1, 1, 1), lo, hi, 4), folded, padding=1)
+    conv.weight.data.copy_(folded / lb.along_inputs(s, w))
     h = conv.register_forward_pre_hook(hq.ScaledQuantizer(True, s, lo, hi, 4))
     assert torch.allclose(conv(x), integer, rtol=1e-4, atol=1e-4)
     h.remove()

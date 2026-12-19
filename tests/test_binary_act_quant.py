@@ -2,15 +2,16 @@ import torch
 import torch.nn as nn
 
 import binary_act_quant as aq
+from segesr.lowbit import fake_quant
 
 
 def test_fake_quant_grid_zero_and_clipping():
     x = torch.linspace(-1, 3, 1001)
-    q = aq.fake_quant(x, torch.tensor(-1.0), torch.tensor(3.0), 4)
+    q = fake_quant(x, torch.tensor(-1.0), torch.tensor(3.0), 4)
     assert len(q.unique()) == 16
     assert (q - x).abs().max() <= 4 / 15 * 1.01   # the zero point is rounded: one end can be clipped by half a step
-    assert aq.fake_quant(torch.zeros(1), torch.tensor(-0.7), torch.tensor(3.0), 4).item() == 0
-    assert aq.fake_quant(torch.tensor([50.0]), torch.tensor(0.0), torch.tensor(3.0), 8).item() == 3
+    assert fake_quant(torch.zeros(1), torch.tensor(-0.7), torch.tensor(3.0), 4).item() == 0
+    assert fake_quant(torch.tensor([50.0]), torch.tensor(0.0), torch.tensor(3.0), 8).item() == 3
 
 
 def test_best_range_clips_outliers_and_channels_help():
@@ -21,7 +22,7 @@ def test_best_range_clips_outliers_and_channels_help():
     t = aq.best_range(x, lo, hi, 4, per_channel=False)
     c = aq.best_range(x, lo, hi, 4, per_channel=True)
     assert t[0].dim() == 0 and c[0].shape == (8,)
-    full = (aq.fake_quant(x, lo.min(), hi.max(), 4) - x).square().mean()
+    full = (fake_quant(x, lo.min(), hi.max(), 4) - x).square().mean()
     assert t[2] <= full
     assert c[2][1:].mean() < 0.05 * t[2]   # seen per channel, the normal ones keep their resolution
 
@@ -30,7 +31,7 @@ def test_best_range_constant_and_one_sided_channels():
     x = torch.stack([torch.full((64,), 2.0), torch.full((64,), -2.0), torch.zeros(64)], 1)
     lo, hi = x.amin(0).clamp_max(0), x.amax(0).clamp_min(0)
     r = aq.best_range(x, lo, hi, 4, per_channel=True)
-    assert torch.allclose(aq.fake_quant(x, r[0], r[1], 4), x, atol=1e-5)
+    assert torch.allclose(fake_quant(x, r[0], r[1], 4), x, atol=1e-5)
 
 
 def test_observer_then_quantizer_on_conv_and_linear():

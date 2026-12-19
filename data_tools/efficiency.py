@@ -13,7 +13,9 @@ The binarization is simulated in this code (fp16 matmuls), so these are theoreti
 
   python data_tools/efficiency.py freqortho:fp binary_w1:all binary_mix_hr:down0,down1,up2,up3
 
-model:fp = nothing binarized, model:all = every binarizable layer, model:<groups> = all but those groups kept fp.
+model:fp = nothing binarized, model:all = every binarizable layer, model:<groups> = all but those groups kept fp,
+model:<checkpoint>.pt = the layers and bits of a checkpoint of binary_lowbit.py or train.py; with 8- or 4-bit weights the
+fp16 scales are one per output and one per input channel, and gmac_fp leaves out all the layers with low-bit weights.
 Runs on CPU (random weights: only the shapes count).
 """
 
@@ -69,20 +71,29 @@ def main(argv=None):
     os.makedirs(args.out_dir, exist_ok=True)
     for spec in args.models:
         name, _, how = spec.partition(":")
+        bits = {}   # other than 1
         if how == "fp":
             chosen = []
+        elif how.endswith(".pt"):
+            stored = torch.load(how, map_location="cpu", weights_only=True)
+            plain = {n.removesuffix(".base_layer"): n for n in [*stored["layers"], *stored.get("weights", {})]}
+            chosen = [(n, m) for n, m in layers if n in plain]
+            if len(chosen) != len(plain):
+                raise SystemExit(f"{how}: {len(plain)} layers, {len(chosen)} found in the UNet")
+            bits = {n: stored["weights"][k]["bits"] for n, k in plain.items() if k in stored.get("weights", {})}
         else:
             select = selector(None, [] if how == "all" else how.split(","))
             chosen = [(n, m) for n, m in layers if select(n)]
         binary_params = sum(m.weight.numel() for _, m in chosen)
-        size = (unet_params - binary_params + lora_params) * 2 + sum(m.weight.numel() / 8 + m.weight.shape[0] * 2
-                                                                    for _, m in chosen)
+        size = (unet_params - binary_params + lora_params) * 2 + sum(
+            m.weight.numel() * bits.get(n, 1) / 8 + 2 * m.weight.shape[0] + (2 * m.weight.shape[1] if n in bits else 0)
+            for n, m in chosen)
         binary_macs = sum(m.weight.numel() * positions[n] for n, m in chosen)
         macs = total_macs + lora_macs
         row = [["unet_mb", size / 1e6], ["gmac", macs / 1e9], ["gmac_fp", (macs - binary_macs) / 1e9]]
         with open(os.path.join(args.out_dir, f"results_{name}.json"), "w") as f:
             json.dump({os.path.basename(os.path.normpath(args.out_dir)): row}, f, indent=1)
-        print(f"{name}: {len(chosen)} binary layers, UNet {size / 1e6:.0f} MB, {macs / 1e9:.0f} GMAC, "
+        print(f"{name}: {len(chosen)} low-bit layers, UNet {size / 1e6:.0f} MB, {macs / 1e9:.0f} GMAC, "
               f"{(macs - binary_macs) / 1e9:.0f} GMAC with fp weights", flush=True)
 
 
