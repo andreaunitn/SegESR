@@ -6277,15 +6277,18 @@
      {
       "id": "binary-lowbit",
       "title": "UNet tutta a pochi bit (pesi 1 e 4, attivazioni 8 o 4)",
-      "status": "running",
+      "status": "planned",
       "when": "19 dic",
-      "summary": "Idea: partire da mix_hr, che è quasi pari a FreqOrtho, e togliere anche l'fp16 rimasto. Blocchi ad alta risoluzione con pesi a 4 bit, il resto a 1 bit, attivazioni a 8 o 4 bit ovunque. La UNet scenderebbe da 404 a circa 194 MB (9 volte meno di FreqOrtho, circa 1,8 bit per peso). In corso il test economico senza training; il training si decide dopo.",
+      "summary": "Idea: partire da mix_hr e togliere anche l'fp16 rimasto. Test senza training concluso: con i blocchi ad alta risoluzione a 8 bit e attivazioni a 8 bit ovunque non si perde quasi nulla (LPIPS verso FP 0,085 contro 0,083) e la UNet scende da 404 a 264 MB. Con i pesi di quei blocchi a 4 bit (194 MB) serve un training (0,20-0,23). Pesi e attivazioni a 4 bit ovunque: scartato (0,35). Prossimi passi: benchmark della versione a 8 bit, training di quella a 4.",
       "detail": [
        "Perché: con i pesi a 1 bit ma le attivazioni in fp16 si risparmia solo memoria; con pesi e attivazioni a 4 bit o meno si possono usare i calcoli INT4 della GPU, quindi un'accelerazione reale (ancora da misurare).",
        "Confronto: QArtSR (4 e 2 bit) e PassionSR (8 e 6 bit), one-step su SD con pesi e attivazioni quantizzati; a parità di memoria anche i modelli potati AdcSR e TinySR.",
        "Base: nei layer a 1 bit le attivazioni a 8 e 4 bit reggono già senza training (binary-act). Restano i blocchi ad alta risoluzione, dove pochi canali hanno valori molto grandi.",
        "Metodo: in quei blocchi la scala di ogni canale si sposta dalle attivazioni ai pesi (come in SmoothQuant); nei layer a 1 bit non si può, perché i pesi sono ±1.",
-       "Test economico in corso: job 1076790, codice 956c8f2, 20 configurazioni, 64 immagini di validazione LSDIR. Regole fissate prima, sulla LPIPS verso FP (mix_hr 0,083): gratis se cresce al massimo di 0,02, allenabile se resta sotto 0,266, altrimenti scartata.",
+       "Test senza training (job 1076790, codice 956c8f2, 20 minuti): 20 configurazioni, 64 immagini di validazione LSDIR. Regole fissate prima, sulla LPIPS verso FP (mix_hr 0,083): gratis se cresce al massimo di 0,02, allenabile se resta sotto 0,266, altrimenti scartata.",
+       "Tutta la UNet, LPIPS / PSNR verso FP (pesi alta risoluzione, attivazioni alta risoluzione, attivazioni layer a 1 bit): 8, 8, 8 bit 0,085 / 30,9, 264 MB, gratis; 4, 8, 8 bit 0,201 / 27,5, 194 MB, allenabile; 4, 8, 4 bit 0,229 / 27,0, 194 MB, allenabile; 4, 4, 4 bit 0,350 / 25,3, 194 MB, scartata.",
+       "Solo alta risoluzione, LPIPS verso FP (pesi, attivazioni): 8, fp16 0,083; 4, fp16 0,167; 8, 8 0,085; 4, 8 0,198; 8, 4 0,128; 4, 4 0,341. Senza spostare la scala nei pesi: 8, 8 0,091; 4, 4 0,411.",
+       "A 4 bit (pesi e attivazioni) un gruppo alla volta, LPIPS verso FP: down0 0,126, down1 0,213, up2 0,176, up3 0,138; res 0,166, attn1 0,102, attn2 0,269, ff 0,131. La cross-attention è la più fragile e pesa poco: tenerla a 8 bit costa circa 7 MB.",
        "Poi, se serve: training da mix_hr con la quantizzazione simulata (5 000-10 000 passi) e valutazione su RealSR, DRealSR e DIV2K.",
        "Rischi: QArtSR dichiara già risultati vicini al FP a 4 bit; LoRA e prodotti dell'attenzione per ora restano in fp16."
       ],
@@ -6300,7 +6303,7 @@
        ],
        [
         "bit_attivazioni",
-        "4"
+        "8"
        ],
        [
         "memoria_unet_mb",
