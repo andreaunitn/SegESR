@@ -5626,11 +5626,13 @@
      {
       "id": "binary-mix",
       "title": "Variante 5: precisione mista per risoluzione",
-      "status": "running",
-      "summary": "In corso: i quattro blocchi ad alta risoluzione (down0, down1, up2, up3: 140M parametri) restano in fp16, il resto della UNet (723M) a 1 bit; ricetta della variante 3 con LPIPS. Motivata dalla diagnosi per gruppi: quei blocchi fanno la maggior parte del danno con il 16% dei parametri. UNet circa 0,37 GB contro 1,7 GB (4,7×).",
+      "status": "done",
+      "summary": "Concluso, la variante migliore: con i quattro blocchi ad alta risoluzione (down0, down1, up2, up3) in fp16 e il resto della UNet a 1 bit, su RealSR MUSIQ 67,8 contro 69,0 di FreqOrtho (w1_lpips32: 60,8), FID 125 contro 111 (168), LPIPS 0,262 contro 0,255 (0,311), PSNR 26,64 contro 26,39. UNet 404 MB contro 1760 (4,4×), in media circa 3,7 bit per peso: va confrontata con i metodi a 4 bit.",
       "detail": [
        "Job 1076247 (run mix_hr), codice 3067d23, valutazione standard automatica alla fine.",
-       "Cautela: i danni per gruppo non si sommano per forza; la diagnosi era a 2000 passi con sola MSE."
+       "Cautela: i danni per gruppo non si sommano per forza; la diagnosi era a 2000 passi con sola MSE.",
+       "Job 1076247 e 1076337 (run mix_hr): 30 000 passi, valutazione automatica 1076711.",
+       "Risultati (binary_mix_hr contro freqortho), PSNR / LPIPS / DISTS / FID / NIQE / CLIPIQA / MUSIQ / MANIQA. RealSR: 26,64 / 0,262 / 0,207 / 125 / 5,46 / 0,628 / 67,8 / 0,438 contro 26,39 / 0,255 / 0,196 / 111 / 5,34 / 0,661 / 69,0 / 0,453. DRealSR: 29,52 / 0,284 / 0,216 / 140 / 6,28 / 0,661 / 63,2 / 0,441 contro 29,25 / 0,279 / 0,211 / 127 / 6,27 / 0,687 / 65,6 / 0,458. DIV2K: 24,73 / 0,294 / 0,209 / 32,4 / 4,64 / 0,641 / 66,7 / 0,420 contro 24,46 / 0,275 / 0,189 / 23,6 / 4,67 / 0,672 / 68,6 / 0,434."
       ],
       "ref": "train.py --lambda_lpips 1 --lpips_crop 32 --keep_fp down0 down1 up2 up3",
       "params": [
