@@ -6314,9 +6314,9 @@
      {
       "id": "binary-lowbit",
       "title": "UNet tutta a pochi bit (pesi 1 e 4, attivazioni 8 o 4)",
-      "status": "planned",
+      "status": "running",
       "when": "19 dic",
-      "summary": "Idea: partire da mix_hr e togliere anche l'fp16 rimasto. Test senza training concluso: con i blocchi ad alta risoluzione a 8 bit e attivazioni a 8 bit ovunque non si perde quasi nulla (LPIPS verso FP 0,085 contro 0,083) e la UNet scende da 404 a 264 MB. Con i pesi di quei blocchi a 4 bit (194 MB) serve un training (0,20-0,23). Pesi e attivazioni a 4 bit ovunque: scartato (0,35). Prossimi passi: benchmark della versione a 8 bit, training di quella a 4.",
+      "summary": "Idea: partire da mix_hr e togliere anche l'fp16 rimasto. Test senza training concluso: con i blocchi ad alta risoluzione a 8 bit e attivazioni a 8 bit ovunque non si perde quasi nulla (LPIPS verso FP 0,085 contro 0,083) e la UNet scende da 404 a 264 MB. Con i pesi di quei blocchi a 4 bit (194 MB) serve un training (0,20-0,23). Pesi e attivazioni a 4 bit ovunque: scartato (0,35). In corso: benchmark della versione a 8 bit e training di quella a 4 (202 MB, cross-attention a 8 bit).",
       "detail": [
        "Perché: con i pesi a 1 bit ma le attivazioni in fp16 si risparmia solo memoria; con pesi e attivazioni a 4 bit o meno si possono usare i calcoli INT4 della GPU, quindi un'accelerazione reale (ancora da misurare).",
        "Confronto: QArtSR (4 e 2 bit) e PassionSR (8 e 6 bit), one-step su SD con pesi e attivazioni quantizzati; a parità di memoria anche i modelli potati AdcSR e TinySR.",
@@ -6327,6 +6327,7 @@
        "Solo alta risoluzione, LPIPS verso FP (pesi, attivazioni): 8, fp16 0,083; 4, fp16 0,167; 8, 8 0,085; 4, 8 0,198; 8, 4 0,128; 4, 4 0,341. Senza spostare la scala nei pesi: 8, 8 0,091; 4, 4 0,411.",
        "A 4 bit (pesi e attivazioni) un gruppo alla volta, LPIPS verso FP: down0 0,126, down1 0,213, up2 0,176, up3 0,138; res 0,166, attn1 0,102, attn2 0,269, ff 0,131. La cross-attention è la più fragile e pesa poco: tenerla a 8 bit costa circa 7 MB.",
        "Scelta per il training: pesi a 4 bit, cross-attention dei blocchi ad alta risoluzione a 8 bit, attivazioni a 8 bit ovunque: 202 MB, 8,7 volte meno di FreqOrtho. Si allenano tutti i pesi, i passi dei pesi e gli intervalli delle attivazioni (LSQ).",
+       "Lanciati il 19 dicembre (job 1076801, codice 15372e5): crea i checkpoint, poi fa partire il benchmark binary_mix_hr_w8a8 e il training mix_hr_w4a8 (10 000 passi da mix_hr, valutazione automatica alla fine).",
        "Poi, se serve: training da mix_hr con la quantizzazione simulata (5 000-10 000 passi) e valutazione su RealSR, DRealSR e DIV2K.",
        "Rischi: QArtSR dichiara già risultati vicini al FP a 4 bit; LoRA e prodotti dell'attenzione per ora restano in fp16."
       ],
@@ -6353,7 +6354,7 @@
        ],
        [
         "passi",
-        "0"
+        "10000"
        ]
       ],
       "ref": "cluster/binary_lowbit.sh (binary_lowbit.py, train.py --lowbit); test: binary_hr_quant.py",
