@@ -6127,6 +6127,154 @@
       }
      },
      {
+      "id": "binary-act",
+      "title": "Attivazioni a 8 e 4 bit su mix_hr, senza training",
+      "status": "done",
+      "when": "19 dic",
+      "summary": "Passato: nei layer a 1 bit di mix_hr le attivazioni a 8 bit non costano nulla (LPIPS verso FP 0,083 contro 0,083) e a 4 bit pochissimo (0,095), con la sola calibrazione. A 4 bit su tutta la UNet invece no (0,307): il danno è nei blocchi ad alta risoluzione e viene da pochi canali con valori grandi (con un intervallo per canale 0,112).",
+      "detail": [
+       "Domanda: quanto perde mix_hr già allenato se si quantizzano gli ingressi dei layer a 8 o 4 bit, e dove?",
+       "Metodo: quantizzazione simulata uniforme con punto zero; intervallo per layer (o per canale) che minimizza l'errore quadratico su 32 immagini di training. Misura sulle 64 immagini di validazione LSDIR. Restano in fp16 conv_in, conv_out, embedding del tempo, LoRA e prodotti dell'attenzione.",
+       "Regole fissate prima: 8 bit passa se la LPIPS verso FP cresce al massimo di 0,02 (esito: +0,0003); 4 bit vale un training se resta sotto 0,266, il valore di mix_hr prima del training (esito: 0,095).",
+       "LPIPS / PSNR verso FP, base 0,083 / 31,4. Solo layer a 1 bit: A8 0,083 / 31,4; A4 0,095 / 30,7; A4 per canale 0,084 / 31,3. Tutta la UNet: A8 0,091 / 29,7; A8 per canale 0,087 / 31,2; A4 0,307 / 24,5; A4 per canale 0,112 / 29,8.",
+       "A4 su un gruppo alla volta (LPIPS verso FP): down0 0,113, down1 0,108, down2 0,087, down3 0,083, mid 0,083, up0 0,082, up1 0,089, up2 0,152, up3 0,139; res 0,185, attn1 0,094, attn2 0,166, ff 0,138.",
+       "Limiti: solo validazione LSDIR, non ancora RealSR, DRealSR e DIV2K; i layer a 1 bit sono 130 dei 413 GMAC, quindi quantizzare solo quelli accelera al massimo circa 1,5 volte.",
+       "Job 1076782, codice 1ced445, 17 minuti."
+      ],
+      "params": [
+       [
+        "immagini_calibrazione",
+        "32"
+       ],
+       [
+        "immagini_validazione",
+        "64"
+       ],
+       [
+        "configurazioni",
+        "21"
+       ],
+       [
+        "bit_attivazioni",
+        "4"
+       ],
+       [
+        "passi",
+        "0"
+       ],
+       [
+        "seed",
+        "123"
+       ]
+      ],
+      "ref": "binary_act_quant.py, cluster/binary_act_quant.sh",
+      "diagram": {
+       "alt": "mix_hr già allenato; gli ingressi dei layer sono arrotondati a 8 o 4 bit con intervalli fissati su 32 immagini di training; LPIPS fra l'uscita e quella di FreqOrtho FP",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet mix_hr",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "ingressi dei layer a 8 o 4 bit",
+         "tr": false
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "cal",
+         "k": "op",
+         "t": "Calibrazione",
+         "x": 218,
+         "y": 130,
+         "w": 260,
+         "s": "intervalli su 32 immagini"
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "FreqOrtho FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "riferimento"
+        },
+        {
+         "id": "lpips",
+         "k": "op",
+         "t": "LPIPS",
+         "x": 720,
+         "y": 130,
+         "w": 110,
+         "s": "solo misura"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ],
+        [
+         "cal",
+         "unet"
+        ],
+        [
+         "out",
+         "lpips",
+         "loss"
+        ],
+        [
+         "teach",
+         "lpips",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
       "id": "binary-auto",
       "title": "Precisione mista automatica e generale",
       "status": "planned",
