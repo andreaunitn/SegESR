@@ -6315,11 +6315,12 @@
       "id": "binary-lowbit",
       "title": "UNet tutta a pochi bit (pesi 1 e 4, attivazioni 8 o 4)",
       "models": [
-       "binary_mix_hr_w8a8"
+       "binary_mix_hr_w8a8",
+       "binary_mix_hr_w4a8"
       ],
       "status": "running",
       "when": "19 dic",
-      "summary": "Idea: partire da mix_hr e togliere anche l'fp16 rimasto. Test senza training concluso: con i blocchi ad alta risoluzione a 8 bit e attivazioni a 8 bit ovunque non si perde quasi nulla (LPIPS verso FP 0,085 contro 0,083) e la UNet scende da 404 a 264 MB. Con i pesi di quei blocchi a 4 bit (194 MB) serve un training (0,20-0,23). Pesi e attivazioni a 4 bit ovunque: scartato (0,35). Benchmark della versione a 8 bit concluso: pari a mix_hr (RealSR MUSIQ 67,6 contro 67,8, FID 127 contro 125) con 6,7 volte meno memoria di FreqOrtho. Training di quella a 4 bit (202 MB, cross-attention a 8 bit) concluso a 10 000 passi: LPIPS verso FP da 0,148 a 0,116, recupero parziale (mix_hr 0,083) e ancora in calo. In corso: il suo benchmark.",
+      "summary": "Idea: partire da mix_hr e togliere anche l'fp16 rimasto. Test senza training concluso: con i blocchi ad alta risoluzione a 8 bit e attivazioni a 8 bit ovunque non si perde quasi nulla (LPIPS verso FP 0,085 contro 0,083) e la UNet scende da 404 a 264 MB. Con i pesi di quei blocchi a 4 bit (194 MB) serve un training (0,20-0,23). Pesi e attivazioni a 4 bit ovunque: scartato (0,35). Benchmark della versione a 8 bit concluso: pari a mix_hr (RealSR MUSIQ 67,6 contro 67,8, FID 127 contro 125) con 6,7 volte meno memoria di FreqOrtho. Training di quella a 4 bit (202 MB, cross-attention a 8 bit) concluso a 10 000 passi: LPIPS verso FP da 0,148 a 0,116, recupero parziale (mix_hr 0,083) e ancora in calo. Benchmark: ancora sotto mix_hr (FID RealSR 136 contro 125, DIV2K 40 contro 32). Proposta, da confermare: portarlo a 30 000 passi.",
       "detail": [
        "Perché: con i pesi a 1 bit ma le attivazioni in fp16 si risparmia solo memoria; con pesi e attivazioni a 4 bit o meno si possono usare i calcoli INT4 della GPU, quindi un'accelerazione reale (ancora da misurare).",
        "Confronto: QArtSR (4 e 2 bit) e PassionSR (8 e 6 bit), one-step su SD con pesi e attivazioni quantizzati; a parità di memoria anche i modelli potati AdcSR e TinySR.",
@@ -6334,6 +6335,7 @@
        "Checkpoint senza training, LPIPS verso FP sulla validazione: 8 bit 0,085; 4 bit con cross-attention a 8 bit 0,148 (tutta a 4 bit 0,201); lo stesso con attivazioni a 4 bit nei layer a 1 bit 0,159.",
        "Benchmark a 8 bit, 264 MB (job 1076802), binary_mix_hr_w8a8 contro binary_mix_hr, PSNR / LPIPS / DISTS / FID / CLIPIQA / MUSIQ / MANIQA. RealSR: 26,66 / 0,259 / 0,206 / 127 / 0,632 / 67,6 / 0,428 contro 26,64 / 0,262 / 0,207 / 125 / 0,628 / 67,8 / 0,438. DRealSR: 29,53 / 0,282 / 0,216 / 141 / 0,664 / 63,1 / 0,437 contro 29,52 / 0,284 / 0,216 / 140 / 0,661 / 63,2 / 0,441. DIV2K: 24,75 / 0,294 / 0,210 / 32,7 / 0,642 / 66,5 / 0,411 contro 24,73 / 0,294 / 0,209 / 32,4 / 0,641 / 66,7 / 0,420.",
        "Training a 202 MB (job 1076803, codice 15372e5, 15 ore, 10 000 passi da mix_hr), LPIPS / PSNR verso FP sulla validazione: passo 0 0,148 / 28,6; 2000 0,138 / 29,7; 4000 0,139 / 29,4; 6000 0,121 / 29,7; 8000 0,127 / 29,7; 10 000 0,116 / 29,9. Recuperata circa metà della perdita rispetto a mix_hr (0,083 / 31,4). Anche mix_hr a 10 000 passi era a 0,102 e ha raggiunto 0,083 solo a 30 000. Benchmark: job 1076824.",
+       "Benchmark a 202 MB dopo 10 000 passi (job 1076824), binary_mix_hr_w4a8, PSNR / LPIPS / DISTS / FID / CLIPIQA / MUSIQ / MANIQA. RealSR: 26,46 / 0,274 / 0,222 / 136 / 0,632 / 66,8 / 0,466. DRealSR: 29,43 / 0,283 / 0,227 / 152 / 0,649 / 61,9 / 0,443. DIV2K: 24,75 / 0,310 / 0,229 / 40,0 / 0,621 / 64,0 / 0,421. Peggio di mix_hr soprattutto su FID, DISTS e MUSIQ; MANIQA uguale o migliore.",
        "Rischi: QArtSR dichiara già risultati vicini al FP a 4 bit; LoRA e prodotti dell'attenzione per ora restano in fp16."
       ],
       "params": [
