@@ -6817,6 +6817,32 @@
       }
      },
      {
+      "id": "binary-compare",
+      "title": "Confronto con QArtSR e gli altri metodi compressi",
+      "status": "planned",
+      "summary": "Da fare (priorità più alta dopo il training a 202 MB): misurare i nostri modelli e i metodi concorrenti con lo stesso protocollo, a parità di memoria. Se a pari memoria QArtSR va meglio, il nostro risultato vale molto meno.",
+      "detail": [
+       "Concorrente principale: QArtSR (4 e 2 bit, one-step su SD, parte da OSEDiff). Poi PassionSR (8 e 6 bit) e, a pari memoria, i modelli potati AdcSR e TinySR.",
+       "Protocollo: stessi dataset (RealSR, DRealSR, DIV2K), stesso codice per le metriche, stesso conteggio della memoria della UNet (data_tools/efficiency.py).",
+       "Attenzione: i modelli di partenza sono diversi (FreqOrtho per noi, OSEDiff per QArtSR). Va riportato anche quanto ogni metodo perde rispetto al proprio modello a precisione piena.",
+       "Primo passo: verificare se codice e pesi di QArtSR sono pubblici. Se non lo sono, restano i numeri dell'articolo, confrontabili solo se il protocollo coincide, oppure va riprodotto il metodo."
+      ],
+      "params": [
+       [
+        "dataset",
+        "3"
+       ],
+       [
+        "metriche",
+        "7"
+       ],
+       [
+        "bit_qartsr",
+        "4 e 2"
+       ]
+      ]
+     },
+     {
       "id": "binary-auto",
       "title": "Precisione mista automatica e generale",
       "status": "planned",
@@ -6824,7 +6850,8 @@
       "detail": [
        "Già esistente: MixDQ (ECCV 2024, sensibilità per layer, text-to-image a pochi passi), BitsFusion (SD 1.5 a 1,99 bit, MSE per layer pesata sui parametri), LSGQuant (ICML 2026, sensibilità per layer, one-step VSR, più bit). Novità possibili: diagnosi senza training che predice il danno dopo il training (nei nostri dati: stessi 4 blocchi peggiori), criterio sulla texture invece della MSE, generalità su 3+ modelli.",
        "Rischio: se il pattern è uguale in tutti i modelli il metodo si riduce alla regola fissa 'alta risoluzione in fp16'.",
-       "Test economico proposto: (a) sui dati della diagnosi, il criterio MSE di BitsFusion ordina i gruppi come i criteri sulla texture? (b) prova a 1 bit senza training per gruppo su OSEDiff e PiSA-SR. Probabilità stimate: workshop 50-60%, conferenza principale 25-30%. Dipende dall'esito della variante 5."
+       "Test economico proposto: (a) sui dati della diagnosi, il criterio MSE di BitsFusion ordina i gruppi come i criteri sulla texture? (b) prova a 1 bit senza training per gruppo su OSEDiff e PiSA-SR. Probabilità stimate: workshop 50-60%, conferenza principale 25-30%. Dipende dall'esito della variante 5.",
+       "Perché serve: oggi i bit di ogni blocco vengono dai nostri test su FreqOrtho, e un revisore può dire che è solo una buona configurazione. Dopo binary-lowbit la scelta è tra 1, 4 e 8 bit, non più solo tra 1 bit e fp16."
       ],
       "params": [
        [
@@ -6914,6 +6941,32 @@
        ],
        "labels": []
       }
+     },
+     {
+      "id": "binary-speed",
+      "title": "Velocità reale su GPU",
+      "status": "planned",
+      "summary": "Da fare: misurare tempo di inferenza e picco di memoria reali della UNet compressa contro FreqOrtho, sulla stessa GPU. Finora la quantizzazione è simulata, quindi il guadagno dimostrato è solo sulla memoria teorica.",
+      "detail": [
+       "Perché: oggi i pesi compressi vengono riportati in fp16 prima del calcolo, quindi il tempo misurato sarebbe circa quello di FreqOrtho.",
+       "Prima strada: kernel Triton per i layer con pesi a 1 bit e attivazioni in fp16, che legge i segni impacchettati durante la moltiplicazione. Il guadagno atteso viene dal minor traffico di memoria, soprattutto con batch piccoli.",
+       "Seconda strada: con le attivazioni a 8 bit (binary-lowbit) si possono usare i calcoli interi della GPU.",
+       "Rischi: richiede giorni di lavoro e l'accelerazione è incerta; LoRA, conv_in, conv_out e prodotti dell'attenzione restano in fp16."
+      ],
+      "params": [
+       [
+        "bit_pesi",
+        "1"
+       ],
+       [
+        "bit_attivazioni",
+        "16 o 8"
+       ],
+       [
+        "gpu",
+        "1"
+       ]
+      ]
      },
      {
       "id": "binary-prog",
