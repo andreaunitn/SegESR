@@ -6823,12 +6823,16 @@
       "id": "binary-compare",
       "title": "Confronto con QArtSR e gli altri metodi compressi",
       "status": "planned",
-      "summary": "Da fare (priorità più alta dopo il training a 202 MB): misurare i nostri modelli e i metodi concorrenti con lo stesso protocollo, a parità di memoria. Se a pari memoria QArtSR va meglio, il nostro risultato vale molto meno.",
+      "summary": "Da fare (priorità più alta dopo il training a 202 MB): confronto con i metodi concorrenti, a parità di memoria. QArtSR non si può testare: al 20 dicembre codice e pesi non sono pubblici. Si può testare PassionSR (8 e 6 bit), dello stesso gruppo; per QArtSR restano i numeri dell'articolo, oppure va riprodotto.",
       "detail": [
        "Concorrente principale: QArtSR (4 e 2 bit, one-step su SD, parte da OSEDiff). Poi PassionSR (8 e 6 bit) e, a pari memoria, i modelli potati AdcSR e TinySR.",
        "Protocollo: stessi dataset (RealSR, DRealSR, DIV2K), stesso codice per le metriche, stesso conteggio della memoria della UNet (data_tools/efficiency.py).",
        "Attenzione: i modelli di partenza sono diversi (FreqOrtho per noi, OSEDiff per QArtSR). Va riportato anche quanto ogni metodo perde rispetto al proprio modello a precisione piena.",
-       "Primo passo: verificare se codice e pesi di QArtSR sono pubblici. Se non lo sono, restano i numeri dell'articolo, confrontabili solo se il protocollo coincide, oppure va riprodotto il metodo."
+       "Verifica del 20 dicembre, QArtSR: il repo github.com/libozhu03/QArtSR contiene solo README e figure, fermo al 10 marzo 2025, con \"Release code and pretrained models\" ancora da fare; niente release, niente su Hugging Face.",
+       "Verifica del 20 dicembre, PassionSR: codice pubblico (github.com/libozhu03/PassionSR) e cartelle dei pesi su Google Drive per 8 e 6 bit, sulla sola UNet o su UNet e VAE. Non ancora scaricati né provati; una segnalazione aperta riporta immagini di solo rumore.",
+       "Da testare: PassionSR a 8 e 6 bit su RealSR, DRealSR e DIV2K con il nostro protocollo. Il suo punto di partenza, OSEDiff, è già misurato da noi (results_osediff.json).",
+       "Numeri dell'articolo di QArtSR su RealSR (LPIPS / DISTS / MUSIQ): OSEDiff 0,303 / 0,181 / 67,4; 4 bit 0,376 / 0,222 / 64,9; 2 bit 0,583 / 0,298 / 41,0, anche con attivazioni a 4 e 2 bit. Da noi, rispetto a FreqOrtho (0,255 / 0,196 / 69,0): 264 MB 0,259 / 0,206 / 67,6; 202 MB a 10 000 passi 0,274 / 0,222 / 66,8, con attivazioni a 8 bit.",
+       "Memoria della sola UNet, stima nostra per QArtSR: circa 430 MB a 4 bit e 215 MB a 2 bit. Confronto solo indicativo: modello di partenza, bit delle attivazioni e protocollo sono diversi (su DIV2K il loro OSEDiff ha PSNR 24,95, il nostro 23,76)."
       ],
       "params": [
        [
