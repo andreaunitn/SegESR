@@ -6846,12 +6846,13 @@
       "id": "binary-auto",
       "title": "Precisione mista automatica e generale",
       "status": "planned",
-      "summary": "Da fare (idea, da vagliare): trasformare la diagnosi per gruppi in un metodo plug-and-play per UNet one-step: prova a 1 bit senza training per ogni gruppo (minuti), scelta dei gruppi da tenere in fp16 sotto un budget di memoria, poi training come la variante 3 con LPIPS. Da mostrare su più modelli (FreqOrtho, OSEDiff, PiSA-SR).",
+      "summary": "Da fare (deciso il 20 dic): trasformare la diagnosi per gruppi in un metodo plug-and-play per UNet one-step: prova a 1 bit senza training per ogni gruppo (minuti), scelta dei gruppi da tenere in fp16 sotto un budget di memoria, poi training come la variante 3 con LPIPS. Da mostrare su più modelli (FreqOrtho, OSEDiff, PiSA-SR).",
       "detail": [
        "Già esistente: MixDQ (ECCV 2024, sensibilità per layer, text-to-image a pochi passi), BitsFusion (SD 1.5 a 1,99 bit, MSE per layer pesata sui parametri), LSGQuant (ICML 2026, sensibilità per layer, one-step VSR, più bit). Novità possibili: diagnosi senza training che predice il danno dopo il training (nei nostri dati: stessi 4 blocchi peggiori), criterio sulla texture invece della MSE, generalità su 3+ modelli.",
        "Rischio: se il pattern è uguale in tutti i modelli il metodo si riduce alla regola fissa 'alta risoluzione in fp16'.",
        "Test economico proposto: (a) sui dati della diagnosi, il criterio MSE di BitsFusion ordina i gruppi come i criteri sulla texture? (b) prova a 1 bit senza training per gruppo su OSEDiff e PiSA-SR. Probabilità stimate: workshop 50-60%, conferenza principale 25-30%. Dipende dall'esito della variante 5.",
-       "Perché serve: oggi i bit di ogni blocco vengono dai nostri test su FreqOrtho, e un revisore può dire che è solo una buona configurazione. Dopo binary-lowbit la scelta è tra 1, 4 e 8 bit, non più solo tra 1 bit e fp16."
+       "Perché serve: oggi i bit di ogni blocco vengono dai nostri test su FreqOrtho, e un revisore può dire che è solo una buona configurazione. Dopo binary-lowbit la scelta è tra 1, 4 e 8 bit, non più solo tra 1 bit e fp16.",
+       "Legame con binary-speed (proposta): il metodo sceglie i bit sotto un budget di memoria o di tempo misurato, e include anche la VAE. Da verificare la novità: la quantizzazione guidata dall'hardware esiste già (HAQ, CVPR 2019)."
       ],
       "params": [
        [
@@ -6946,7 +6947,7 @@
       "id": "binary-speed",
       "title": "Velocità reale su CPU (e GPU)",
       "status": "planned",
-      "summary": "Da fare: misurare tempo e memoria reali del modello compresso, prima su CPU (idea dell'utente, 20 dic: SR con Stable Diffusion senza GPU). Finora la quantizzazione è simulata. Attenzione: l'81% delle operazioni è nella VAE, quindi per accelerare davvero serve anche una VAE leggera.",
+      "summary": "Da fare (deciso il 20 dic): misurare tempo e memoria reali del modello compresso, prima su CPU (idea dell'utente, 20 dic: SR con Stable Diffusion senza GPU). Finora la quantizzazione è simulata. Attenzione: l'81% delle operazioni è nella VAE, quindi per accelerare davvero serve anche una VAE leggera.",
       "detail": [
        "Conteggio delle operazioni per un'immagine 512×512 (20 dic): VAE 1816 GMAC (encoder 558, decoder 1257), 81%; UNet 413 GMAC, 19%: blocchi ad alta risoluzione 209, layer a 1 bit 130, prodotti dell'attenzione 63, LoRA 11. Anche con la UNet a costo zero il totale scende solo di circa 1,2 volte. Sono operazioni, non tempi misurati.",
        "Memoria del modello intero: la VAE in fp16 aggiunge circa 167 MB, quindi si passa da circa 1930 a 370 MB (5 volte meno) con la UNet da 202 MB.",
