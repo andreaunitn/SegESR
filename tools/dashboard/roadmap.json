@@ -6944,14 +6944,17 @@
      },
      {
       "id": "binary-speed",
-      "title": "Velocità reale su GPU",
+      "title": "Velocità reale su CPU (e GPU)",
       "status": "planned",
-      "summary": "Da fare: misurare tempo di inferenza e picco di memoria reali della UNet compressa contro FreqOrtho, sulla stessa GPU. Finora la quantizzazione è simulata, quindi il guadagno dimostrato è solo sulla memoria teorica.",
+      "summary": "Da fare: misurare tempo e memoria reali del modello compresso, prima su CPU (idea dell'utente, 20 dic: SR con Stable Diffusion senza GPU). Finora la quantizzazione è simulata. Attenzione: l'81% delle operazioni è nella VAE, quindi per accelerare davvero serve anche una VAE leggera.",
       "detail": [
-       "Perché: oggi i pesi compressi vengono riportati in fp16 prima del calcolo, quindi il tempo misurato sarebbe circa quello di FreqOrtho.",
-       "Prima strada: kernel Triton per i layer con pesi a 1 bit e attivazioni in fp16, che legge i segni impacchettati durante la moltiplicazione. Il guadagno atteso viene dal minor traffico di memoria, soprattutto con batch piccoli.",
-       "Seconda strada: con le attivazioni a 8 bit (binary-lowbit) si possono usare i calcoli interi della GPU.",
-       "Rischi: richiede giorni di lavoro e l'accelerazione è incerta; LoRA, conv_in, conv_out e prodotti dell'attenzione restano in fp16."
+       "Conteggio delle operazioni per un'immagine 512×512 (20 dic): VAE 1816 GMAC (encoder 558, decoder 1257), 81%; UNet 413 GMAC, 19%: blocchi ad alta risoluzione 209, layer a 1 bit 130, prodotti dell'attenzione 63, LoRA 11. Anche con la UNet a costo zero il totale scende solo di circa 1,2 volte. Sono operazioni, non tempi misurati.",
+       "Memoria del modello intero: la VAE in fp16 aggiunge circa 167 MB, quindi si passa da circa 1930 a 370 MB (5 volte meno) con la UNet da 202 MB.",
+       "Perché la CPU: i kernel per pesi a pochi bit danno già guadagni reali (bitnet.cpp dichiara da 2,4 a 6,2 volte su x86, ma su modelli di linguaggio con pesi ternari). In una ricerca veloce nessuna UNet di diffusione a 1 bit su CPU; su telefono ci sono Edge-SD-SR, PocketSR e NanoSD.",
+       "Test economico, senza training, sul PC dell'utente: (a) tempi reali di VAE e UNet su CPU; (b) un singolo layer con pesi a 1 bit e attivazioni a 8 bit contro INT8 ottimizzato e fp32. Si va avanti solo se è almeno 1,5 volte più veloce di INT8.",
+       "Se il test passa: kernel per CPU e VAE leggera (distillata o potata). La VAE è la parte che conta di più e può costare qualità. Per la sola memoria si può provare prima la VAE a 8 bit.",
+       "GPU, in alternativa: kernel Triton che legge i segni impacchettati durante la moltiplicazione, o calcoli interi con le attivazioni a 8 bit. Vale lo stesso limite della VAE.",
+       "Rischi: giorni di lavoro e accelerazione incerta. Il confronto con QArtSR (binary-compare) viene prima."
       ],
       "params": [
        [
@@ -6960,11 +6963,15 @@
        ],
        [
         "bit_attivazioni",
-        "16 o 8"
+        "8"
        ],
        [
-        "gpu",
-        "1"
+        "quota_vae_percento",
+        "81"
+       ],
+       [
+        "soglia_contro_int8",
+        "1.5"
        ]
       ]
      },
