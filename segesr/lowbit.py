@@ -13,7 +13,7 @@ orthogonal matrix R after the scaling, x W^T = ((x / s) R) (W s R)^T, so that a 
 spread over all of them; (x / s) R is quantized and W s R gets the weight steps. R is not stored: rotation() makes it
 from the channel count and a seed.
 
-A low-bit checkpoint (binary_lowbit.py makes the first one, train.py --lowbit trains it) is a binary checkpoint
+A low-bit checkpoint (binary/make_lowbit.py makes the first one, train.py --lowbit trains it) is a binary checkpoint
 (segesr/binary.py) with two more entries:
   inputs   layer -> bits, lo, hi and, with 8- or 4-bit weights, scale (s) and optionally rotation (its seed)
   weights  layer -> shape, bits, codes (packed integers) and step

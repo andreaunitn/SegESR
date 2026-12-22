@@ -1,6 +1,6 @@
 """
 Three ideas from related methods, cheap tests without training on a mixed-precision run (roadmap: binary-vae8,
-binary-sparse, binary-rot-a4). One job, the model loaded once; measured as binary_act_quant.py does (validation images
+binary-sparse, binary-rot-a4). One job, the model loaded once; measured as binary/quick_tests/act_quant.py does (validation images
 of train.py, LPIPS against full-precision FreqOrtho-SR).
 
 sparse  (BiMaCoSR) the blocks the run keeps in fp16 (mix_hr: the high resolutions) at 1 bit, plus two full-precision
@@ -10,19 +10,19 @@ sparse  (BiMaCoSR) the blocks the run keeps in fp16 (mix_hr: the high resolution
 rot     (QuantFace, TRecQ-DM) inputs at 4 bits after an orthogonal rotation R of the input channels: x W^T = (x R)(W R)^T.
         R: a randomized Hadamard matrix, times a random orthogonal one for the odd part of the channel count (320 =
         5 x 64); no storage. Kept blocks: W R at 8 or 4 bits, x R at 4 bits, with or without the per-channel scaling of
-        binary_hr_quant.py before the rotation (QuantFace: scaling, then rotation), strength chosen per layer.
+        binary/quick_tests/hr_quant.py before the rotation (QuantFace: scaling, then rotation), strength chosen per layer.
         1-bit layers: sign(W) R is not binary, so their rotation is only emulated (x -> Q(x R) R^T), an upper bound valid
         only if 1-bit weights in the rotated basis are as good as the plain ones. That is measured from the
         full-precision weights and LoRAs, as at step 0 of the run: alpha sign(W) against alpha' sign(W R) R^T.
-vae8    (PassionSR) the VAE at 8 bits on top of the W8A8 UNet of binary_lowbit.py (read from
+vae8    (PassionSR) the VAE at 8 bits on top of the W8A8 UNet of binary/make_lowbit.py (read from
         <runs>/../binary_lowbit/<run>/binary_w8a8.pt): weights at 8 bits, one step per output channel, inputs at 8 bits,
-        one range per layer, with the per-channel scaling of binary_hr_quant.py. Not quantized: encoder.conv_in,
+        one range per layer, with the per-channel scaling of binary/quick_tests/hr_quant.py. Not quantized: encoder.conv_in,
         decoder.conv_out, quant_conv, post_quant_conv, products between activations in the attention. The decoder also
         with the rotation of the rot test (rot, srot; ranges up to the full extent of the rotated inputs, see
         full_range), and without its last block (up_blocks.3, 512 x 512), to see where its loss is.
 
 Ranges of the rot test come from the sampled inputs (rotated inputs have no observed range); the w8a8 row checks that
-this reproduces full-w8a8-b8 of binary_hr_quant.py. Quantization is simulated, as in the other tests.
+this reproduces full-w8a8-b8 of binary/quick_tests/hr_quant.py. Quantization is simulated, as in the other tests.
 
 Rules, fixed before the results (LPIPS against the full-precision output):
   sparse  passed if a configuration no larger than the 4-bit blocks has a lower LPIPS than them;
@@ -32,22 +32,24 @@ Rules, fixed before the results (LPIPS against the full-precision output):
   vae8    passed if vae-w8a8 (or vae-w8a8-srot) is at most VAE_MAX_RISE above vae-none; the decoder alone, if its
           best quantization (plain scaling, rot or srot) is.
 
-Usage (from the repository root; on the cluster: TEST=ideas sbatch cluster/binary_act_quant.sh):
-  python binary_ideas_quant.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_ideas/mix_hr
-  python binary_ideas_quant.py --tests vae8 --run ... --out preset/train_output/binary_ideas/mix_hr_vae
+Usage (from the repository root; on the cluster: TEST=ideas sbatch cluster/binary/quick_tests.sh):
+  python binary/quick_tests/ideas.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_ideas/mix_hr
+  python binary/quick_tests/ideas.py --tests vae8 --run ... --out preset/train_output/binary_ideas/mix_hr_vae
 """
 
 import json
+import sys
 import time
 from pathlib import Path
 
 import torch
 import torch.nn as nn
 
-from binary_act_quant import Bench, Observer, best_range, is_conv, parse_args
-from binary_hr_quant import FP, STRENGTHS, InputRanges, channel_scale, choose, unet_megabytes
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the repository root, for segesr and train
 from segesr.binary import alpha_of, build_freqortho, binarizable, lora_parameters, signs
-from segesr.lowbit import along_inputs, fake_quant, load_lowbit, quant_weight, rotate, rotation
+from segesr.lowbit import load_lowbit, quant_weight, rotate, rotation
+from segesr.quant_calib import (FP, STRENGTHS, VAE_SKIP, Bench, InputRanges, Observer, RotQuantizer, best_range,
+                                choose, full_range, is_conv, parse_args, plan, unet_megabytes)
 
 FREE_RISE = 0.02
 VAE_MAX_RISE = 0.01
@@ -55,50 +57,8 @@ SPARSE = [(0, 0), (0.5, 0), (2, 0), (0, 32), (0, 128), (0.5, 32), (2, 32), (2, 1
 ROT = {f"w{w}a{a}{k}{b}": (w, a, k.strip("-") or "smooth", b.strip("-") or "plain")
        for w, a, k, b in ((8, 8, "", ""), (8, 4, "", ""), (8, 4, "-rot", ""), (8, 4, "-srot", ""), (8, 4, "-srot", "-binrot"),
                           (4, 4, "", ""), (4, 4, "-rot", ""), (4, 4, "-srot", ""), (4, 4, "-srot", "-binrot"))}
-VAE_SKIP = ("encoder.conv_in", "decoder.conv_out", "quant_conv", "post_quant_conv")
 
 # ---------------------------------------------------------------- rotation
-
-class RotQuantizer:
-    """Forward pre-hook: x -> s * Q((x / s) R) R^T, what the layer sees when its weight holds s and R. R None: no
-    rotation (then it is ScaledQuantizer)."""
-
-    def __init__(self, conv, s, R, lo, hi, bits):
-        self.dim = 1 if conv else -1
-        self.s = s.reshape((1, -1, 1, 1) if conv else (-1,))
-        self.R, self.lo, self.hi, self.bits = R, lo, hi, bits
-
-    def __call__(self, module, inputs):
-        x, *rest = inputs
-        v = x.float() / self.s
-        v = v if self.R is None else rotate(v, self.R, self.dim)
-        v = fake_quant(v, self.lo, self.hi, self.bits)
-        v = v if self.R is None else rotate(v, self.R.T, self.dim)
-        return ((v * self.s).to(x.dtype), *rest)
-
-def energy(w):
-    return w.transpose(0, 1).flatten(1).square().sum(1)   # per input channel
-
-def plan(w, sample, w_bits, a_bits, R, strengths):
-    """Quantization of a kept layer: the strength with the smallest expected relative error of the output (errors of
-    different channels, and of weights and inputs, taken as independent, as in binary_hr_quant.choose), in the basis
-    that the integer kernel sees. Returns (noise, strength, effective weight, quantizer arguments)."""
-
-    span = torch.maximum(sample.amax(0), -sample.amin(0))
-    total, best = (sample.square().mean(0) * energy(w)).sum().clamp_min(1e-12), None
-    for strength in strengths:
-        s = channel_scale(span, strength)
-        v, ws = sample / s, w * along_inputs(s, w)
-        if R is not None:
-            v, ws = v @ R, rotate(ws, R, 1)
-        lo, hi, _ = best_range(v, v.amin(0).clamp_max(0), v.amax(0).clamp_min(0), a_bits, per_channel=False)
-        err = (fake_quant(v, lo, hi, a_bits) - v).square().mean(0)
-        wq = quant_weight(ws, w_bits)
-        noise = (((err * energy(wq)).sum() + (v.square().mean(0) * energy(wq - ws)).sum()) / total).item()
-        if best is None or noise < best[0]:
-            back = wq if R is None else rotate(wq, R.T, 1)
-            best = noise, strength, back / along_inputs(s, w), (s, R, lo, hi, a_bits)
-    return best
 
 # ---------------------------------------------------------------- sparse and low-rank branches
 
@@ -123,7 +83,7 @@ def sparse_lowrank(w, percent, rank):
     return approx.reshape(w.shape), size
 
 def unet_mb(unet, layers, binary, kept_bytes):
-    """Size of the UNet: fp16, the 1-bit layers as in binary_hr_quant.unet_megabytes, the kept ones in kept_bytes."""
+    """Size of the UNet: fp16, the 1-bit layers as in quant_calib.unet_megabytes, the kept ones in kept_bytes."""
 
     size = 2 * sum(p.numel() for p in unet.parameters())
     for n, m in layers.items():
@@ -229,35 +189,6 @@ def test_rot(bench, original, samples, step0):
              "binary_basis_usable": results["bin0-rot"]["lpips_fp"] <= results["bin0-plain"]["lpips_fp"] + FREE_RISE}
     return results, rules
 
-class RangeObserver:
-    """Forward pre-hook: smallest and largest value of (x / s) R over the calls."""
-
-    def __init__(self, conv, s, R):
-        self.dim, self.s, self.R, self.lo, self.hi = 1 if conv else -1, s.reshape((1, -1, 1, 1) if conv else (-1,)), R, None, None
-
-    def __call__(self, module, inputs):
-        v = rotate(inputs[0].detach().float() / self.s, self.R, self.dim)
-        lo, hi = v.amin().clamp_max(0), v.amax().clamp_min(0)
-        self.lo = lo if self.lo is None else torch.minimum(self.lo, lo)
-        self.hi = hi if self.hi is None else torch.maximum(self.hi, hi)
-
-def full_range(bench, layers, plans, samples, mode):
-    """The ranges of plan() come from the sampled positions only, which miss the extremes of the 512 x 512 inputs of the
-    decoder: the rotated inputs are observed again on the calibration images (the layers with their fp16 weights and
-    no quantization, as in the first pass) and the range is searched up to their full extent."""
-
-    observers = {n: RangeObserver(is_conv(m), plans[n, mode][1][0], plans[n, mode][1][1]) for n, m in layers.items()}
-    hooks = [m.register_forward_pre_hook(observers[n]) for n, m in layers.items()]
-    for lq, _ in bench.batches(bench.calib, size=1):
-        bench.outputs(lq)
-    for h in hooks:
-        h.remove()
-    for n, o in observers.items():
-        w_eff, (s, R, _, _, bits) = plans[n, mode]
-        v = (samples[n].cuda() / s) @ R
-        lo, hi, _ = best_range(v, o.lo, o.hi, bits, per_channel=False)
-        plans[n, mode] = w_eff, (s, R, lo, hi, bits)
-
 @torch.no_grad()
 def test_vae8(bench, original, lowbit_path):
     unet, vae, results = bench.model.unet, bench.model.vae, {}
@@ -337,7 +268,7 @@ def main(argv=None):
     run = Path(args.run)
     lowbit_path = run.parent.parent / "binary_lowbit" / run.name / "binary_w8a8.pt"
     if not lowbit_path.exists():
-        raise SystemExit(f"{lowbit_path} not found: run binary_lowbit.py first")
+        raise SystemExit(f"{lowbit_path} not found: run binary/make_lowbit.py first")
     bench = Bench(args)
     original = {n: m.weight.detach().clone() for n, m in bench.layers.items() if n not in bench.binary}
     if not original:

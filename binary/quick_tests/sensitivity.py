@@ -29,25 +29,27 @@ at least one of the two partitions. Otherwise the damage is spread over the UNet
 rule does not close the direction: the binary model is trained and evaluated anyway (train.py); the test says which
 groups to keep in full precision.
 
-Usage (from the repository root; on the cluster: cluster/binary_sensitivity.sh, one job per configuration):
-    python binary_sensitivity.py run --config up1 --out preset/train_output/binary_sens        (one-step environment)
-    python binary_sensitivity.py noref --out preset/train_output/binary_sens --config up1      (SegESR environment)
-    python binary_sensitivity.py report --out preset/train_output/binary_sens
+Usage (from the repository root; on the cluster: cluster/binary/sensitivity.sh, one job per configuration):
+    python binary/quick_tests/sensitivity.py run --config up1 --out preset/train_output/binary_sens        (one-step environment)
+    python binary/quick_tests/sensitivity.py noref --out preset/train_output/binary_sens --config up1      (SegESR environment)
+    python binary/quick_tests/sensitivity.py report --out preset/train_output/binary_sens
 """
 
 import argparse
 import json
 import random
+import sys
 import time
 from pathlib import Path
 
 import torch
 import torch.nn.functional as F
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the repository root, for segesr and train
 from segesr.binary import (POSITION, TYPE, Switch, binarize_layers, build_freqortho, clear_gate_records,
                            group_sizes, selector)
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[2]
 CONFIGS = ["fp"] + POSITION + TYPE + ["all"]
 DATASETS = ["RealSR", "DRealSR"]
 DAMAGE_SHARE, PARAM_SHARE = 0.5, 0.2

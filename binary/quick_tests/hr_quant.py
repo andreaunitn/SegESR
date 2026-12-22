@@ -4,7 +4,7 @@ Low-bit weights and activations in the blocks that a mixed-precision run keeps i
 
 Question: mix_hr has 1-bit weights except in its high-resolution blocks (down0, down1, up2, up3), which hold most of its
 size and of its full-precision operations. How far can those blocks go down, to 8 or 4 bits, before training is needed?
-binary_act_quant.py showed that their inputs do not stand 4 bits with one range per layer, because of a few channels
+binary/quick_tests/act_quant.py showed that their inputs do not stand 4 bits with one range per layer, because of a few channels
 with large values.
 
 Here the kept layers have real weights, so the scale of each input channel can be moved into them (as in SmoothQuant):
@@ -12,7 +12,7 @@ W x = (W s)(x / s), with s = span^strength, span the calibrated largest value of
 one range per layer and W s with one symmetric scale per output channel, which is what an integer kernel computes. The
 strength (0: no scaling) is chosen per layer, as the one with the smallest expected error of the output on the
 calibration images; "plain" configurations force 0. The 1-bit layers cannot do this (their weights are +-1) and keep one
-range per layer. Quantization is simulated. Not quantized, as in binary_act_quant.py: conv_in, conv_out, time
+range per layer. Quantization is simulated. Not quantized, as in binary/quick_tests/act_quant.py: conv_in, conv_out, time
 embedding, LoRAs, biases, products between activations in the attention.
 
 Configurations:
@@ -25,71 +25,23 @@ Rules, fixed before the results, on LPIPS against the full-precision output, for
   trainable: at most the value the run had at step 0 (a loss of that size was recovered by its training).
 Otherwise the configuration is dropped.
 
-Usage (from the repository root; on the cluster: TEST=hr sbatch cluster/binary_act_quant.sh):
-  python binary_hr_quant.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_hr/mix_hr
+Usage (from the repository root; on the cluster: TEST=hr sbatch cluster/binary/quick_tests.sh):
+  python binary/quick_tests/hr_quant.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_hr/mix_hr
 """
 
 import json
+import sys
 import time
+from pathlib import Path
 
 import torch
 
-from binary_act_quant import Bench, Quantizer, best_range, is_conv, parse_args
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))   # the repository root, for segesr and train
 from segesr.binary import TYPE, position_group, type_group
-from segesr.lowbit import along_inputs, fake_quant, quant_weight
+from segesr.quant_calib import (FP, STRENGTHS, Bench, InputRanges, Quantizer, ScaledQuantizer, best_range, choose,
+                                is_conv, parse_args, unet_megabytes)
 
 FREE_RISE = 0.02
-STRENGTHS = (0.0, 0.25, 0.5, 0.75, 1.0)
-FP = 16
-
-def channel_scale(span, strength):
-    """One factor per input channel; dead channels follow the smallest allowed span."""
-
-    return span.clamp_min(max(span.max().item(), 1e-12) * 1e-4) ** strength
-
-class ScaledQuantizer:
-    """Forward pre-hook: x / s quantized with one range, then times s (the s that an integer kernel has in its weights)."""
-
-    def __init__(self, conv, scale, lo, hi, bits):
-        self.scale, self.inner = scale.reshape((1, -1, 1, 1) if conv else (-1,)), Quantizer(conv, lo, hi, bits)
-
-    def __call__(self, module, inputs):
-        x, *rest = inputs
-        return ((self.inner(module, (x.float() / self.scale,))[0] * self.scale).to(x.dtype), *rest)
-
-class InputRanges:
-    """Calibration of the inputs of one layer at a number of bits: for each strength, the range and the error left in
-    each channel."""
-
-    def __init__(self, sample, lo, hi, bits, strengths=STRENGTHS):
-        self.bits, self.power, self.options = bits, sample.square().mean(0), {}
-        span = torch.maximum(hi, -lo)
-        for strength in strengths:
-            s = channel_scale(span, strength)
-            if bits == FP:
-                self.options[strength] = s, None, None, torch.zeros_like(s)
-                continue
-            lo_s, hi_s, _ = best_range(sample / s, lo / s, hi / s, bits, per_channel=False)
-            err = (fake_quant(sample / s, lo_s, hi_s, bits) - sample / s).square().mean(0) * s.square()
-            self.options[strength] = s, lo_s, hi_s, err
-
-def choose(w, ranges, w_bits, strengths=STRENGTHS):
-    """(expected relative error of the output, strength, quantized weight). Errors of different input channels, and
-    those of weights and inputs, are taken as independent: the noise of the inputs times the weights, plus the inputs
-    times the noise of the weights."""
-
-    def energy(v):
-        return v.transpose(0, 1).flatten(1).square().sum(1)   # per input channel
-
-    total, best = (ranges.power * energy(w)).sum().clamp_min(1e-12), None
-    for strength in strengths:
-        s, _, _, err = ranges.options[strength]
-        s = along_inputs(s, w)
-        wq = w if w_bits == FP else quant_weight(w * s, w_bits) / s
-        noise = ((err * energy(wq)).sum() + (ranges.power * energy(wq - w)).sum()) / total
-        if best is None or noise < best[0]:
-            best = noise.item(), strength, wq
-    return best
 
 # ---------------------------------------------------------------- configurations
 
@@ -104,18 +56,6 @@ def configurations():
 
 def in_group(name, group):
     return group is None or group in (position_group(name), type_group(name))
-
-def unet_megabytes(unet, layers, binary, chosen, w_bits, act_bits):
-    """Weights of the UNet as stored: 1 bit or w_bits for the quantized ones, with the fp16 scales of their output (and,
-    when the inputs are quantized, input) channels; the rest in fp16."""
-
-    size = 2 * sum(p.numel() for p in unet.parameters())
-    for n, m in layers.items():
-        bits = 1 if n in binary else w_bits if n in chosen else FP
-        if bits < FP:
-            size += m.weight.numel() * (bits / 8 - 2) + 2 * m.weight.shape[0]
-            size += 2 * m.weight.shape[1] if n in chosen and act_bits < FP else 0
-    return size / 1e6
 
 def verdict(results, base, zero_shot):
     out = {}

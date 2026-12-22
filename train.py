@@ -13,7 +13,7 @@ of inference.
 channel) and the LoRA weights are trained; the teacher is then a separate full-precision copy of FreqOrtho-SR (the
 LoRAs of the student change).
 
---lowbit <checkpoint of binary_lowbit.py> (roadmap: binary-lowbit): the whole UNet at low bits, starting from a finished
+--lowbit <checkpoint of binary/make_lowbit.py> (roadmap: binary-lowbit): the whole UNet at low bits, starting from a finished
 run: 1-bit weights where that run has them, 8- or 4-bit weights in the layers it kept in full precision, inputs at 8 or 4
 bits (segesr/lowbit.py; bits and layers are those of the checkpoint). All the weights, the weight steps and the input
 ranges are trained; the 1-bit layers start from the shadow weights in the state.pt of that run. A rotation of the inputs
@@ -68,7 +68,7 @@ def parse_args(argv=None):
                    help="Groups of layers kept in full precision (position: down0..down3, mid, up0..up3; type: res, "
                         "attn1, attn2, ff).")
     p.add_argument("--lowbit", default=None,
-                   help="Low-bit checkpoint of binary_lowbit.py to start from; its layers replace --keep_fp.")
+                   help="Low-bit checkpoint of binary/make_lowbit.py to start from; its layers replace --keep_fp.")
     p.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
     p.add_argument("--init_weights", default="preset/models/freqortho/freqortho_sr.pkl")
     p.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")

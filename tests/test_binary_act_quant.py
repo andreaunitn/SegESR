@@ -1,7 +1,8 @@
 import torch
 import torch.nn as nn
 
-import binary_act_quant as aq
+from binary.quick_tests import act_quant as aq
+from segesr import quant_calib as qc
 from segesr.lowbit import fake_quant
 
 
@@ -19,8 +20,8 @@ def test_best_range_clips_outliers_and_channels_help():
     x = torch.randn(4096, 8)
     x[:, 0] *= 50   # one channel with large values
     lo, hi = x.amin(0).clamp_max(0), x.amax(0).clamp_min(0)
-    t = aq.best_range(x, lo, hi, 4, per_channel=False)
-    c = aq.best_range(x, lo, hi, 4, per_channel=True)
+    t = qc.best_range(x, lo, hi, 4, per_channel=False)
+    c = qc.best_range(x, lo, hi, 4, per_channel=True)
     assert t[0].dim() == 0 and c[0].shape == (8,)
     full = (fake_quant(x, lo.min(), hi.max(), 4) - x).square().mean()
     assert t[2] <= full
@@ -30,7 +31,7 @@ def test_best_range_clips_outliers_and_channels_help():
 def test_best_range_constant_and_one_sided_channels():
     x = torch.stack([torch.full((64,), 2.0), torch.full((64,), -2.0), torch.zeros(64)], 1)
     lo, hi = x.amin(0).clamp_max(0), x.amax(0).clamp_min(0)
-    r = aq.best_range(x, lo, hi, 4, per_channel=True)
+    r = qc.best_range(x, lo, hi, 4, per_channel=True)
     assert torch.allclose(fake_quant(x, r[0], r[1], 4), x, atol=1e-5)
 
 
@@ -38,7 +39,7 @@ def test_observer_then_quantizer_on_conv_and_linear():
     torch.manual_seed(0)
     for layer, x in ((nn.Conv2d(6, 4, 3, padding=1), torch.randn(2, 6, 16, 16)), (nn.Linear(6, 4), torch.randn(2, 50, 6))):
         ref = layer(x)
-        obs = aq.Observer(aq.is_conv(layer), 10000)
+        obs = qc.Observer(qc.is_conv(layer), 10000)
         h = layer.register_forward_pre_hook(obs)
         layer(x)
         h.remove()
@@ -47,8 +48,8 @@ def test_observer_then_quantizer_on_conv_and_linear():
         errors = {}
         for bits in (8, 4):
             for per_channel in (False, True):
-                lo, hi, _ = aq.best_range(sample, obs.lo, obs.hi, bits, per_channel)
-                h = layer.register_forward_pre_hook(aq.Quantizer(aq.is_conv(layer), lo, hi, bits))
+                lo, hi, _ = qc.best_range(sample, obs.lo, obs.hi, bits, per_channel)
+                h = layer.register_forward_pre_hook(qc.Quantizer(qc.is_conv(layer), lo, hi, bits))
                 errors[bits, per_channel] = (layer(x) - ref).square().mean()
                 h.remove()
         assert 0 < errors[8, False] < errors[4, False] and errors[8, True] < errors[4, True]

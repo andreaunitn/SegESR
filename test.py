@@ -40,7 +40,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--input_image", "-i", required=True, help="An LR image or a folder of PNG LR images.")
     parser.add_argument("--output_dir", "-o", required=True)
-    parser.add_argument("--checkpoint", required=True, help="binary_<step>.pt of train.py, or binary_<config>.pt of binary_lowbit.py.")
+    parser.add_argument("--checkpoint", required=True, help="binary_<step>.pt of train.py, or binary_<config>.pt of binary/make_lowbit.py.")
     parser.add_argument("--pretrained_model_path", default="preset/models/stable-diffusion-2-1-base")
     parser.add_argument("--pretrained_path", default="preset/models/freqortho/freqortho_sr.pkl")
     parser.add_argument("--process_size", type=int, default=512)

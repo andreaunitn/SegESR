@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 
-import binary_sensitivity as bs
+from binary.quick_tests import sensitivity as bs
 from segesr import binary as sb
 
 

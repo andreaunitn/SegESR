@@ -8,7 +8,7 @@
 #SBATCH --time=02:00:00
 #SBATCH --output=slurm_logs/%x_%j.log
 #
-# Low-bit checkpoints of a trained binary FreqOrtho-SR, without training (binary_lowbit.py), their size and operations
+# Low-bit checkpoints of a trained binary FreqOrtho-SR, without training (binary/make_lowbit.py), their size and operations
 # (data_tools/efficiency.py) and, on request, the jobs that use them.
 # Settings (environment variables):
 #   RUN    the run of train.py (default mix_hr)
@@ -21,8 +21,8 @@
 # Results in <OUT>/.
 #
 # Usage (from the repository root):
-#   EVAL=w8a8 TRAIN=w4a8 sbatch --comment="code:<rev> run:lowbit_mix_hr" cluster/binary_lowbit.sh
-#   CONFIGS=w4a4r OUT=preset/train_output/binary_lowbit/mix_hr_rot sbatch --comment="code:<rev> run:lowbit_mix_hr_rot" cluster/binary_lowbit.sh
+#   EVAL=w8a8 TRAIN=w4a8 sbatch --comment="code:<rev> run:lowbit_mix_hr" cluster/binary/make_lowbit.sh
+#   CONFIGS=w4a4r OUT=preset/train_output/binary_lowbit/mix_hr_rot sbatch --comment="code:<rev> run:lowbit_mix_hr_rot" cluster/binary/make_lowbit.sh
 
 set -euo pipefail
 
@@ -43,7 +43,7 @@ for config in "${evals[@]}" ${TRAIN:-}; do
     [[ " ${configs[*]} " == *" $config "* ]] || { echo "$config is not among CONFIGS ($CONFIGS)" >&2; exit 1; }
 done
 
-in_onestep python binary_lowbit.py --configs "$CONFIGS" --run "preset/train_output/binary/$RUN" --out "$OUT"
+in_onestep python binary/make_lowbit.py --configs "$CONFIGS" --run "preset/train_output/binary/$RUN" --out "$OUT"
 sizes=()
 for config in "${configs[@]}"; do sizes+=("binary_${RUN}_$config:$OUT/binary_$config.pt"); done
 in_onestep python data_tools/efficiency.py "${sizes[@]}"

@@ -2,7 +2,7 @@
 Low-bit checkpoints of a mixed-precision run, without training (roadmap: binary-lowbit).
 
 The run (mix_hr) has 1-bit weights except in the blocks it keeps in fp16. This script fixes the quantization of those
-blocks and of the inputs of every layer as binary_hr_quant.py did in its test, writes it in the format of
+blocks and of the inputs of every layer as binary/quick_tests/hr_quant.py did in its test, writes it in the format of
 segesr/lowbit.py and scores the written file on the validation images. The files are read by test.py (benchmarks) and
 by train.py --lowbit (training).
 
@@ -11,27 +11,28 @@ Configurations (weights of the kept blocks, their inputs, inputs of the 1-bit la
   w4a8     4, 8, 8 bits, cross-attention of the kept blocks at 8 bits (the most fragile group at 4): needs training
   w4a8b4   the same, with the inputs of the 1-bit layers at 4 bits
   w4a4r    4, 4, 4 bits, the kept blocks with scaling and rotation of their inputs, chosen per layer as in the rot test
-           of binary_ideas_quant.py (whose ranges, from the sampled inputs, it also uses: it reproduces w4a4-srot), the
+           of binary/quick_tests/ideas.py (whose ranges, from the sampled inputs, it also uses: it reproduces w4a4-srot), the
            1-bit layers without rotation (roadmap: binary-rot-a4); and the VAE encoder at 8 bits (weights and inputs,
            with scaling, as in the vae8 test; roadmap: binary-vae8), fixed
 
-Usage (from the repository root; on the cluster: cluster/binary_lowbit.sh):
-  python binary_lowbit.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_lowbit/mix_hr
-  python binary_lowbit.py --configs w4a4r --run preset/train_output/binary/mix_hr --out preset/train_output/binary_lowbit/mix_hr_rot
+Usage (from the repository root; on the cluster: cluster/binary/make_lowbit.sh):
+  python binary/make_lowbit.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_lowbit/mix_hr
+  python binary/make_lowbit.py --configs w4a4r --run preset/train_output/binary/mix_hr --out preset/train_output/binary_lowbit/mix_hr_rot
 (--configs: the default writes w8a8, w4a8 and w4a8b4; another --out keeps the files already written.)
 Outputs: <out>/binary_<configuration>.pt and <out>/results.json.
 """
 
 import json
+import sys
 from pathlib import Path
 
 import torch
 
-from binary_act_quant import Bench, Observer, best_range, is_conv, parse_args
-from binary_hr_quant import STRENGTHS, InputRanges, choose
-from binary_ideas_quant import VAE_SKIP, plan
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # the repository root, for segesr and train
 from segesr.binary import type_group
 from segesr.lowbit import along_inputs, load_lowbit, pack_input, pack_weight, rotate, rotation, weight_step
+from segesr.quant_calib import (STRENGTHS, VAE_SKIP, Bench, InputRanges, Observer, best_range, choose, is_conv,
+                                parse_args, plan)
 
 CONFIGS = {"w8a8": (8, 8, 8, ()), "w4a8": (4, 8, 8, ("attn2",)), "w4a8b4": (4, 8, 4, ("attn2",))}
 ROTATED = {"w4a4r": (4, 4, ("encoder.",))}   # weight bits, input bits, parts of the VAE at 8 bits
@@ -39,7 +40,7 @@ ROTATION_SEED = 0
 
 def vae_quantization(bench, parts):
     """`vae` entry of a checkpoint: the VAE layers in `parts` at 8 bits (weights and inputs, scaling chosen per layer
-    as in binary_hr_quant.py), calibrated on the calibration images."""
+    as in binary/quick_tests/hr_quant.py), calibrated on the calibration images."""
 
     vae = bench.model.vae
     layers = {n: m for n, m in vae.named_modules() if isinstance(m, (torch.nn.Linear, torch.nn.Conv2d))

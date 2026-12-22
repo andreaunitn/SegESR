@@ -3,6 +3,7 @@ import copy
 import pytest
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 from segesr import binary as sb
 from segesr import lowbit as lb
@@ -155,3 +156,71 @@ def test_shadow_weights_must_match_the_signs(tmp_path):
         torch.save({"step": step, "shadow": shadows}, tmp_path / "state.pt")
         with pytest.raises(SystemExit):
             lb.load_shadows(net, ckpt, tmp_path / "state.pt")
+
+
+# ---------------------------------------------------------------- rotation of the inputs (roadmap: binary-rot-a4)
+
+@pytest.mark.parametrize("channels", [64, 320, 640, 960, 1024, 1920])
+def test_rotation_is_orthogonal_and_reproducible(channels):
+    R = lb.rotation(channels, 0)
+    assert torch.allclose(R @ R.T, torch.eye(channels), atol=1e-5)
+    assert torch.equal(R, lb.rotation(channels, 0)) and not torch.equal(R, lb.rotation(channels, 1))
+
+
+def rotated_entries(m, x, bits=4):
+    """inputs and weights entries of a layer with scaling and rotation, from a few inputs."""
+    from segesr.quant_calib import STRENGTHS, plan
+    conv = isinstance(m, nn.Conv2d)
+    sample = (x.movedim(1, -1) if conv else x).reshape(-1, x.shape[1] if conv else x.shape[-1])
+    w, R = m.weight.detach().float(), lb.rotation(sample.shape[1], 0)
+    _, _, w_eff, (s, _, lo, hi, _) = plan(w, sample, bits, bits, R, STRENGTHS)
+    step = lb.weight_step(lb.rotate(w * lb.along_inputs(s, w), R, 1), bits)
+    return lb.pack_input(lo, hi, bits, s, 0), lb.pack_weight(w, s, step, bits, R), w_eff
+
+
+@pytest.mark.parametrize("conv", [True, False])
+def test_rotated_layer_training_form_matches_inference_form(conv):
+    torch.manual_seed(0)
+    m = nn.Conv2d(64, 16, 3, padding=1) if conv else nn.Linear(64, 16)
+    x = torch.randn(2, 64, 6, 6) if conv else torch.randn(3, 5, 64)
+    (x[:, :2] if conv else x[..., :2]).mul_(30)   # a few channels with large values
+    inputs, weights, w_eff = rotated_entries(m, x)
+    w0 = m.weight.detach().clone()
+    holder = nn.Module()
+    holder.m = m
+    hooks = lb.load_lowbit(holder, {"inputs": {"m": inputs}, "weights": {"m": weights}})
+    assert torch.allclose(m.weight, w_eff, atol=1e-5)   # the stored codes give the weight the plan simulated
+    y_inference = m(x).detach()
+    for h in hooks:
+        h.remove()
+    m.weight.data.copy_(w0)
+    low = lb.LowBit(m, inputs, weights)
+    forward = (lambda a, w: F.conv2d(a, w, m.bias, padding=1)) if conv else (lambda a, w: F.linear(a, w, m.bias))
+    m.weight.requires_grad_(True)
+    y_training = forward(low.input(x), low.weight(m.weight))
+    assert torch.allclose(y_training, y_inference, atol=1e-4)
+    y_training.square().mean().backward()
+    for g in (m.weight.grad, low.p_lo.grad, low.p_hi.grad, low.p_step.grad):
+        assert g is not None and torch.isfinite(g).all() and g.abs().sum() > 0
+    m.low = low
+    packed = lb.pack_lowbit(holder, {"run": "r", "step": 0})
+    assert packed["inputs"]["m"]["rotation"] == 0 and torch.equal(packed["weights"]["m"]["codes"], weights["codes"])
+
+
+def test_rotation_lowers_4bit_error_with_large_channels():
+    from segesr.quant_calib import plan
+    torch.manual_seed(0)
+    w, x = torch.randn(32, 256), torch.randn(500, 256)
+    x[:, :3] *= 50
+    plain = plan(w, x, 8, 4, None, (0.0,))[0]
+    rotated = plan(w, x, 8, 4, lb.rotation(256, 0), (0.0,))[0]
+    assert rotated < 0.3 * plain
+
+
+def test_entries_without_rotation_are_unchanged():
+    m, x = nn.Linear(16, 4), torch.randn(3, 16)
+    entry = lb.pack_input(torch.tensor(-2.0), torch.tensor(2.0), 4)
+    assert "rotation" not in entry and lb.rotation_of(entry, 16) is None
+    s = lb.input_scale(entry, m)
+    assert torch.equal(lb.quant_input(x, s, None, entry["lo"], entry["hi"], 4),
+                       lb.QuantInput.apply(x, s, entry["lo"], entry["hi"], 4))

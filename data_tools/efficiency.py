@@ -14,7 +14,7 @@ The binarization is simulated in this code (fp16 matmuls), so these are theoreti
   python data_tools/efficiency.py freqortho:fp binary_w1:all binary_mix_hr:down0,down1,up2,up3
 
 model:fp = nothing binarized, model:all = every binarizable layer, model:<groups> = all but those groups kept fp,
-model:<checkpoint>.pt = the layers and bits of a checkpoint of binary_lowbit.py or train.py; with 8- or 4-bit weights the
+model:<checkpoint>.pt = the layers and bits of a checkpoint of binary/make_lowbit.py or train.py; with 8- or 4-bit weights the
 fp16 scales are one per output and one per input channel, and gmac_fp leaves out all the layers with low-bit weights.
 Runs on CPU (random weights: only the shapes count).
 """
