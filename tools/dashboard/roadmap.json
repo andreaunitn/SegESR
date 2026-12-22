@@ -6825,8 +6825,8 @@
      {
       "id": "binary-compare",
       "title": "Confronto con QArtSR e gli altri metodi compressi",
-      "status": "planned",
-      "summary": "Da fare (priorità più alta dopo il training a 202 MB): confronto con i metodi concorrenti, a parità di memoria. QArtSR non si può testare: al 20 dicembre codice e pesi non sono pubblici. Si può testare PassionSR (8 e 6 bit), dello stesso gruppo; per QArtSR restano i numeri dell'articolo, oppure va riprodotto.",
+      "status": "running",
+      "summary": "PassionSR in corso (job del 22 dic): RealSR e DRealSR conclusi, DIV2K in corso. QArtSR non si può testare: al 20 dicembre codice e pesi non sono pubblici, restano i numeri dell'articolo. A 8 bit il nostro W8A8 (UNet 264 MB) batte PassionSR U_W8A8 (UNet circa 870 MB, stima) su quasi tutte le metriche; a 6 bit PassionSR crolla (FID 190).",
       "detail": [
        "Concorrente principale: QArtSR (4 e 2 bit, one-step su SD, parte da OSEDiff). Poi PassionSR (8 e 6 bit) e, a pari memoria, i modelli potati AdcSR e TinySR.",
        "Protocollo: stessi dataset (RealSR, DRealSR, DIV2K), stesso codice per le metriche, stesso conteggio della memoria della UNet (data_tools/efficiency.py).",
@@ -6835,7 +6835,14 @@
        "Verifica del 20 dicembre, PassionSR: codice pubblico (github.com/libozhu03/PassionSR) e cartelle dei pesi su Google Drive per 8 e 6 bit, sulla sola UNet o su UNet e VAE. Non ancora scaricati né provati; una segnalazione aperta riporta immagini di solo rumore.",
        "Da testare: PassionSR a 8 e 6 bit su RealSR, DRealSR e DIV2K con il nostro protocollo. Il suo punto di partenza, OSEDiff, è già misurato da noi (results_osediff.json).",
        "Numeri dell'articolo di QArtSR su RealSR (LPIPS / DISTS / MUSIQ): OSEDiff 0,303 / 0,181 / 67,4; 4 bit 0,376 / 0,222 / 64,9; 2 bit 0,583 / 0,298 / 41,0, anche con attivazioni a 4 e 2 bit. Da noi, rispetto a FreqOrtho (0,255 / 0,196 / 69,0): 264 MB 0,259 / 0,206 / 67,6; 202 MB a 10 000 passi 0,274 / 0,222 / 66,8, con attivazioni a 8 bit.",
-       "Memoria della sola UNet, stima nostra per QArtSR: circa 430 MB a 4 bit e 215 MB a 2 bit. Confronto solo indicativo: modello di partenza, bit delle attivazioni e protocollo sono diversi (su DIV2K il loro OSEDiff ha PSNR 24,95, il nostro 23,76)."
+       "Memoria della sola UNet, stima nostra per QArtSR: circa 430 MB a 4 bit e 215 MB a 2 bit. Confronto solo indicativo: modello di partenza, bit delle attivazioni e protocollo sono diversi (su DIV2K il loro OSEDiff ha PSNR 24,95, il nostro 23,76).",
+       "PassionSR, setup del 22 dic: cluster/setup_passionsr.sh (codice a commit fisso, pacchetti in preset/external/passionsr_deps, pesi in preset/models/passionsr), inferenza con data_tools/passionsr_test.py. SD 2.1 in formato LDM non è più su Hugging Face: lo ricaviamo dai nostri pesi diffusers con lo script ufficiale di conversione (differenze ≤ 1e-5, normalizzazioni del checkpoint identiche alle nostre).",
+       "Differenze di ambiente gestite nello script: xformers (calcolato con torch, matematica identica: la quantizzazione dell'attenzione dipende da quella classe), peft modificato dagli autori per unire le LoRA (merge rifatto a mano), torch 2.6, moduli della sola calibrazione sostituiti da moduli vuoti. Parametri di quantizzazione caricati completi in tutte e 4 le configurazioni.",
+       "Controllo della catena: passionsr_fp ≈ nostro OSEDiff (RealSR PSNR 25,28 contro 25,17, LPIPS 0,288 contro 0,292, MUSIQ 68,8 contro 69,1; FID 134 contro 124).",
+       "RealSR (PSNR / LPIPS / DISTS / FID / MUSIQ / MANIQA): PassionSR U_W8A8 25,46 / 0,286 / 0,210 / 143 / 66,0 / 0,428; UV_W8A8 25,50 / 0,296 / 0,215 / 137 / 65,7 / 0,422; U_W6A6 24,23 / 0,308 / 0,250 / 189 / 55,0 / 0,307; UV_W6A6 24,89 / 0,361 / 0,274 / 190 / 49,1 / 0,255. Nostro W8A8: 26,66 / 0,259 / 0,206 / 127 / 67,6 / 0,428.",
+       "DRealSR: il nostro W8A8 batte PassionSR U_W8A8 su tutto tranne la SSIM (LPIPS 0,282 contro 0,297, FID 141 contro 144, MANIQA 0,437 contro 0,420).",
+       "Perdita rispetto al proprio modello a precisione piena (RealSR): PassionSR W8A8 FID +9, MUSIQ −2,8, MANIQA −0,035; noi FID +16, MUSIQ −1,4, MANIQA −0,025. Simili, ma con compressione molto maggiore. Modelli di partenza diversi: per chiudere il punto serve binary-osediff.",
+       "I tempi per immagine di PassionSR non contano: la quantizzazione è simulata, come nel codice ufficiale."
       ],
       "params": [
        [
@@ -6849,8 +6856,169 @@
        [
         "bit_qartsr",
         "4 e 2"
+       ],
+       [
+        "bit_passionsr",
+        "8 e 6"
+       ],
+       [
+        "config_passionsr",
+        "5"
        ]
+      ],
+      "models": [
+       "osediff",
+       "passionsr_fp",
+       "passionsr_u_w8a8",
+       "passionsr_u_w6a6",
+       "passionsr_uv_w8a8",
+       "passionsr_uv_w6a6",
+       "binary_mix_hr_w8a8"
       ]
+     },
+     {
+      "id": "binary-osediff",
+      "title": "Il nostro metodo su OSEDiff (confronto alla pari)",
+      "status": "planned",
+      "summary": "Da fare (deciso il 22 dic): stessa ricetta del W8A8 (pesi a 1 bit, blocchi ad alta risoluzione a 8 bit, attivazioni a 8 bit) applicata a OSEDiff invece che a FreqOrtho. Toglie l'obiezione principale di un revisore: oggi battiamo PassionSR, che parte da OSEDiff, ma partiamo da un modello migliore.",
+      "detail": [
+       "Motivo: PassionSR e QArtSR quantizzano OSEDiff; noi FreqOrtho, che a precisione piena è già migliore (RealSR FID 111 contro 124). Con la stessa base il confronto è diretto.",
+       "Cosa serve: OSEDiff come insegnante e come punto di partenza (pesi in preset/archive/models/osediff, da rimettere in preset/models), poi lo stesso training del W8A8 e il benchmark su RealSR, DRealSR, DIV2K.",
+       "Criterio: il nostro OSEDiff compresso deve battere PassionSR U_W8A8 (stessa base) con una UNet molto più piccola. Se perde, il vantaggio di oggi veniva dalla base FreqOrtho.",
+       "Costo: un training e un benchmark, come i precedenti. Va adattato il codice di train.py al modello OSEDiff.",
+       "Da chiedere prima di partire."
+      ],
+      "params": [
+       [
+        "base",
+        "OSEDiff"
+       ],
+       [
+        "bit_pesi",
+        "1"
+       ],
+       [
+        "bit_pesi_alta_risoluzione",
+        "8"
+       ],
+       [
+        "bit_attivazioni",
+        "8"
+       ],
+       [
+        "memoria_unet_mb",
+        "264 (stima)"
+       ]
+      ],
+      "diagram": {
+       "alt": "OSEDiff con la UNet a pochi bit: pesi a 1 bit, blocchi ad alta risoluzione a 8 bit, attivazioni a 8 bit; MSE e LPIPS rispetto a OSEDiff FP",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90,
+         "s": "LoRA OSEDiff"
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet OSEDiff a pochi bit",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "pesi 1 e 8 bit, attivazioni 8"
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "mse",
+         "k": "op",
+         "t": "MSE",
+         "x": 410,
+         "y": 130,
+         "w": 68
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "OSEDiff FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "insegnante"
+        },
+        {
+         "id": "lpips",
+         "k": "op",
+         "t": "LPIPS",
+         "x": 720,
+         "y": 130,
+         "w": 110
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ],
+        [
+         "unet",
+         "mse",
+         "loss"
+        ],
+        [
+         "teach",
+         "mse",
+         "loss"
+        ],
+        [
+         "out",
+         "lpips",
+         "loss"
+        ],
+        [
+         "teach",
+         "lpips",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
      },
      {
       "id": "binary-auto",
