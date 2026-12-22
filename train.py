@@ -17,9 +17,10 @@ LoRAs of the student change).
 run: 1-bit weights where that run has them, 8- or 4-bit weights in the layers it kept in full precision, inputs at 8 or 4
 bits (segesr/lowbit.py; bits and layers are those of the checkpoint). All the weights, the weight steps and the input
 ranges are trained; the 1-bit layers start from the shadow weights in the state.pt of that run. A rotation of the inputs
-(checkpoint entry rotation) is kept as it is. The VAE quantization of the checkpoint (entry vae, fixed) is not applied in
-training, so that the validation compares with the full-precision model as in the other runs; it is copied into the
-saved checkpoints, for test.py.
+(checkpoint entry rotation) is kept as it is. The VAE quantization of the checkpoint (entry vae: fixed, not trained) is
+applied to the student only: the student encodes and decodes with the quantized VAE, the teacher with a full-precision
+copy, so the MSE compares the output latents z - pred of the two and the validation compares the whole student with
+the full-precision model; it is copied into the saved checkpoints, for test.py.
 
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
@@ -35,6 +36,7 @@ Usage (from the repository root, one-step environment, one GPU; on the cluster: 
 """
 
 import argparse
+import copy
 import json
 import math
 import os
@@ -50,7 +52,7 @@ from torchvision.transforms import functional as TF
 
 from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, checkpoint_modules, clear_gate_records,
                            decoder_blocks, group_sizes, lora_parameters, pack, selector)
-from segesr.lowbit import attach, load_shadows, pack_lowbit
+from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
@@ -145,13 +147,21 @@ def batches(dataset, args, start_step):
 
 # ---------------------------------------------------------------- model
 
+def vae_latents(vae, lq):
+    return vae.encode(lq).latent_dist.mode() * vae.config.scaling_factor
+
 def encode(model, lq, teacher=None):
     with torch.no_grad():
         features = model.extract_freq_features(lq)
         model.set_freq_features_for_lora(features)
         if teacher is not None:
             teacher.set_freq_features_for_lora(features)
-        return model.vae.encode(lq).latent_dist.mode() * model.vae.config.scaling_factor
+        return vae_latents(model.vae, lq)
+
+@torch.no_grad()
+def teacher_latents(z, lq, vae_fp=None):
+    """Latents of the teacher: those of the student, or of the full-precision VAE when the student VAE is quantized."""
+    return z if vae_fp is None else vae_latents(vae_fp, lq)
 
 def unet_pred(model, latents, prompt):
     return model.unet(latents, model.timesteps1, encoder_hidden_states=prompt.expand(len(latents), -1, -1)).sample
@@ -168,8 +178,9 @@ def teacher_pred(model, teacher, latents, prompt):
     finally:
         Switch.teacher = False
 
-def decode(model, z, pred):
-    return model.vae.decode((z - pred) / model.vae.config.scaling_factor).sample.clamp(-1, 1)
+def decode(model, z, pred, vae=None):
+    vae = vae or model.vae
+    return vae.decode((z - pred) / vae.config.scaling_factor).sample.clamp(-1, 1)
 
 def random_crop(size, *latents):
     """The same random size x size square of each latent; all of them when size is 0 or not smaller."""
@@ -179,18 +190,22 @@ def random_crop(size, *latents):
     i, j = torch.randint(h - size + 1, ()).item(), torch.randint(w - size + 1, ()).item()
     return tuple(t[..., i:i + size, j:j + size] for t in latents)
 
-def compute_losses(model, teacher, prompt, net_lpips, lq, args):
+def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None):
     with torch.autocast("cuda", dtype=torch.float16):
         z = encode(model, lq, teacher)
-        target = teacher_pred(model, teacher, z, prompt)
+        zt = teacher_latents(z, lq, vae_fp)
+        target = teacher_pred(model, teacher, zt, prompt)
         pred = unet_pred(model, z.requires_grad_(True), prompt)
-        mse = F.mse_loss(pred.float(), target.float())
+        if vae_fp is None:
+            mse = F.mse_loss(pred.float(), target.float())
+        else:   # different latents: compare the outputs z - pred
+            mse = F.mse_loss((z - pred).float(), (zt - target).float())
         total, parts = args.lambda_mse * mse, {"mse": mse.item()}
         if args.lambda_lpips > 0:
-            zc, pc, tc = random_crop(args.lpips_crop, z, pred, target)
+            zc, pc, ztc, tc = random_crop(args.lpips_crop, z, pred, zt, target)
             x = decode(model, zc, pc).float()
             with torch.no_grad():
-                ref = decode(model, zc, tc).float()
+                ref = decode(model, ztc, tc, vae_fp).float()
     if args.lambda_lpips > 0:
         with torch.autocast("cuda", enabled=False):
             lp = net_lpips(x, ref).mean()
@@ -202,7 +217,7 @@ def psnr(mse):
     return 10 * math.log10(4.0 / max(mse, 1e-12))   # images in [-1, 1]: peak-to-peak 2
 
 @torch.no_grad()
-def validate(model, teacher, prompt, net_lpips, val_set, batch=4):
+def validate(model, teacher, prompt, net_lpips, val_set, batch=4, vae_fp=None):
     model.unet.eval()
     sums = {"mse": 0.0, "lpips": 0.0, "mse_fp": 0.0, "lpips_fp": 0.0}
     for i in range(0, len(val_set), batch):
@@ -211,7 +226,8 @@ def validate(model, teacher, prompt, net_lpips, val_set, batch=4):
         gt = torch.stack([e["gt"] for e in items]).cuda()
         with torch.autocast("cuda", dtype=torch.float16):
             z = encode(model, lq, teacher)
-            ref = decode(model, z, teacher_pred(model, teacher, z, prompt)).float()
+            zt = teacher_latents(z, lq, vae_fp)
+            ref = decode(model, zt, teacher_pred(model, teacher, zt, prompt), vae_fp).float()
             x = decode(model, z, unet_pred(model, z, prompt)).float()
         n = len(items)
         sums["mse"] += F.mse_loss(x, gt).item() * n
@@ -294,13 +310,10 @@ def main(argv=None):
     model.text_encoder = None   # not needed any more: 1.3 GB
     torch.cuda.empty_cache()
     net_lpips = lpips.LPIPS(net="alex").cuda().eval()
-    if args.lambda_lpips > 0:
-        # the decoded image needs gradients for LPIPS: without recomputation the 512px decoder does not fit
-        checkpoint_modules(decoder_blocks(model.vae))
     net_lpips.requires_grad_(False)
     sizes = group_sizes(model.unet)
     calib = args.mode == "calib"
-    lowbit, source, ranges, vae = None, None, [], None
+    lowbit, source, ranges, vae, vae_fp = None, None, [], None, None
     if args.lowbit:
         lowbit = torch.load(args.lowbit, map_location="cpu", weights_only=True)
         source, vae = lowbit["source"], lowbit.get("vae")
@@ -309,8 +322,15 @@ def main(argv=None):
         names = [n for n in names if n in lowbit["layers"]]
         print(f"{args.lowbit}: {len(lowbit['weights'])} layers with 8- or 4-bit weights, {len(lowbit['inputs'])} with "
               f"quantized inputs", flush=True)
+        if vae:   # the teacher keeps a full-precision copy; copied before checkpoint_modules (it rebinds forward)
+            vae_fp = copy.deepcopy(model.vae).requires_grad_(False)
+            load_lowbit(model.vae, vae)
+            print(f"VAE of the student: {len(vae['weights'])} layers at 8 bits", flush=True)
     else:
         params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp), fixed_signs=calib)
+    if args.lambda_lpips > 0:
+        # the decoded image needs gradients for LPIPS: without recomputation the 512px decoder does not fit
+        checkpoint_modules(decoder_blocks(model.vae))
     n_bin = sum(model.unet.get_submodule(n).weight.numel() for n in names)
     teacher = None
     if calib:   # the LoRAs of the student change: the teacher is a frozen full-precision copy
@@ -341,7 +361,7 @@ def main(argv=None):
         if lowbit:
             n = load_shadows(model.unet, lowbit, Path(source["run"]) / "state.pt")
             print(f"Shadow weights of {n} 1-bit layers from {source['run']}, step {source['step']}", flush=True)
-        append_json(out / "val.jsonl", {"step": 0, **validate(model, teacher, prompt, net_lpips, val_set)})
+        append_json(out / "val.jsonl", {"step": 0, **validate(model, teacher, prompt, net_lpips, val_set, vae_fp=vae_fp)})
         save_checkpoint(out, model, names, 0, calib, source, vae)   # zero-shot binarization of FreqOrtho-SR
     data = batches(train_set, args, step)
 
@@ -358,7 +378,7 @@ def main(argv=None):
             group["lr"] = args.lr * min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else args.lr
         optimizer.zero_grad(set_to_none=True)
         for _ in range(args.grad_accum):
-            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args)
+            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp)
             scaler.scale(loss / args.grad_accum).backward()
             for k, v in parts.items():
                 sums[k] = sums.get(k, 0.0) + v / args.grad_accum
@@ -380,7 +400,7 @@ def main(argv=None):
             print(json.dumps(rec), flush=True)
             sums, n_sums, t_log = {}, 0, time.time()
         if step % args.val_every == 0 or step == args.max_steps:
-            append_json(out / "val.jsonl", {"step": step, **validate(model, teacher, prompt, net_lpips, val_set)})
+            append_json(out / "val.jsonl", {"step": step, **validate(model, teacher, prompt, net_lpips, val_set, vae_fp=vae_fp)})
             train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
             save_checkpoint(out, model, names, step, calib, source, vae)

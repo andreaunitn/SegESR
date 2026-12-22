@@ -12,7 +12,7 @@
 # (data_tools/efficiency.py) and, on request, the jobs that use them.
 # Settings (environment variables):
 #   RUN    the run of train.py (default mix_hr)
-#   CONFIGS  configurations to write (default "w8a8 w4a8 w4a8b4"; w4a4r: rotation for 4-bit inputs, VAE encoder at 8 bits)
+#   CONFIGS  configurations to write (default "w8a8 w4a8 w4a8b4"; w4a4r: rotation for 4-bit inputs, VAE at 8 bits)
 #   OUT    folder of the checkpoints (default preset/train_output/binary_lowbit/<RUN>; another one keeps those written)
 #   EVAL   configurations to evaluate with cluster/onestep_baselines.sh, e.g. "w8a8" (default: none);
 #          scored as binary_<RUN>_<configuration>

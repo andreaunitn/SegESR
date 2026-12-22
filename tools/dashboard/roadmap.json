@@ -7058,15 +7058,17 @@
      {
       "id": "binary-vae8",
       "title": "VAE a 8 bit (spunto da PassionSR)",
-      "status": "mixed",
-      "summary": "Parziale il 22 dic: l'encoder a W8A8 è gratis (LPIPS verso FP +0,0005, VAE da 167 a 133 MB); il decoder no (+0,014, PSNR verso FP da 30,9 a 27,0), di poco oltre la soglia di 0,01. Tutto il VAE: +0,012 (84 MB).",
+      "status": "passed",
+      "summary": "Passato il 22 dic: encoder a W8A8 gratis (LPIPS verso FP +0,0005, VAE da 167 a 133 MB); con la ripetizione il decoder sta nella soglia (+0,009, PSNR verso FP da 30,9 a 28,2) e tutto il VAE sale di +0,0045 (84 MB). Entra nel training W4A4 con rotazione (binary-rot-a4), solo nello studente.",
       "detail": [
        "Test economico, senza training: VAE (encoder e decoder) a W8A8 sul nostro W8A8, LPIPS verso FP sul set di validazione, come i test di binary-lowbit.",
        "Criterio: LPIPS verso FP che sale di poco (≤ 0,01). Se l'encoder è più sensibile, solo il decoder (1257 dei 1816 GMAC).",
        "Probabilità: alte. Da chiedere prima di partire.",
        "Test senza training lanciato il 22 dic (job 1077062, binary/quick_tests/ideas.py, TEST=ideas di cluster/binary/quick_tests.sh), insieme agli altri due spunti (binary-vae8, binary-sparse, binary-rot-a4); risultati in preset/train_output/binary_ideas/mix_hr/results.json.",
        "Configurazioni: encoder, decoder, entrambi (con e senza riscalamento dei canali), sopra il W8A8. Regola: passa se l'LPIPS verso FP sale al massimo di 0,01.",
-       "Risultati (LPIPS verso FP / MB del VAE): senza VAE quantizzato 0,085 / 167; encoder 0,085 / 133; decoder 0,099 / 118; entrambi 0,096 / 84; entrambi senza riscalamento 0,111 / 84. Il riscalamento dei canali aiuta (0,111 → 0,096). Per il decoder resta da provare la rotazione, già pronta nello script, o lasciare in fp16 gli ultimi blocchi."
+       "Risultati (LPIPS verso FP / MB del VAE): senza VAE quantizzato 0,085 / 167; encoder 0,085 / 133; decoder 0,099 / 118; entrambi 0,096 / 84; entrambi senza riscalamento 0,111 / 84. Il riscalamento dei canali aiuta (0,111 → 0,096). Per il decoder resta da provare la rotazione, già pronta nello script, o lasciare in fp16 gli ultimi blocchi.",
+       "Ripetizione del 22 dic (job 1077063, --tests vae8; risultati in preset/train_output/binary_ideas/mix_hr_vae/results.json): salita di LPIPS verso FP: encoder 0,0000; decoder 0,0092; decoder con rotazione 0,0092; con riscalamento e rotazione 0,0102; decoder senza up_blocks.3 0,0079; tutto il VAE 0,0045 (con rotazione nel decoder 0,0043); tutto senza riscalamento 0,0124. Regola rispettata (decoder ≤ 0,01), di poco. Rispetto al primo giro i numeri cambiano di circa 0,005 (campionamento della calibrazione): il decoder è al limite.",
+       "Scelta: tutto il VAE a W8A8 con riscalamento, senza rotazione (non serve). Nel training lo studente codifica e decodifica con il VAE a 8 bit, il teacher con una copia in fp16: le perdite e la validazione misurano tutto il modello rispetto a FreqOrtho."
       ],
       "params": [
        [

@@ -12,8 +12,8 @@ Configurations (weights of the kept blocks, their inputs, inputs of the 1-bit la
   w4a8b4   the same, with the inputs of the 1-bit layers at 4 bits
   w4a4r    4, 4, 4 bits, the kept blocks with scaling and rotation of their inputs, chosen per layer as in the rot test
            of binary/quick_tests/ideas.py (whose ranges, from the sampled inputs, it also uses: it reproduces w4a4-srot), the
-           1-bit layers without rotation (roadmap: binary-rot-a4); and the VAE encoder at 8 bits (weights and inputs,
-           with scaling, as in the vae8 test; roadmap: binary-vae8), fixed
+           1-bit layers without rotation (roadmap: binary-rot-a4); and the VAE (encoder and decoder) at 8 bits (weights
+           and inputs, with scaling, as vae-w8a8 in the vae8 test; roadmap: binary-vae8), fixed
 
 Usage (from the repository root; on the cluster: cluster/binary/make_lowbit.sh):
   python binary/make_lowbit.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_lowbit/mix_hr
@@ -35,7 +35,7 @@ from segesr.quant_calib import (STRENGTHS, VAE_SKIP, Bench, InputRanges, Observe
                                 parse_args, plan)
 
 CONFIGS = {"w8a8": (8, 8, 8, ()), "w4a8": (4, 8, 8, ("attn2",)), "w4a8b4": (4, 8, 4, ("attn2",))}
-ROTATED = {"w4a4r": (4, 4, ("encoder.",))}   # weight bits, input bits, parts of the VAE at 8 bits
+ROTATED = {"w4a4r": (4, 4, ("encoder.", "decoder."))}   # weight bits, input bits, parts of the VAE at 8 bits
 ROTATION_SEED = 0
 
 def vae_quantization(bench, parts):
