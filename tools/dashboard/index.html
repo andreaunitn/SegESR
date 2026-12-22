@@ -83,6 +83,13 @@ table.rel-test tr.ds-first td { border-top: 1px solid var(--border); }
 details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 .models { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; font-size: 15px; }
 .models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
+/* Comparison presets of the Valutazioni section ("compare" of the roadmap nodes) */
+.presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.presets button { font: 500 13.5px/1 system-ui, sans-serif; color: var(--text); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 7px; padding: 6px 11px; cursor: pointer; }
+.presets button:hover { border-color: var(--accent); color: var(--accent); }
+.presets button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.presets button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Results table in the style of a paper (booktabs): rules above, below and between the datasets, no cell lines;
    best value in bold, second best underlined */
 table.metrics { width: auto; border-top: 2px solid var(--text); border-bottom: 2px solid var(--text);
@@ -529,6 +536,17 @@ function defaultModels(models, mtimes) {
   return models.filter(m => m === "seesr" || m === "freqortho" || m.startsWith("segesr_eccv") || m.startsWith("segesr_spatial") || (mtimes[m] || 0) * 1000 > Date.now() - 7 * DAY);
 }
 
+// Comparison presets: the roadmap nodes with "compare" ({label, models}; the first model is the baseline of the
+// deltas), in roadmap order, with the models that have results
+let evalPresets = [];
+function presetsOf(models) {
+  const out = [];
+  if (roadmap) rmWalk(roadmap.root, n => {
+    if (n.compare) out.push({ id: n.id, label: n.compare.label, models: n.compare.models.filter(m => models.includes(m)) });
+  });
+  return out.filter(p => p.models.length);
+}
+
 function renderEval(evaluations) {
   const results = evaluations.results;
   const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isShownModel).sort();
@@ -567,7 +585,12 @@ function renderEval(evaluations) {
       rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map((v, i) => `<td class="num ${v !== undefined && v === best ? "best" : v !== undefined && v === second ? "second" : ""}"><span class="v">${fmt(v, digits)}</span>${delta(i, v)}</td>`).join("")}</tr>`;
     }
   }
-  body("eval").innerHTML = `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
+  evalPresets = presetsOf(models);
+  const pressed = p => p.models.length === chosen.length && p.models.every((m, i) => m === chosen[i]);
+  const presets = evalPresets.length ? `<div class="presets"><span class="muted">Confronti:</span>${evalPresets.map(p =>
+    `<button data-preset="${esc(p.id)}" aria-pressed="${pressed(p)}" title="${esc(p.models.join(", "))}">${esc(p.label)}</button>`).join("")}`
+    + `<button data-preset="" aria-pressed="false">Nessuno</button></div>` : "";
+  body("eval").innerHTML = presets + `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
     + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>`
       + `<p class="legend"><b>grassetto</b>: migliore · <u>sottolineato</u>: secondo · accanto a ogni valore la differenza dalla baseline, il primo modello selezionato (${esc(chosen[0])})</p>` : `<p class="muted">Seleziona almeno un modello.</p>`);
 }
@@ -627,6 +650,14 @@ async function refresh() {
     setHTML(document.getElementById("banner"), `<div class="banner">Il server locale non risponde (${esc(e.message)}).</div>`);
   }
 }
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-preset]");
+  if (!b) return;
+  const preset = evalPresets.find(p => p.id === b.dataset.preset);
+  store.set("models", preset ? [...preset.models] : []);
+  render();
+});
 
 document.addEventListener("change", e => {
   const t = e.target;
@@ -882,6 +913,7 @@ async function loadRoadmap() {
     roadmap = JSON.parse(text); roadmapText = text;
     if (!rmSelected) { rmWalk(roadmap.root, n => { if (!rmSelected && n.status === "running" && !(n.children || []).length) rmSelected = n.id; }); }
     renderRoadmap();
+    if (data && data.status) renderEval(data.status.evaluations);   // the presets come from the roadmap
   } catch (e) {
     setHTML(document.querySelector("#roadmap .rm-scroll"), `<p class="muted">Roadmap non disponibile: ${esc(e.message)}. Controlla tools/dashboard/roadmap.json.</p>`);
   }

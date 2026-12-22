@@ -1014,7 +1014,21 @@
           "0 (coarse: 1280)"
          ]
         ],
-        "diagram": "freqortho-sam"
+        "diagram": "freqortho-sam",
+        "compare": {
+         "label": "Rami SAM",
+         "models": [
+          "freqortho",
+          "freqortho_sam_full",
+          "freqortho_sam_full_noimage",
+          "freqortho_sam_full_nomask",
+          "freqortho_sam_mask_only",
+          "freqortho_sam_mask_nobeta",
+          "freqortho_sam_mask_nobeta_noimage",
+          "freqortho_sam_mask_coarse",
+          "freqortho_sam_mask_coarse_noimage"
+         ]
+        }
        },
        {
         "id": "dinov2",
@@ -6820,6 +6834,16 @@
         ]
        ],
        "labels": []
+      },
+      "compare": {
+       "label": "Bit della UNet",
+       "models": [
+        "freqortho",
+        "binary_mix_hr",
+        "binary_mix_hr_w8a8",
+        "binary_mix_hr_w4a8",
+        "binary_mix_hr_w4a8_30k"
+       ]
       }
      },
      {
@@ -6875,7 +6899,17 @@
        "passionsr_uv_w8a8",
        "passionsr_uv_w6a6",
        "binary_mix_hr_w8a8"
-      ]
+      ],
+      "compare": {
+       "label": "Confronto PassionSR",
+       "models": [
+        "binary_mix_hr_w8a8",
+        "freqortho",
+        "osediff",
+        "passionsr_u_w8a8",
+        "passionsr_u_w6a6"
+       ]
+      }
      },
      {
       "id": "binary-osediff",
@@ -7024,14 +7058,15 @@
      {
       "id": "binary-vae8",
       "title": "VAE a 8 bit (spunto da PassionSR)",
-      "status": "running",
-      "summary": "Idea (22 dic): quantizzare anche il VAE a W8A8. Nel nostro benchmark il VAE W8A8 di PassionSR non peggiora (FID RealSR 143 → 137). Il VAE è l'81% delle operazioni e circa 167 MB: serve per la memoria del modello intero e per binary-speed.",
+      "status": "mixed",
+      "summary": "Parziale il 22 dic: l'encoder a W8A8 è gratis (LPIPS verso FP +0,0005, VAE da 167 a 133 MB); il decoder no (+0,014, PSNR verso FP da 30,9 a 27,0), di poco oltre la soglia di 0,01. Tutto il VAE: +0,012 (84 MB).",
       "detail": [
        "Test economico, senza training: VAE (encoder e decoder) a W8A8 sul nostro W8A8, LPIPS verso FP sul set di validazione, come i test di binary-lowbit.",
        "Criterio: LPIPS verso FP che sale di poco (≤ 0,01). Se l'encoder è più sensibile, solo il decoder (1257 dei 1816 GMAC).",
        "Probabilità: alte. Da chiedere prima di partire.",
        "Test senza training lanciato il 22 dic (job 1077062, binary_ideas_quant.py, TEST=ideas di cluster/binary_act_quant.sh), insieme agli altri due spunti (binary-vae8, binary-sparse, binary-rot-a4); risultati in preset/train_output/binary_ideas/mix_hr/results.json.",
-       "Configurazioni: encoder, decoder, entrambi (con e senza riscalamento dei canali), sopra il W8A8. Regola: passa se l'LPIPS verso FP sale al massimo di 0,01."
+       "Configurazioni: encoder, decoder, entrambi (con e senza riscalamento dei canali), sopra il W8A8. Regola: passa se l'LPIPS verso FP sale al massimo di 0,01.",
+       "Risultati (LPIPS verso FP / MB del VAE): senza VAE quantizzato 0,085 / 167; encoder 0,085 / 133; decoder 0,099 / 118; entrambi 0,096 / 84; entrambi senza riscalamento 0,111 / 84. Il riscalamento dei canali aiuta (0,111 → 0,096). Per il decoder resta da provare la rotazione, già pronta nello script, o lasciare in fp16 gli ultimi blocchi."
       ],
       "params": [
        [
@@ -7246,15 +7281,16 @@
      {
       "id": "binary-sparse",
       "title": "Rami FP sparso e a basso rango (spunto da BiMaCoSR)",
-      "status": "running",
-      "summary": "Idea (22 dic): pochi pesi estremi (0,1-1%) restano FP in forma sparsa e un ramo a basso rango, inizializzato con la SVD dell'errore di binarizzazione, assorbe il resto. Potrebbe sostituire i blocchi ad alta risoluzione a 8 bit e scendere sotto 264 MB senza la trama del W4A8.",
+      "status": "failed",
+      "summary": "Scartato il 22 dic: i blocchi ad alta risoluzione a 1 bit senza training crollano (LPIPS verso FP 0,548) e i rami sparso e a basso rango recuperano poco: il migliore sotto i 194 MB dei 4 bit è 0,514 (2%, rango 32, 181 MB) contro 0,161 dei 4 bit; anche il rango 128 (230-246 MB) resta a 0,34-0,37.",
       "detail": [
        "Fonte: BiMaCoSR (ICML 2025), sparse matrix branch e low-rank matrix branch su SinSR binarizzato.",
        "Test economico, senza training: errore verso FP (LPIPS) a parità di MB, contro i blocchi ad alta risoluzione a 8 e 4 bit.",
        "Differenza da noi: la LoRA di FreqOrtho resta FP ma non nasce dall'errore di binarizzazione.",
        "Probabilità: medie. Da chiedere prima di partire.",
        "Test senza training lanciato il 22 dic (job 1077062, binary_ideas_quant.py, TEST=ideas di cluster/binary_act_quant.sh), insieme agli altri due spunti (binary-vae8, binary-sparse, binary-rot-a4); risultati in preset/train_output/binary_ideas/mix_hr/results.json.",
-       "Configurazioni: blocchi ad alta risoluzione a 1 bit più quota sparsa 0 / 0,5 / 2% e rango 0 / 32 / 128, attivazioni in fp16; riferimenti gli stessi blocchi a 8 e 4 bit. Regola: passa se una configurazione non più grande dei 4 bit ha LPIPS verso FP più bassa."
+       "Configurazioni: blocchi ad alta risoluzione a 1 bit più quota sparsa 0 / 0,5 / 2% e rango 0 / 32 / 128, attivazioni in fp16; riferimenti gli stessi blocchi a 8 e 4 bit. Regola: passa se una configurazione non più grande dei 4 bit ha LPIPS verso FP più bassa.",
+       "Risultati (LPIPS verso FP / UNet MB): 8 bit 0,083 / 264; 4 bit 0,161 / 194; 1 bit 0,548 / 142; +0,5% 0,533 / 146; +2% 0,534 / 159; rango 32 0,538 / 164; rango 128 0,372 / 230; 0,5% + rango 32 0,542 / 168; 2% + rango 32 0,514 / 181; 2% + rango 128 0,343 / 246. Regola non superata. Senza training non dice cosa farebbe un training da qui (BiMaCoSR addestra), ma il punto di partenza è molto peggiore dei 4 bit."
       ],
       "params": [
        [
@@ -7337,14 +7373,16 @@
      {
       "id": "binary-rot-a4",
       "title": "Rotazione dei canali per attivazioni a 4 bit (spunto da QuantFace, TRecQ-DM)",
-      "status": "running",
-      "summary": "Idea (22 dic): rotazione di Hadamard più riscalamento dei canali prima della quantizzazione delle attivazioni, per uniformarle. Con A4 eravamo a LPIPS verso FP 0,35 (scartato). Se funziona: W1A4, contro il W4A4 di QArtSR.",
+      "status": "passed",
+      "summary": "Superato il 22 dic per i blocchi ad alta risoluzione: con riscalamento più rotazione il W4A4 (194 MB, attivazioni a 4 bit ovunque) passa da LPIPS verso FP 0,337 a 0,145 senza training, al livello del W4A8 (0,148). Sui layer a 1 bit la rotazione non serve: i pesi binari nella base ruotata peggiorano (passo 0: 0,321 contro 0,266).",
       "detail": [
        "Fonti: QuantFace (rotation-scaling channel balancing, 4-6 bit), TRecQ-DM (scale equivalenti per canale, W4A4 con INT4 reale).",
        "Test economico, senza training: A4 con e senza rotazione sul W8A8, LPIPS verso FP.",
        "Probabilità: medio-basse a 1 bit. Da chiedere prima di partire.",
        "Test senza training lanciato il 22 dic (job 1077062, binary_ideas_quant.py, TEST=ideas di cluster/binary_act_quant.sh), insieme agli altri due spunti (binary-vae8, binary-sparse, binary-rot-a4); risultati in preset/train_output/binary_ideas/mix_hr/results.json.",
-       "Configurazioni: W8A4 e W4A4 con riscalamento, rotazione, o riscalamento più rotazione; sui layer a 1 bit rotazione solo simulata (limite superiore). Più bin0-plain contro bin0-rot: pesi a 1 bit nella base ruotata, dai pesi a precisione piena come al passo 0. Regole: W4A4 addestrabile se ≤ LPIPS del passo 0 (0,266); W8A4 gratis se ≤ W8A8 + 0,02; base ruotata usabile se bin0-rot ≤ bin0-plain + 0,02."
+       "Configurazioni: W8A4 e W4A4 con riscalamento, rotazione, o riscalamento più rotazione; sui layer a 1 bit rotazione solo simulata (limite superiore). Più bin0-plain contro bin0-rot: pesi a 1 bit nella base ruotata, dai pesi a precisione piena come al passo 0. Regole: W4A4 addestrabile se ≤ LPIPS del passo 0 (0,266); W8A4 gratis se ≤ W8A8 + 0,02; base ruotata usabile se bin0-rot ≤ bin0-plain + 0,02.",
+       "Risultati (LPIPS verso FP): W8A8 0,087 (controllo; 0,085 nel test precedente). W8A4: riscalamento 0,133, rotazione 0,127, entrambi 0,116, più rotazione simulata sui layer a 1 bit 0,108. W4A4: riscalamento 0,337, rotazione 0,157, entrambi 0,145, più rotazione simulata 0,135. Base dei pesi a 1 bit dal modello FP: normale 0,266 (riproduce il passo 0), ruotata 0,321.",
+       "Regole: W4A4 addestrabile sì (0,145 ≤ 0,266); W8A4 gratis no (0,116 contro 0,107); base ruotata a 1 bit usabile no. Prossimo passo possibile: training del W4A4 con riscalamento e rotazione sui blocchi ad alta risoluzione e attivazioni a 4 bit senza rotazione sui layer a 1 bit, come il training del W4A8 (serve la rotazione nel formato lowbit). Da chiedere."
       ],
       "params": [
        [
@@ -8141,7 +8179,18 @@
        "labels": []
       }
      }
-    ]
+    ],
+    "compare": {
+     "label": "Varianti binarie",
+     "models": [
+      "freqortho",
+      "binary_ptq",
+      "binary_calib",
+      "binary_w1",
+      "binary_w1_lpips32",
+      "binary_mix_hr"
+     ]
+    }
    }
   ]
  }
