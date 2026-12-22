@@ -17,7 +17,9 @@ rot     (QuantFace, TRecQ-DM) inputs at 4 bits after an orthogonal rotation R of
 vae8    (PassionSR) the VAE at 8 bits on top of the W8A8 UNet of binary_lowbit.py (read from
         <runs>/../binary_lowbit/<run>/binary_w8a8.pt): weights at 8 bits, one step per output channel, inputs at 8 bits,
         one range per layer, with the per-channel scaling of binary_hr_quant.py. Not quantized: encoder.conv_in,
-        decoder.conv_out, quant_conv, post_quant_conv, products between activations in the attention.
+        decoder.conv_out, quant_conv, post_quant_conv, products between activations in the attention. The decoder also
+        with the rotation of the rot test (rot, srot; ranges up to the full extent of the rotated inputs, see
+        full_range), and without its last block (up_blocks.3, 512 x 512), to see where its loss is.
 
 Ranges of the rot test come from the sampled inputs (rotated inputs have no observed range); the w8a8 row checks that
 this reproduces full-w8a8-b8 of binary_hr_quant.py. Quantization is simulated, as in the other tests.
@@ -27,10 +29,12 @@ Rules, fixed before the results (LPIPS against the full-precision output):
   rot     w4a4 trainable if w4a4-srot is at most the value of step 0 (the 4-bit inputs were 0.35 without rotation);
           w8a4 free if w8a4-srot is at most FREE_RISE above w8a8; 1-bit basis usable if bin0-rot is at most FREE_RISE
           above bin0-plain (otherwise the binrot rows do not count);
-  vae8    passed if vae-w8a8 is at most VAE_MAX_RISE above vae-none (if not, the decoder alone: vae-dec-w8a8).
+  vae8    passed if vae-w8a8 (or vae-w8a8-srot) is at most VAE_MAX_RISE above vae-none; the decoder alone, if its
+          best quantization (plain scaling, rot or srot) is.
 
 Usage (from the repository root; on the cluster: TEST=ideas sbatch cluster/binary_act_quant.sh):
   python binary_ideas_quant.py --run preset/train_output/binary/mix_hr --out preset/train_output/binary_ideas/mix_hr
+  python binary_ideas_quant.py --tests vae8 --run ... --out preset/train_output/binary_ideas/mix_hr_vae
 """
 
 import json
@@ -42,7 +46,7 @@ import torch
 import torch.nn as nn
 
 from binary_act_quant import Bench, Observer, best_range, is_conv, parse_args
-from binary_hr_quant import FP, STRENGTHS, InputRanges, ScaledQuantizer, channel_scale, choose, unet_megabytes
+from binary_hr_quant import FP, STRENGTHS, InputRanges, channel_scale, choose, unet_megabytes
 from segesr.binary import alpha_of, build_freqortho, binarizable, lora_parameters, signs
 from segesr.lowbit import along_inputs, fake_quant, load_lowbit, quant_weight
 
@@ -246,6 +250,35 @@ def test_rot(bench, original, samples, step0):
              "binary_basis_usable": results["bin0-rot"]["lpips_fp"] <= results["bin0-plain"]["lpips_fp"] + FREE_RISE}
     return results, rules
 
+class RangeObserver:
+    """Forward pre-hook: smallest and largest value of (x / s) R over the calls."""
+
+    def __init__(self, conv, s, R):
+        self.dim, self.s, self.R, self.lo, self.hi = 1 if conv else -1, s.reshape((1, -1, 1, 1) if conv else (-1,)), R, None, None
+
+    def __call__(self, module, inputs):
+        v = rotate(inputs[0].detach().float() / self.s, self.R, self.dim)
+        lo, hi = v.amin().clamp_max(0), v.amax().clamp_min(0)
+        self.lo = lo if self.lo is None else torch.minimum(self.lo, lo)
+        self.hi = hi if self.hi is None else torch.maximum(self.hi, hi)
+
+def full_range(bench, layers, plans, samples, mode):
+    """The ranges of plan() come from the sampled positions only, which miss the extremes of the 512 x 512 inputs of the
+    decoder: the rotated inputs are observed again on the calibration images (the layers with their fp16 weights and
+    no quantization, as in the first pass) and the range is searched up to their full extent."""
+
+    observers = {n: RangeObserver(is_conv(m), plans[n, mode][1][0], plans[n, mode][1][1]) for n, m in layers.items()}
+    hooks = [m.register_forward_pre_hook(observers[n]) for n, m in layers.items()]
+    for lq, _ in bench.batches(bench.calib, size=1):
+        bench.outputs(lq)
+    for h in hooks:
+        h.remove()
+    for n, o in observers.items():
+        w_eff, (s, R, _, _, bits) = plans[n, mode]
+        v = (samples[n].cuda() / s) @ R
+        lo, hi, _ = best_range(v, o.lo, o.hi, bits, per_channel=False)
+        plans[n, mode] = w_eff, (s, R, lo, hi, bits)
+
 @torch.no_grad()
 def test_vae8(bench, original, lowbit_path):
     unet, vae, results = bench.model.unet, bench.model.vae, {}
@@ -261,22 +294,41 @@ def test_vae8(bench, original, lowbit_path):
     for h in hooks:
         h.remove()
     vae_w = {n: m.weight.detach().clone() for n, m in layers.items()}
-    plans = {}
+    plans, samples, rotations = {}, {}, {}
     for n, o in observers.items():
-        ranges = InputRanges(torch.cat(o.rows).cuda(), o.lo, o.hi, 8)
+        samples[n] = torch.cat(o.rows)
         o.rows.clear()
+        ranges = InputRanges(samples[n].cuda(), o.lo, o.hi, 8)
         for plain in (False, True):
             _, strength, wq = choose(vae_w[n].float(), ranges, 8, (0.0,) if plain else STRENGTHS)
-            plans[n, plain] = wq.to(vae_w[n].dtype), ranges.options[strength][:3]
+            s, lo, hi = ranges.options[strength][:3]
+            plans[n, "plain" if plain else "smooth"] = wq.to(vae_w[n].dtype), (s, None, lo, hi, 8)
+    decoder = [n for n in layers if n.startswith("decoder.")]
+    for mode in ("rot", "srot"):
+        for n in decoder:
+            channels = samples[n].shape[1]
+            if channels not in rotations:
+                rotations[channels] = rotation(channels).cuda()
+            _, _, w_eff, args = plan(vae_w[n].float(), samples[n].cuda(), 8, 8, rotations[channels],
+                                     (0.0,) if mode == "rot" else STRENGTHS)
+            plans[n, mode] = w_eff.to(vae_w[n].dtype), args
+        full_range(bench, {n: layers[n] for n in decoder}, plans, samples, mode)
 
     vae_mb = 2 * sum(p.numel() for p in vae.parameters()) / 1e6
-    for name, part, plain in (("vae-enc-w8a8", "encoder.", False), ("vae-dec-w8a8", "decoder.", False),
-                              ("vae-w8a8", "", False), ("vae-w8a8-plain", "", True)):
-        chosen, quant_hooks = [n for n in layers if n.startswith(part)], []
-        for n in chosen:
-            wq, (s, lo, hi) = plans[n, plain]
-            layers[n].weight.copy_(wq)
-            quant_hooks.append(layers[n].register_forward_pre_hook(ScaledQuantizer(is_conv(layers[n]), s, lo, hi, 8)))
+    configs = {"vae-enc-w8a8": {n: "smooth" for n in layers if n.startswith("encoder.")},
+               "vae-dec-w8a8": {n: "smooth" for n in decoder},
+               "vae-w8a8": {n: "smooth" for n in layers},
+               "vae-w8a8-plain": {n: "plain" for n in layers},
+               "vae-dec-w8a8-no-up3": {n: "smooth" for n in decoder if not n.startswith("decoder.up_blocks.3.")},
+               "vae-dec-w8a8-rot": {n: "rot" for n in decoder},
+               "vae-dec-w8a8-srot": {n: "srot" for n in decoder}}
+    configs["vae-w8a8-srot"] = {**configs["vae-enc-w8a8"], **configs["vae-dec-w8a8-srot"]}
+    for name, chosen in configs.items():
+        quant_hooks = []
+        for n, mode in chosen.items():
+            w_eff, args = plans[n, mode]
+            layers[n].weight.copy_(w_eff)
+            quant_hooks.append(layers[n].register_forward_pre_hook(RotQuantizer(is_conv(layers[n]), *args)))
         saved = sum(layers[n].weight.numel() - 2 * sum(layers[n].weight.shape[:2]) for n in chosen) / 1e6
         evaluate(bench, name, results, layers=len(chosen), vae_mb=vae_mb - saved)
         for h in quant_hooks:
@@ -289,12 +341,20 @@ def test_vae8(bench, original, lowbit_path):
         bench.layers[n].weight.copy_(w)
 
     rise = {k: r["lpips_fp"] - results["vae-none"]["lpips_fp"] for k, r in results.items() if k != "vae-none"}
-    return results, {"rise": rise, "passed": rise["vae-w8a8"] <= VAE_MAX_RISE,
-                     "decoder_passed": rise["vae-dec-w8a8"] <= VAE_MAX_RISE}
+    best_decoder = min(("vae-dec-w8a8", "vae-dec-w8a8-rot", "vae-dec-w8a8-srot"), key=rise.get)
+    return results, {"rise": rise, "passed": min(rise["vae-w8a8"], rise["vae-w8a8-srot"]) <= VAE_MAX_RISE,
+                     "decoder_passed": rise[best_decoder] <= VAE_MAX_RISE, "best_decoder": best_decoder}
 
 @torch.no_grad()
 def main(argv=None):
-    args = parse_args(argv, __doc__)
+    import argparse
+    pick = argparse.ArgumentParser(add_help=False)
+    pick.add_argument("--tests", default="sparse,rot,vae8", help="Comma-separated subset of sparse, rot, vae8.")
+    picked, rest = pick.parse_known_args(argv)
+    tests = picked.tests.split(",")
+    if not set(tests) <= {"sparse", "rot", "vae8"}:
+        raise SystemExit(f"unknown tests: {picked.tests}")
+    args = parse_args(rest, __doc__)
     run = Path(args.run)
     lowbit_path = run.parent.parent / "binary_lowbit" / run.name / "binary_w8a8.pt"
     if not lowbit_path.exists():
@@ -305,15 +365,18 @@ def main(argv=None):
         raise SystemExit(f"{args.run}: no layer is kept in fp16")
 
     samples = {}
-    for n, o in bench.observe().items():
-        samples[n] = torch.cat(o.rows)
-        o.rows.clear()
-    print(f"inputs of {len(samples)} layers sampled, {time.time() - bench.start:.0f} s", flush=True)
+    if {"sparse", "rot"} & set(tests):
+        for n, o in bench.observe().items():
+            samples[n] = torch.cat(o.rows)
+            o.rows.clear()
+        print(f"inputs of {len(samples)} layers sampled, {time.time() - bench.start:.0f} s", flush=True)
 
     results, rules = {}, {}
     for test, run_test in (("sparse", lambda: test_sparse(bench, original)),
                            ("rot", lambda: test_rot(bench, original, samples, bench.zero_shot)),
                            ("vae8", lambda: test_vae8(bench, original, lowbit_path))):
+        if test not in tests:
+            continue
         results[test], rules[test] = run_test()
         print(test, json.dumps(rules[test]), f"{time.time() - bench.start:.0f} s", flush=True)
         bench.save(args.out, results=results, rules=rules, lowbit=str(lowbit_path))

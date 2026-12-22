@@ -14,12 +14,14 @@
 #         hr: weights and activations of the blocks kept in fp16 at 8 and 4 bits (binary_hr_quant.py);
 #         ideas: sparse/low-rank branches, rotation for 4-bit inputs, VAE at 8 bits (binary_ideas_quant.py)
 #   RUN   the run of train.py (default mix_hr)
-# Results in preset/train_output/binary_<TEST>/<RUN>/results.json.
+#   OUT   results folder (default preset/train_output/binary_<TEST>/<RUN>), results.json inside
+#   ARGS  more arguments of the script (e.g. ARGS="--tests vae8" with TEST=ideas)
 #
 # Usage (from the repository root):
 #   sbatch --comment="code:<rev> run:act_mix_hr" cluster/binary_act_quant.sh
 #   TEST=hr sbatch --comment="code:<rev> run:hr_mix_hr" cluster/binary_act_quant.sh
 #   TEST=ideas sbatch --comment="code:<rev> run:ideas_mix_hr" cluster/binary_act_quant.sh
+#   TEST=ideas ARGS="--tests vae8" OUT=preset/train_output/binary_ideas/mix_hr_vae sbatch --comment=... cluster/binary_act_quant.sh
 
 set -euo pipefail
 
@@ -30,4 +32,7 @@ TEST="${TEST:-act}"
 RUN="${RUN:-mix_hr}"
 case "$TEST" in act|hr|ideas) ;; *) echo "unknown TEST: $TEST" >&2; exit 1 ;; esac
 echo "Test $TEST, run $RUN, code $(git rev-parse --short HEAD), node $(hostname)"
-in_onestep python "binary_${TEST}_quant.py" --run "preset/train_output/binary/$RUN" --out "preset/train_output/binary_$TEST/$RUN"
+OUT="${OUT:-preset/train_output/binary_$TEST/$RUN}"
+echo "Results in $OUT, extra arguments: ${ARGS:-none}"
+# shellcheck disable=SC2086  # ARGS holds several arguments
+in_onestep python "binary_${TEST}_quant.py" --run "preset/train_output/binary/$RUN" --out "$OUT" ${ARGS:-}
