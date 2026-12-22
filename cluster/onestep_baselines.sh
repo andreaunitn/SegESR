@@ -12,6 +12,9 @@
 # (cluster/setup_fidesr.sh for FiDeSR).
 # FiDeSR runs through data_tools/fidesr_test.py (the official script with a choice of prompt): `fidesr` with the
 # official empty prompt, `fidesr_ramlr` with RAM tags of the LR, `fidesr_ramhr` with RAM tags of the GT (an oracle).
+# PassionSR (quantized OSEDiff, cluster/setup_passionsr.sh) runs through data_tools/passionsr_test.py with its official
+# configs: `passionsr_u_w8a8`, `passionsr_u_w6a6` (UNet quantized), `passionsr_uv_w8a8`, `passionsr_uv_w6a6` (UNet and
+# VAE), and `passionsr_fp`, OSEDiff in full precision through the same code (a check against `osediff`).
 #   1. the test script (one-step environment) writes to preset/datasets/output/<model>/<dataset>/raw;
 #   2. data_tools/collect_sr.py brings the outputs to preset/datasets/output/<model>/<dataset>/sample00, at 4x the
 #      LR size (the scripts round it down to a multiple of 8), then raw/ is removed;
@@ -76,6 +79,19 @@ generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags
                 --ram_path "$MODELS_DIR/ram_swin_large_14m.pth" --hr_dir "$(dirname "$lr")/test_HR" \
                 --prompt "$prompt" --process_size 512 --upscale 4 --hf_scale 0.2 --lf_scale 0.2 \
                 -i "$lr" -o "$out" ;;
+        passionsr_u_w8a8|passionsr_u_w6a6|passionsr_uv_w8a8|passionsr_uv_w6a6|passionsr_fp)
+            local config=scripts/inference/config/saw_sep/U/saw_W8A8.yaml quant=()
+            case "$kind" in
+                passionsr_u_w6a6) config=scripts/inference/config/saw_sep/U/saw_W6A6.yaml ;;
+                passionsr_uv_w8a8) config=scripts/inference/config/saw_sep/UV/saw_U_W8A8_V_W8A8.yaml ;;
+                passionsr_uv_w6a6) config=scripts/inference/config/saw_sep/UV/saw_U_W6A6_V_W6A6.yaml ;;
+                passionsr_fp) quant=(--no_quant) ;;
+            esac
+            in_onestep env PYTHONPATH="$ROOT/preset/external/passionsr_deps" \
+                bash -c 'cd "$0" && exec python "$@"' "$ROOT/preset/external/PassionSR" \
+                "$ROOT/data_tools/passionsr_test.py" --config "$config" "${quant[@]}" \
+                --weights_dir "$MODELS_DIR/passionsr" --sd_path "$MODELS_DIR/stable-diffusion-2-1-base" \
+                -i "$lr" -o "$out" ;;
         binary)   # binary FreqOrtho-SR (test.py)
             in_onestep python test.py \
                 --pretrained_model_path "$MODELS_DIR/stable-diffusion-2-1-base" \
@@ -100,7 +116,7 @@ for spec in "${models[@]}"; do
             *) kind=pisasr ;;
         esac
     fi
-    if [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "$kind" = binary ] || [ ${#lambdas[@]} -eq 0 ]; then
+    if [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "${kind#passionsr}" != "$kind" ] || [ "$kind" = binary ] || [ ${#lambdas[@]} -eq 0 ]; then
         runs+=("$name $kind $weights --default")
     else
         for value in "${lambdas[@]}"; do
@@ -114,7 +130,7 @@ for dataset in "${datasets[@]}"; do
     for run in "${runs[@]}"; do
         read -r model kind weights mode <<< "$run"
         read -r -a mode <<< "$mode"
-        [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "$kind" = binary ] && mode=()
+        [ "$kind" = osediff ] || [ "${kind#fidesr}" != "$kind" ] || [ "${kind#passionsr}" != "$kind" ] || [ "$kind" = binary ] && mode=()
         out_dir="$OUTPUT_DIR/$model/$dataset"
         n_lr=$(find "$data_dir/test_LR" -maxdepth 1 -type f | wc -l)
         n_out=0     # find fails on a missing folder, which would end the script (set -e with pipefail)
