@@ -44,7 +44,74 @@ def parse_args(argv=None):
     parser.add_argument("--input_image", "-i", required=True, help="an LR image or a folder of them")
     parser.add_argument("--output_dir", "-o", required=True)
     parser.add_argument("--no_quant", action="store_true", help="full-precision OSEDiff (check of the conversion)")
+    parser.add_argument("--device", default="cuda:0", help="cpu only for a check of the code on a tiny image")
     return parser.parse_args(argv)
+
+def stub_missing_imports():
+    """Modules of the official environment that ours lacks.
+    - xformers: PassionSR was calibrated with the xformers attention (MemoryEfficientCrossAttention, the class its
+      quantization wraps; without xformers the code takes the vanilla class and the attention quantizers are never
+      built). The xformers path runs with memory_efficient_attention computed by torch: every call has 3D inputs
+      (batch, tokens, channels), no bias and the default scale, the same as scaled_dot_product_attention.
+    - What only the calibration uses, imported at module level: tensorboard (SummaryWriter) and criterions.methods
+      (IQA metrics, with skimage, lpips, pyiqa). Empty modules stand in for them; any call of a calibration name
+      fails."""
+    import importlib.util
+    import types
+
+    if importlib.util.find_spec("xformers") is None:
+        import diffusers.utils, peft, pytorch_lightning   # their own xformers checks see the real environment
+        def memory_efficient_attention(q, k, v, attn_bias=None, op=None):
+            assert attn_bias is None and q.dim() == 3
+            return torch.nn.functional.scaled_dot_product_attention(q, k, v)
+        xformers = types.ModuleType("xformers")
+        xformers.ops = types.ModuleType("xformers.ops")
+        xformers.ops.memory_efficient_attention = memory_efficient_attention
+        sys.modules["xformers"], sys.modules["xformers.ops"] = xformers, xformers.ops
+        print("xformers attention computed by torch (scaled_dot_product_attention)", flush=True)
+
+    class CalibrationOnly:
+        def __init__(self, *args, **kwargs):
+            raise RuntimeError("calibration only: not available in this environment")
+
+    if importlib.util.find_spec("tensorboard") is None:
+        module = types.ModuleType("torch.utils.tensorboard")
+        module.SummaryWriter = CalibrationOnly
+        sys.modules["torch.utils.tensorboard"] = module
+    sys.modules["criterions.methods"] = types.ModuleType("criterions.methods")
+
+def patch_lora_merge():
+    """The official loaders merge the OSEDiff LoRA into the base weights with get_peft_model(model, a config without
+    target modules).merge_and_unload(), which works only with the authors' edited peft (the release raises "Target
+    modules set() not found"). The same merge with the released peft: every LoRA layer, innermost first, merges its
+    adapters into its base layer and is replaced by it."""
+    import ldm.lora.lora_unet_loader as loader
+    from peft.tuners.lora import LoraLayer
+
+    def merge_and_unload(model):
+        modules = dict(model.named_modules())
+        merged = 0
+        for name in reversed(list(modules)):
+            module = modules[name]
+            if not isinstance(module, LoraLayer):
+                continue
+            module.merge(adapter_names=list(module.lora_A.keys()))
+            parent_name, _, child = name.rpartition(".")
+            setattr(modules[parent_name] if parent_name else model, child, module.get_base_layer())
+            merged += 1
+        print(f"LoRA merged into {merged} layers", flush=True)
+        return model
+
+    class Merger:
+        def __init__(self, model):
+            self.model = model
+
+        def merge_and_unload(self):
+            return merge_and_unload(self.model)
+
+    get_peft_model = loader.get_peft_model
+    loader.get_peft_model = lambda model, config, **kwargs: (
+        Merger(model) if not config.target_modules else get_peft_model(model, config, **kwargs))
 
 def list_images(path):
     if not os.path.isdir(path):
@@ -80,13 +147,19 @@ def sd_loader(sd_path):
 
 def main(argv=None):
     args = parse_args(argv)
+    stub_missing_imports()
     import inference_single as official
+    patch_lora_merge()
     from pytorch_lightning import seed_everything
     from my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix
 
     with open(args.config) as f:
         opt = yaml.safe_load(f)
-    opt["device"] = "cuda:0"
+    opt["device"] = args.device
+    # Every checkpoint straight to the device: the official ones are stored on CUDA, and the VAE quantization one is
+    # loaded with map_location=storage.cuda("cuda:0"), which torch 2.6 refuses (torch 2.0.1 of the official code took it)
+    torch_load = torch.load
+    torch.load = lambda *a, **k: torch_load(*a, **{**k, "map_location": args.device})
     opt["basic_config"]["pretrained_model_name_or_path"] = args.sd_path   # the DDIM scheduler only
     quant = opt["quantize_config"]
     quant["quantize"] = not args.no_quant
@@ -124,10 +197,10 @@ def main(argv=None):
         image = image.resize((image.width - image.width % 8, image.height - image.height % 8), Image.LANCZOS)
         with torch.no_grad():
             lq = (transforms.ToTensor()(image).unsqueeze(0) * 2 - 1).to(opt["device"])
-            torch.cuda.synchronize()
+            torch.cuda.synchronize() if lq.is_cuda else None
             start = time.time()
             output = model(lq)
-            torch.cuda.synchronize()
+            torch.cuda.synchronize() if lq.is_cuda else None
             times.append(time.time() - start)
         output = transforms.ToPILImage()(output[0].cpu() * 0.5 + 0.5)
         if align == "adain":
