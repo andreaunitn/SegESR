@@ -7021,6 +7021,519 @@
       }
      },
      {
+      "id": "binary-vae8",
+      "title": "VAE a 8 bit (spunto da PassionSR)",
+      "status": "planned",
+      "summary": "Idea (22 dic): quantizzare anche il VAE a W8A8. Nel nostro benchmark il VAE W8A8 di PassionSR non peggiora (FID RealSR 143 → 137). Il VAE è l'81% delle operazioni e circa 167 MB: serve per la memoria del modello intero e per binary-speed.",
+      "detail": [
+       "Test economico, senza training: VAE (encoder e decoder) a W8A8 sul nostro W8A8, LPIPS verso FP sul set di validazione, come i test di binary-lowbit.",
+       "Criterio: LPIPS verso FP che sale di poco (≤ 0,01). Se l'encoder è più sensibile, solo il decoder (1257 dei 1816 GMAC).",
+       "Probabilità: alte. Da chiedere prima di partire."
+      ],
+      "params": [
+       [
+        "bit_pesi_vae",
+        "8"
+       ],
+       [
+        "bit_attivazioni_vae",
+        "8"
+       ],
+       [
+        "training",
+        "no"
+       ]
+      ],
+      "diagram": {
+       "alt": "Il W8A8 con anche encoder e decoder del VAE a 8 bit",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "new",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90,
+         "s": "W8A8"
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet W8A8 (264 MB)",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "pesi 1 e 8 bit, attivazioni 8"
+        },
+        {
+         "id": "dec",
+         "k": "new",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90,
+         "s": "W8A8"
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
+      "id": "binary-dmloss",
+      "title": "Loss di distribution matching (spunto da DMQuant)",
+      "status": "planned",
+      "summary": "Idea (22 dic): sostituire o affiancare l'imitazione immagine per immagine del modello FP (MSE + LPIPS) con una loss sulla distribuzione, basata su un modello di score (come la VSD di OSEDiff). DMQuant (arXiv 2612.08127) mostra che la regressione degrada i generatori a pochi bit. Mira al nostro difetto principale: FID +16 rispetto a FreqOrtho, trama a righe del W4A8.",
+      "detail": [
+       "Fonte: DMQuant, generatori one-step text-to-image a W2A4 (FID COCO da 84,6 a 52,3 su PixArt-OneStep).",
+       "Costo: medio-alto. Serve un modello di score in memoria oltre a studente e insegnante (24 GB stretti: gradient checkpointing, LoRA per lo score).",
+       "Test: ripartire dal W8A8 o dal W4A8 con la nuova loss per pochi passi, confrontando FID e DISTS su RealSR con le stesse metriche.",
+       "Probabilità: medie, ma è la metrica che ci manca. Da chiedere prima di partire."
+      ],
+      "params": [
+       [
+        "loss",
+        "MSE + LPIPS + distribution matching"
+       ],
+       [
+        "score",
+        "SD 2.1 + LoRA"
+       ],
+       [
+        "training",
+        "sì"
+       ]
+      ],
+      "diagram": {
+       "alt": "W8A8 addestrato con MSE e LPIPS verso FP più una loss di distribution matching da un modello di score",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet W8A8 (264 MB)",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "pesi 1 e 8 bit, attivazioni 8"
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "FreqOrtho FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "insegnante"
+        },
+        {
+         "id": "mse",
+         "k": "op",
+         "t": "MSE",
+         "x": 410,
+         "y": 130,
+         "w": 68
+        },
+        {
+         "id": "score",
+         "k": "back",
+         "t": "Score SD 2.1",
+         "x": 720,
+         "y": 130,
+         "w": 150,
+         "s": "distribution matching"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ],
+        [
+         "unet",
+         "mse",
+         "loss"
+        ],
+        [
+         "teach",
+         "mse",
+         "loss"
+        ],
+        [
+         "out",
+         "score",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
+      "id": "binary-sparse",
+      "title": "Rami FP sparso e a basso rango (spunto da BiMaCoSR)",
+      "status": "planned",
+      "summary": "Idea (22 dic): pochi pesi estremi (0,1-1%) restano FP in forma sparsa e un ramo a basso rango, inizializzato con la SVD dell'errore di binarizzazione, assorbe il resto. Potrebbe sostituire i blocchi ad alta risoluzione a 8 bit e scendere sotto 264 MB senza la trama del W4A8.",
+      "detail": [
+       "Fonte: BiMaCoSR (ICML 2025), sparse matrix branch e low-rank matrix branch su SinSR binarizzato.",
+       "Test economico, senza training: errore verso FP (LPIPS) a parità di MB, contro i blocchi ad alta risoluzione a 8 e 4 bit.",
+       "Differenza da noi: la LoRA di FreqOrtho resta FP ma non nasce dall'errore di binarizzazione.",
+       "Probabilità: medie. Da chiedere prima di partire."
+      ],
+      "params": [
+       [
+        "quota_sparsa_percento",
+        "0.1-1"
+       ],
+       [
+        "rango",
+        "8-32"
+       ],
+       [
+        "training",
+        "no (test)"
+       ]
+      ],
+      "diagram": {
+       "alt": "UNet a 1 bit con un ramo sparso FP dei pesi estremi e un ramo a basso rango inizializzato dalla SVD dell'errore",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet 1 bit + rami FP",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "sparso + basso rango (SVD)"
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
+      "id": "binary-rot-a4",
+      "title": "Rotazione dei canali per attivazioni a 4 bit (spunto da QuantFace, TRecQ-DM)",
+      "status": "planned",
+      "summary": "Idea (22 dic): rotazione di Hadamard più riscalamento dei canali prima della quantizzazione delle attivazioni, per uniformarle. Con A4 eravamo a LPIPS verso FP 0,35 (scartato). Se funziona: W1A4, contro il W4A4 di QArtSR.",
+      "detail": [
+       "Fonti: QuantFace (rotation-scaling channel balancing, 4-6 bit), TRecQ-DM (scale equivalenti per canale, W4A4 con INT4 reale).",
+       "Test economico, senza training: A4 con e senza rotazione sul W8A8, LPIPS verso FP.",
+       "Probabilità: medio-basse a 1 bit. Da chiedere prima di partire."
+      ],
+      "params": [
+       [
+        "bit_attivazioni",
+        "4"
+       ],
+       [
+        "rotazione",
+        "Hadamard"
+       ],
+       [
+        "training",
+        "no (test)"
+       ]
+      ],
+      "diagram": {
+       "alt": "UNet a 1 bit con attivazioni a 4 bit dopo una rotazione di Hadamard dei canali",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet W1A4 + rotazione",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "Hadamard prima delle attivazioni a 4 bit"
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
+      "id": "binary-featloss",
+      "title": "Imitazione delle feature intermedie (spunto da BinaryDM, BiDM)",
+      "status": "planned",
+      "summary": "Idea (22 dic): loss sulle feature interne della UNet rispetto a FreqOrtho FP, proiettate a basso rango (BinaryDM, LRM) o confrontate a patch (BiDM, SPD). Aiuta l'ottimizzazione dei pesi binari; da provare contro la trama a righe del W4A8. Variante: binarizzatore a più basi che converge a una (BinaryDM, EBB).",
+      "detail": [
+       "Costo: basso, una loss in più nel training attuale.",
+       "Test: training del W4A8 per 10 000 passi con la loss in più, confronto con il W4A8 a 10 000 passi (LPIPS verso FP 0,116) e controllo visivo delle righe.",
+       "Probabilità: medie. Da chiedere prima di partire."
+      ],
+      "params": [
+       [
+        "loss",
+        "MSE + LPIPS + feature"
+       ],
+       [
+        "proiezione",
+        "basso rango o patch"
+       ],
+       [
+        "training",
+        "sì"
+       ]
+      ],
+      "diagram": {
+       "alt": "W4A8 addestrato con MSE e LPIPS più una loss sulle feature intermedie rispetto a FreqOrtho FP",
+       "nodes": [
+        {
+         "id": "lr",
+         "k": "img",
+         "t": "LR",
+         "x": 0,
+         "y": 0
+        },
+        {
+         "id": "enc",
+         "k": "enc",
+         "t": "VAE enc",
+         "x": 92,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "unet",
+         "k": "new",
+         "t": "UNet W4A8 (202 MB)",
+         "x": 218,
+         "y": 0,
+         "w": 260,
+         "s": "pesi 4 e 1 bit, attivazioni 8"
+        },
+        {
+         "id": "dec",
+         "k": "dec",
+         "t": "VAE dec",
+         "x": 514,
+         "y": 0,
+         "w": 90
+        },
+        {
+         "id": "out",
+         "k": "img",
+         "t": "SR",
+         "x": 640,
+         "y": 0
+        },
+        {
+         "id": "teach",
+         "k": "back",
+         "t": "FreqOrtho FP",
+         "x": 514,
+         "y": 130,
+         "w": 170,
+         "s": "insegnante"
+        },
+        {
+         "id": "feat",
+         "k": "op",
+         "t": "feature",
+         "x": 330,
+         "y": 130,
+         "w": 110,
+         "s": "basso rango / patch"
+        }
+       ],
+       "edges": [
+        [
+         "lr",
+         "enc"
+        ],
+        [
+         "enc",
+         "unet"
+        ],
+        [
+         "unet",
+         "dec"
+        ],
+        [
+         "dec",
+         "out"
+        ],
+        [
+         "unet",
+         "feat",
+         "loss"
+        ],
+        [
+         "teach",
+         "feat",
+         "loss"
+        ]
+       ],
+       "labels": []
+      }
+     },
+     {
       "id": "binary-auto",
       "title": "Precisione mista automatica e generale",
       "status": "planned",
@@ -7030,7 +7543,8 @@
        "Rischio: se il pattern è uguale in tutti i modelli il metodo si riduce alla regola fissa 'alta risoluzione in fp16'.",
        "Test economico proposto: (a) sui dati della diagnosi, il criterio MSE di BitsFusion ordina i gruppi come i criteri sulla texture? (b) prova a 1 bit senza training per gruppo su OSEDiff e PiSA-SR. Probabilità stimate: workshop 50-60%, conferenza principale 25-30%. Dipende dall'esito della variante 5.",
        "Perché serve: oggi i bit di ogni blocco vengono dai nostri test su FreqOrtho, e un revisore può dire che è solo una buona configurazione. Dopo binary-lowbit la scelta è tra 1, 4 e 8 bit, non più solo tra 1 bit e fp16.",
-       "Legame con binary-speed (proposta): il metodo sceglie i bit sotto un budget di memoria o di tempo misurato, e include anche la VAE. Da verificare la novità: la quantizzazione guidata dall'hardware esiste già (HAQ, CVPR 2019)."
+       "Legame con binary-speed (proposta): il metodo sceglie i bit sotto un budget di memoria o di tempo misurato, e include anche la VAE. Da verificare la novità: la quantizzazione guidata dall'hardware esiste già (HAQ, CVPR 2019).",
+       "Lavori precedenti da citare e usare come baseline (22 dic): BitsFusion (bit per layer dalla sensibilità), Q-DiT4SR (bit per layer senza dati, rate-distortion), QuantFace (programmazione intera su errore e metriche percettive), HAQ. Differenziarsi: scelta a 1 bit con budget di memoria e tempo che include il VAE."
       ],
       "params": [
        [
@@ -7133,7 +7647,8 @@
        "Test economico, senza training, sul PC dell'utente: (a) tempi reali di VAE e UNet su CPU; (b) un singolo layer con pesi a 1 bit e attivazioni a 8 bit contro INT8 ottimizzato e fp32. Si va avanti solo se è almeno 1,5 volte più veloce di INT8.",
        "Se il test passa: kernel per CPU e VAE leggera (distillata o potata). La VAE è la parte che conta di più e può costare qualità. Per la sola memoria si può provare prima la VAE a 8 bit.",
        "GPU, in alternativa: kernel Triton che legge i segni impacchettati durante la moltiplicazione, o calcoli interi con le attivazioni a 8 bit. Vale lo stesso limite della VAE.",
-       "Rischi: giorni di lavoro e accelerazione incerta. Il confronto con QArtSR (binary-compare) viene prima."
+       "Rischi: giorni di lavoro e accelerazione incerta. Il confronto con QArtSR (binary-compare) viene prima.",
+       "Riferimento (22 dic): TRecQ-DM (arXiv 2612.23758) riporta per modelli di diffusione per SR a W4A4 accelerazioni INT4 reali del denoiser di 2,9-4,5 volte e compressione di 6,2-6,5 volte."
       ],
       "params": [
        [
