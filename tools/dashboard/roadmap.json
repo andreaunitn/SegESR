@@ -6825,15 +6825,15 @@
      {
       "id": "binary-compare",
       "title": "Confronto con QArtSR e gli altri metodi compressi",
-      "status": "running",
-      "summary": "PassionSR in corso (job del 22 dic): RealSR e DRealSR conclusi, DIV2K in corso. QArtSR non si può testare: al 20 dicembre codice e pesi non sono pubblici, restano i numeri dell'articolo. A 8 bit il nostro W8A8 (UNet 264 MB) batte PassionSR U_W8A8 (UNet circa 870 MB, stima) su quasi tutte le metriche; a 6 bit PassionSR crolla (FID 190).",
+      "status": "done",
+      "summary": "PassionSR testato il 22 dic su RealSR, DRealSR e DIV2K. A 8 bit il nostro W8A8 (UNet 264 MB) batte PassionSR U_W8A8 (UNet circa 870 MB, stima) su quasi tutte le metriche; perde di poco su SSIM e sul FID di DIV2K. A 6 bit PassionSR crolla (FID 190 su RealSR). QArtSR non si può testare: codice e pesi non pubblici, restano i numeri dell'articolo.",
       "detail": [
        "Concorrente principale: QArtSR (4 e 2 bit, one-step su SD, parte da OSEDiff). Poi PassionSR (8 e 6 bit) e, a pari memoria, i modelli potati AdcSR e TinySR.",
        "Protocollo: stessi dataset (RealSR, DRealSR, DIV2K), stesso codice per le metriche, stesso conteggio della memoria della UNet (data_tools/efficiency.py).",
        "Attenzione: i modelli di partenza sono diversi (FreqOrtho per noi, OSEDiff per QArtSR). Va riportato anche quanto ogni metodo perde rispetto al proprio modello a precisione piena.",
        "Verifica del 20 dicembre, QArtSR: il repo github.com/libozhu03/QArtSR contiene solo README e figure, fermo al 10 marzo 2025, con \"Release code and pretrained models\" ancora da fare; niente release, niente su Hugging Face.",
        "Verifica del 20 dicembre, PassionSR: codice pubblico (github.com/libozhu03/PassionSR) e cartelle dei pesi su Google Drive per 8 e 6 bit, sulla sola UNet o su UNet e VAE. Non ancora scaricati né provati; una segnalazione aperta riporta immagini di solo rumore.",
-       "Da testare: PassionSR a 8 e 6 bit su RealSR, DRealSR e DIV2K con il nostro protocollo. Il suo punto di partenza, OSEDiff, è già misurato da noi (results_osediff.json).",
+       "Testato il 22 dic (job 1077027, circa 11 ore): PassionSR a 8 e 6 bit, sulla sola UNet (U) o su UNet e VAE (UV), più la versione a precisione piena, su RealSR, DRealSR e DIV2K con il nostro protocollo. Il suo punto di partenza, OSEDiff, era già misurato da noi (results_osediff.json).",
        "Numeri dell'articolo di QArtSR su RealSR (LPIPS / DISTS / MUSIQ): OSEDiff 0,303 / 0,181 / 67,4; 4 bit 0,376 / 0,222 / 64,9; 2 bit 0,583 / 0,298 / 41,0, anche con attivazioni a 4 e 2 bit. Da noi, rispetto a FreqOrtho (0,255 / 0,196 / 69,0): 264 MB 0,259 / 0,206 / 67,6; 202 MB a 10 000 passi 0,274 / 0,222 / 66,8, con attivazioni a 8 bit.",
        "Memoria della sola UNet, stima nostra per QArtSR: circa 430 MB a 4 bit e 215 MB a 2 bit. Confronto solo indicativo: modello di partenza, bit delle attivazioni e protocollo sono diversi (su DIV2K il loro OSEDiff ha PSNR 24,95, il nostro 23,76).",
        "PassionSR, setup del 22 dic: cluster/setup_passionsr.sh (codice a commit fisso, pacchetti in preset/external/passionsr_deps, pesi in preset/models/passionsr), inferenza con data_tools/passionsr_test.py. SD 2.1 in formato LDM non è più su Hugging Face: lo ricaviamo dai nostri pesi diffusers con lo script ufficiale di conversione (differenze ≤ 1e-5, normalizzazioni del checkpoint identiche alle nostre).",
@@ -6841,7 +6841,8 @@
        "Controllo della catena: passionsr_fp ≈ nostro OSEDiff (RealSR PSNR 25,28 contro 25,17, LPIPS 0,288 contro 0,292, MUSIQ 68,8 contro 69,1; FID 134 contro 124).",
        "RealSR (PSNR / LPIPS / DISTS / FID / MUSIQ / MANIQA): PassionSR U_W8A8 25,46 / 0,286 / 0,210 / 143 / 66,0 / 0,428; UV_W8A8 25,50 / 0,296 / 0,215 / 137 / 65,7 / 0,422; U_W6A6 24,23 / 0,308 / 0,250 / 189 / 55,0 / 0,307; UV_W6A6 24,89 / 0,361 / 0,274 / 190 / 49,1 / 0,255. Nostro W8A8: 26,66 / 0,259 / 0,206 / 127 / 67,6 / 0,428.",
        "DRealSR: il nostro W8A8 batte PassionSR U_W8A8 su tutto tranne la SSIM (LPIPS 0,282 contro 0,297, FID 141 contro 144, MANIQA 0,437 contro 0,420).",
-       "Perdita rispetto al proprio modello a precisione piena (RealSR): PassionSR W8A8 FID +9, MUSIQ −2,8, MANIQA −0,035; noi FID +16, MUSIQ −1,4, MANIQA −0,025. Simili, ma con compressione molto maggiore. Modelli di partenza diversi: per chiudere il punto serve binary-osediff.",
+       "DIV2K (PSNR / LPIPS / DISTS / FID / MUSIQ / MANIQA): PassionSR U_W8A8 24,20 / 0,321 / 0,213 / 31,9 / 62,3 / 0,376; UV_W8A8 24,17 / 0,322 / 0,216 / 32,0 / 61,2 / 0,370; U_W6A6 22,98 / 0,440 / 0,292 / 72,2 / 44,2 / 0,219; UV_W6A6 23,53 / 0,456 / 0,305 / 76,8 / 38,4 / 0,170. Nostro W8A8: 24,75 / 0,294 / 0,210 / 32,7 / 66,5 / 0,411. Perdiamo di poco su SSIM (0,621 contro 0,622) e FID (32,7 contro 31,9).",
+       "Perdita rispetto al proprio modello a precisione piena (RealSR): PassionSR W8A8 FID +9, MUSIQ −2,8, MANIQA −0,035; noi FID +16, MUSIQ −1,4, MANIQA −0,025. Simili, ma con compressione molto maggiore. Modelli di partenza diversi: per chiudere il punto serve binary-osediff. Su DIV2K il FID peggiora di più per noi: +9,1 (23,6 → 32,7) contro +4,1 (27,8 → 31,9).",
        "I tempi per immagine di PassionSR non contano: la quantizzazione è simulata, come nel codice ufficiale."
       ],
       "params": [
