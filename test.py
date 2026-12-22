@@ -64,6 +64,8 @@ def main(argv=None):
     quantized = load_lowbit(model.unet, checkpoint)
     if quantized:
         print(f"{len(checkpoint['weights'])} layers with 8- or 4-bit weights, {len(quantized)} with quantized inputs", flush=True)
+    if "vae" in checkpoint:   # the tiled VAE calls the same modules: the hooks act on every tile
+        print(f"{len(load_lowbit(model.vae, checkpoint['vae']))} VAE layers at low bits", flush=True)
     from src.my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix   # FreqOrtho-SR, on the path now
 
     names = sorted(glob.glob(f"{args.input_image}/*.png")) if os.path.isdir(args.input_image) else [args.input_image]

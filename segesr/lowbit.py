@@ -8,20 +8,56 @@ weights have it, for those with 1-bit weights (+-1) s = 1. Weights of 4 or 8 bit
 values, one step per output channel. LoRAs (they read the original input), biases, conv_in, conv_out, the time embedding
 and the products between activations in the attention are not quantized. The quantization is simulated in floating point.
 
+Rotation (optional, layers with 8- or 4-bit weights; roadmap: binary-rot-a4): the input channels are also turned by an
+orthogonal matrix R after the scaling, x W^T = ((x / s) R) (W s R)^T, so that a few channels with large values are
+spread over all of them; (x / s) R is quantized and W s R gets the weight steps. R is not stored: rotation() makes it
+from the channel count and a seed.
+
 A low-bit checkpoint (binary_lowbit.py makes the first one, train.py --lowbit trains it) is a binary checkpoint
 (segesr/binary.py) with two more entries:
-  inputs   layer -> bits, lo, hi and, with 8- or 4-bit weights, scale (s)
+  inputs   layer -> bits, lo, hi and, with 8- or 4-bit weights, scale (s) and optionally rotation (its seed)
   weights  layer -> shape, bits, codes (packed integers) and step
-and source, the run and step whose 1-bit weights it holds.
+and source, the run and step whose 1-bit weights it holds. Optionally vae: inputs and weights of the VAE layers in the
+same format (fixed, not trained), applied by load_lowbit(model.vae, checkpoint["vae"]).
 
 In training (attach) s is fixed, while lo, hi and the steps are learned (LSQ) as a factor exp(p) of their initial value,
 so that the learning rate is a relative change; weights and inputs get the straight-through gradient, zero where they
 are clipped. The two autograd functions keep only their arguments for the backward pass, to save memory.
 """
 
+import math
+
 import numpy as np
 import torch
 import torch.nn as nn
+
+# ---------------------------------------------------------------- rotation
+
+def hadamard(n):
+    h = torch.ones(1, 1)
+    while len(h) < n:
+        h = torch.cat([torch.cat([h, h], 1), torch.cat([h, -h], 1)])
+    return h / math.sqrt(n)
+
+def rotation(channels, seed=0):
+    """Orthogonal channels x channels matrix: random signs x (random orthogonal of the odd part kron Hadamard), e.g.
+    320 = 5 x 64. The same for the same channels and seed."""
+
+    two = channels & -channels
+    g = torch.Generator().manual_seed(seed * 100003 + channels)
+    q, r = torch.linalg.qr(torch.randn(channels // two, channels // two, generator=g, dtype=torch.float64))
+    q = (q * torch.sign(torch.diagonal(r))).contiguous()
+    flips = torch.where(torch.rand(channels, generator=g) < 0.5, -1.0, 1.0).double()
+    return (flips[:, None] * torch.kron(q, hadamard(two).double())).float()
+
+def rotate(t, R, dim):
+    """t times R along dimension dim (the input channels)."""
+    return (t.movedim(dim, -1) @ R.to(t.device, t.dtype)).movedim(-1, dim)
+
+def rotation_of(entry, channels, device="cpu"):
+    """R of an `inputs` entry, or None."""
+    seed = entry.get("rotation")
+    return None if seed is None else rotation(channels, int(seed)).to(device)
 
 # ---------------------------------------------------------------- quantizers
 
@@ -117,22 +153,40 @@ def unpack_codes(entry):
         codes = np.stack([codes >> 4, codes & 15], 1).reshape(-1).astype(np.int16) - 8
     return torch.from_numpy(codes[:int(np.prod(entry["shape"]))].astype(np.float32)).reshape(entry["shape"])
 
-def pack_weight(w, s, step, bits):
-    """Entry of `weights`: w is the full-precision weight, s one factor per input channel (any shape)."""
+def pack_weight(w, s, step, bits, R=None):
+    """Entry of `weights`: w is the full-precision weight, s one factor per input channel (any shape), R the rotation
+    or None; step is that of W s R."""
 
     if bits not in (4, 8):
         raise ValueError(f"weights of {bits} bits")
     w = w.detach().float()
+    ws = w * along_inputs(s.to(w.device), w)
+    ws = ws if R is None else rotate(ws, R, 1)
     return {"shape": list(w.shape), "bits": bits, "step": step.detach().float().flatten().cpu(),
-            "codes": pack_codes(weight_codes(w * along_inputs(s, w), step, bits), bits)}
+            "codes": pack_codes(weight_codes(ws, step.to(w.device), bits), bits)}
 
-def pack_input(lo, hi, bits, s=None):
+def pack_input(lo, hi, bits, s=None, rotation_seed=None):
     out = {"bits": bits, "lo": lo.detach().float().cpu().reshape(()), "hi": hi.detach().float().cpu().reshape(())}
-    return out if s is None else {**out, "scale": s.detach().float().flatten().cpu()}
+    if s is not None:
+        out["scale"] = s.detach().float().flatten().cpu()
+    if rotation_seed is not None:
+        out["rotation"] = int(rotation_seed)
+    return out
 
-def unpack_weight(entry, scale):
-    w = unpack_codes(entry)
-    return w * entry["step"].reshape(-1, *[1] * (w.dim() - 1)) / along_inputs(scale, w)
+def unpack_weight(entry, scale, R=None):
+    """The weight the layer computes with in floating point: step * codes, turned back by R^T, divided by s."""
+    w = unpack_codes(entry) * entry["step"].reshape(-1, *[1] * (len(entry["shape"]) - 1))
+    w = w if R is None else rotate(w, R.T.cpu(), 1)
+    return w / along_inputs(scale, w)
+
+def quant_input(x, s, R, lo, hi, bits):
+    """s * fake_quant((x / s) R) R^T in the precision of x, with the straight-through gradient; R None: QuantInput."""
+    if R is None:
+        return QuantInput.apply(x, s, lo, hi, bits)
+    dim = 1 if s.dim() == 4 else -1
+    v = rotate(x.float() / s, R, dim)
+    v = QuantInput.apply(v, torch.ones((), device=v.device), lo, hi, bits)
+    return (rotate(v, R.T, dim) * s).to(x.dtype)
 
 def input_scale(entry, module):
     """s in the shape that multiplies the input of the layer."""
@@ -147,13 +201,15 @@ def load_lowbit(unet, checkpoint):
     modules, handles = dict(unet.named_modules()), []
     with torch.no_grad():
         for name, entry in checkpoint.get("weights", {}).items():
-            w = modules[name].weight
-            w.copy_(unpack_weight(entry, checkpoint["inputs"][name]["scale"]).to(w.device, w.dtype))
+            w, inputs = modules[name].weight, checkpoint["inputs"][name]
+            w.copy_(unpack_weight(entry, inputs["scale"], rotation_of(inputs, w.shape[1])).to(w.device, w.dtype))
     for name, entry in checkpoint.get("inputs", {}).items():
         m = modules[name]
-        args = input_scale(entry, m), entry["lo"].to(m.weight.device), entry["hi"].to(m.weight.device), entry["bits"]
+        device = m.weight.device
+        args = (input_scale(entry, m), rotation_of(entry, m.weight.shape[1], device), entry["lo"].to(device),
+                entry["hi"].to(device), entry["bits"])
         handles.append(m.register_forward_pre_hook(
-            lambda module, inputs, args=args: (QuantInput.apply(inputs[0], *args), *inputs[1:])))
+            lambda module, inputs, args=args: (quant_input(inputs[0], *args), *inputs[1:])))
     return handles
 
 # ---------------------------------------------------------------- training
@@ -169,6 +225,8 @@ class LowBit(nn.Module):
         self.register_buffer("lo0", inputs["lo"].to(device))
         self.register_buffer("hi0", inputs["hi"].to(device))
         self.p_lo, self.p_hi = (nn.Parameter(torch.zeros((), device=device)) for _ in range(2))
+        self.rotation_seed = inputs.get("rotation")
+        self.register_buffer("R", rotation_of(inputs, module.weight.shape[1], device))
         if weights:
             self.register_buffer("s_w", along_inputs(inputs["scale"], module.weight).to(device))
             self.register_buffer("step0", weights["step"].reshape(-1, *[1] * (module.weight.dim() - 1)).to(device))
@@ -181,10 +239,13 @@ class LowBit(nn.Module):
         return self.step0 * self.p_step.exp()
 
     def input(self, x):
-        return QuantInput.apply(x, self.s, *self.range(), self.a_bits)
+        return quant_input(x, self.s, self.R, *self.range(), self.a_bits)
 
     def weight(self, w):
-        return QuantWeight.apply(w, self.s_w, self.step(), self.w_bits)
+        if self.R is None:
+            return QuantWeight.apply(w, self.s_w, self.step(), self.w_bits)
+        q = QuantWeight.apply(rotate(w * self.s_w, self.R, 1), torch.ones((), device=w.device), self.step(), self.w_bits)
+        return rotate(q, self.R.T, 1) / self.s_w
 
 def attach(unet, checkpoint):
     """Training form, after binarize_layers() on every layer of the checkpoint. Returns the learned factors."""
@@ -204,9 +265,10 @@ def pack_lowbit(unet, source):
             low = getattr(m, "low", None)
             if low is None:
                 continue
-            out["inputs"][name] = pack_input(*low.range(), low.a_bits, low.s if low.w_bits > 1 else None)
+            out["inputs"][name] = pack_input(*low.range(), low.a_bits, low.s if low.w_bits > 1 else None,
+                                             low.rotation_seed)
             if low.w_bits > 1:
-                out["weights"][name] = pack_weight(m.weight, low.s, low.step(), low.w_bits)
+                out["weights"][name] = pack_weight(m.weight, low.s, low.step(), low.w_bits, low.R)
     return out
 
 def load_shadows(unet, checkpoint, state_path):

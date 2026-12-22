@@ -38,7 +38,6 @@ Usage (from the repository root; on the cluster: TEST=ideas sbatch cluster/binar
 """
 
 import json
-import math
 import time
 from pathlib import Path
 
@@ -48,7 +47,7 @@ import torch.nn as nn
 from binary_act_quant import Bench, Observer, best_range, is_conv, parse_args
 from binary_hr_quant import FP, STRENGTHS, InputRanges, channel_scale, choose, unet_megabytes
 from segesr.binary import alpha_of, build_freqortho, binarizable, lora_parameters, signs
-from segesr.lowbit import along_inputs, fake_quant, load_lowbit, quant_weight
+from segesr.lowbit import along_inputs, fake_quant, load_lowbit, quant_weight, rotate, rotation
 
 FREE_RISE = 0.02
 VAE_MAX_RISE = 0.01
@@ -59,26 +58,6 @@ ROT = {f"w{w}a{a}{k}{b}": (w, a, k.strip("-") or "smooth", b.strip("-") or "plai
 VAE_SKIP = ("encoder.conv_in", "decoder.conv_out", "quant_conv", "post_quant_conv")
 
 # ---------------------------------------------------------------- rotation
-
-def hadamard(n):
-    h = torch.ones(1, 1)
-    while len(h) < n:
-        h = torch.cat([torch.cat([h, h], 1), torch.cat([h, -h], 1)])
-    return h / math.sqrt(n)
-
-def rotation(channels, seed=0):
-    """Orthogonal channels x channels matrix: random signs x (random orthogonal of the odd part kron Hadamard)."""
-
-    two = channels & -channels
-    g = torch.Generator().manual_seed(seed * 100003 + channels)
-    q, r = torch.linalg.qr(torch.randn(channels // two, channels // two, generator=g, dtype=torch.float64))
-    q = (q * torch.sign(torch.diagonal(r))).contiguous()
-    flips = torch.where(torch.rand(channels, generator=g) < 0.5, -1.0, 1.0).double()
-    return (flips[:, None] * torch.kron(q, hadamard(two).double())).float()
-
-def rotate(t, R, dim):
-    """t times R along dimension dim (the input channels)."""
-    return (t.movedim(dim, -1) @ R.to(t.device, t.dtype)).movedim(-1, dim)
 
 class RotQuantizer:
     """Forward pre-hook: x -> s * Q((x / s) R) R^T, what the layer sees when its weight holds s and R. R None: no

@@ -16,7 +16,10 @@ LoRAs of the student change).
 --lowbit <checkpoint of binary_lowbit.py> (roadmap: binary-lowbit): the whole UNet at low bits, starting from a finished
 run: 1-bit weights where that run has them, 8- or 4-bit weights in the layers it kept in full precision, inputs at 8 or 4
 bits (segesr/lowbit.py; bits and layers are those of the checkpoint). All the weights, the weight steps and the input
-ranges are trained; the 1-bit layers start from the shadow weights in the state.pt of that run.
+ranges are trained; the 1-bit layers start from the shadow weights in the state.pt of that run. A rotation of the inputs
+(checkpoint entry rotation) is kept as it is. The VAE quantization of the checkpoint (entry vae, fixed) is not applied in
+training, so that the validation compares with the full-precision model as in the other runs; it is copied into the
+saved checkpoints, for test.py.
 
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
@@ -222,11 +225,13 @@ def validate(model, teacher, prompt, net_lpips, val_set, batch=4):
 
 # ---------------------------------------------------------------- state
 
-def save_checkpoint(out, model, names, step, lora=False, source=None):
+def save_checkpoint(out, model, names, step, lora=False, source=None, vae=None):
     path = out / "checkpoints" / f"binary_{step}.pt"
     content = pack(model.unet, names, lora=lora)
     if source:
         content.update(pack_lowbit(model.unet, source))
+    if vae:
+        content["vae"] = vae
     torch.save(content, f"{path}.tmp")
     os.replace(f"{path}.tmp", path)
 
@@ -295,10 +300,10 @@ def main(argv=None):
     net_lpips.requires_grad_(False)
     sizes = group_sizes(model.unet)
     calib = args.mode == "calib"
-    lowbit, source, ranges = None, None, []
+    lowbit, source, ranges, vae = None, None, [], None
     if args.lowbit:
         lowbit = torch.load(args.lowbit, map_location="cpu", weights_only=True)
-        source = lowbit["source"]
+        source, vae = lowbit["source"], lowbit.get("vae")
         params, names = binarize_layers(model.unet, lambda n: n in lowbit["layers"] or n in lowbit["weights"])
         ranges = attach(model.unet, lowbit)
         names = [n for n in names if n in lowbit["layers"]]
@@ -337,7 +342,7 @@ def main(argv=None):
             n = load_shadows(model.unet, lowbit, Path(source["run"]) / "state.pt")
             print(f"Shadow weights of {n} 1-bit layers from {source['run']}, step {source['step']}", flush=True)
         append_json(out / "val.jsonl", {"step": 0, **validate(model, teacher, prompt, net_lpips, val_set)})
-        save_checkpoint(out, model, names, 0, calib, source)   # zero-shot binarization of FreqOrtho-SR
+        save_checkpoint(out, model, names, 0, calib, source, vae)   # zero-shot binarization of FreqOrtho-SR
     data = batches(train_set, args, step)
 
     sums, n_sums, t_log = {}, 0, time.time()
@@ -378,7 +383,7 @@ def main(argv=None):
             append_json(out / "val.jsonl", {"step": step, **validate(model, teacher, prompt, net_lpips, val_set)})
             train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
-            save_checkpoint(out, model, names, step, calib, source)
+            save_checkpoint(out, model, names, step, calib, source, vae)
             save_state(state_path, params, optimizer, scaler, step)
         if args.stop_after_minutes and time.time() - start_time > 60 * args.stop_after_minutes and step < args.max_steps:
             save_state(state_path, params, optimizer, scaler, step)
