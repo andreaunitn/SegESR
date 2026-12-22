@@ -475,6 +475,8 @@ const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-150
   "freqortho_sam_zero"]);
 const isOurModel = m => (m === "seesr" || m.startsWith("segesr") || m.startsWith("freqortho") || m.startsWith("binary"))
   && !HIDDEN_MODELS.has(m);
+// Baselines of the current comparison (roadmap: binary-compare), shown next to our models in testing and evaluations
+const isShownModel = m => isOurModel(m) || m.startsWith("passionsr") || m === "osediff";
 
 const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto",
   sam2: "SAM 2", m2f: "Mask2Former", loading: "Avvio" };
@@ -515,7 +517,7 @@ function testCard(t) {
 
 function renderTesting(allTests) {
   // Same models as the Valutazioni section; rows of a job not started yet have no model
-  const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.kind === "seghall" || (r.model ? isOurModel(r.model) : ACTIVE.has(r.state))) }))
+  const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.kind === "seghall" || (r.model ? isShownModel(r.model) : ACTIVE.has(r.state))) }))
     .filter(t => t.rows.length);
   const active = tests.filter(t => ACTIVE.has(t.state));
   const done = tests.filter(t => !ACTIVE.has(t.state));
@@ -529,7 +531,7 @@ function defaultModels(models, mtimes) {
 
 function renderEval(evaluations) {
   const results = evaluations.results;
-  const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isOurModel).sort();
+  const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isShownModel).sort();
   let chosen = store.get("models", null);
   if (!chosen) chosen = defaultModels(models, evaluations.mtimes);
   // Models that appeared since the selection was saved are added when they are among the default ones

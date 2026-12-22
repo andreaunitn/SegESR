@@ -527,7 +527,8 @@ def onestep_testing_runs(all_jobs):
         script, _ = submit_args(job)
         if script != "cluster/onestep_baselines.sh":
             continue
-        text = read_head(job["log"]) + read_tail(job["log"], 1024 * 1024) if job["state"] != "PENDING" else ""
+        # The whole log (a few MB at most): a model and dataset may sit anywhere in a long job of several models
+        text = read_head(job["log"], 32 * 1024 * 1024) if job["state"] != "PENDING" else ""
         sections = ONESTEP_SECTION_RE.findall(text)
         if not sections:
             # Not started yet: the model is unknown (it is in the environment), the dataset may end the job name
