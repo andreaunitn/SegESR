@@ -7375,7 +7375,7 @@
      {
       "id": "binary-rot-a4",
       "title": "Rotazione dei canali per attivazioni a 4 bit (spunto da QuantFace, TRecQ-DM)",
-      "status": "passed",
+      "status": "running",
       "summary": "Superato il 22 dic per i blocchi ad alta risoluzione: con riscalamento più rotazione il W4A4 (194 MB, attivazioni a 4 bit ovunque) passa da LPIPS verso FP 0,337 a 0,145 senza training, al livello del W4A8 (0,148). Sui layer a 1 bit la rotazione non serve: i pesi binari nella base ruotata peggiorano (passo 0: 0,321 contro 0,266).",
       "detail": [
        "Fonti: QuantFace (rotation-scaling channel balancing, 4-6 bit), TRecQ-DM (scale equivalenti per canale, W4A4 con INT4 reale).",
@@ -7384,7 +7384,8 @@
        "Test senza training lanciato il 22 dic (job 1077062, binary/quick_tests/ideas.py, TEST=ideas di cluster/binary/quick_tests.sh), insieme agli altri due spunti (binary-vae8, binary-sparse, binary-rot-a4); risultati in preset/train_output/binary_ideas/mix_hr/results.json.",
        "Configurazioni: W8A4 e W4A4 con riscalamento, rotazione, o riscalamento più rotazione; sui layer a 1 bit rotazione solo simulata (limite superiore). Più bin0-plain contro bin0-rot: pesi a 1 bit nella base ruotata, dai pesi a precisione piena come al passo 0. Regole: W4A4 addestrabile se ≤ LPIPS del passo 0 (0,266); W8A4 gratis se ≤ W8A8 + 0,02; base ruotata usabile se bin0-rot ≤ bin0-plain + 0,02.",
        "Risultati (LPIPS verso FP): W8A8 0,087 (controllo; 0,085 nel test precedente). W8A4: riscalamento 0,133, rotazione 0,127, entrambi 0,116, più rotazione simulata sui layer a 1 bit 0,108. W4A4: riscalamento 0,337, rotazione 0,157, entrambi 0,145, più rotazione simulata 0,135. Base dei pesi a 1 bit dal modello FP: normale 0,266 (riproduce il passo 0), ruotata 0,321.",
-       "Regole: W4A4 addestrabile sì (0,145 ≤ 0,266); W8A4 gratis no (0,116 contro 0,107); base ruotata a 1 bit usabile no. Prossimo passo possibile: training del W4A4 con riscalamento e rotazione sui blocchi ad alta risoluzione e attivazioni a 4 bit senza rotazione sui layer a 1 bit, come il training del W4A8 (serve la rotazione nel formato lowbit). Da chiedere."
+       "Regole: W4A4 addestrabile sì (0,145 ≤ 0,266); W8A4 gratis no (0,116 contro 0,107); base ruotata a 1 bit usabile no. Prossimo passo possibile: training del W4A4 con riscalamento e rotazione sui blocchi ad alta risoluzione e attivazioni a 4 bit senza rotazione sui layer a 1 bit, come il training del W4A8 (serve la rotazione nel formato lowbit). Da chiedere.",
+       "Training lanciato il 23 dic (job 1077070, code c7cc499): CONFIGS=w4a4r OUT=preset/train_output/binary_lowbit/mix_hr_rot TRAIN=w4a4r TRAIN_STEPS=30000 cluster/binary/make_lowbit.sh; checkpoint con tutto il VAE a 8 bit (binary-vae8), applicato solo allo studente nel training. Partenza attesa circa 0,15 di LPIPS verso FP: sopra 0,16 si cancella."
       ],
       "params": [
        [
