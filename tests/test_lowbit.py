@@ -224,3 +224,37 @@ def test_entries_without_rotation_are_unchanged():
     s = lb.input_scale(entry, m)
     assert torch.equal(lb.quant_input(x, s, None, entry["lo"], entry["hi"], 4),
                        lb.QuantInput.apply(x, s, entry["lo"], entry["hi"], 4))
+
+
+@pytest.mark.parametrize("conv", [True, False])
+def test_rotated_input_quantizer_matches_the_composite_and_keeps_only_x(conv):
+    """RotQuantInput == rotate, QuantInput with s = 1, rotate back (the form it replaces), outputs and gradients; for the
+    backward pass it keeps the input only, not float32 rotated copies."""
+    torch.manual_seed(0)
+    channels = 48
+    x = (torch.randn(2, channels, 5, 5) if conv else torch.randn(3, 4, channels)).half().float()
+    s = torch.rand(channels).add(0.5)
+    s = s.reshape(1, -1, 1, 1) if conv else s
+    R, dim = lb.rotation(channels, 3), 1 if conv else -1
+    g = torch.randn_like(x)
+
+    def composite(x, lo, hi):
+        v = lb.rotate(x.float() / s, R, dim)
+        v = lb.QuantInput.apply(v, torch.ones(()), lo, hi, 4)
+        return (lb.rotate(v, R.T, dim) * s).to(x.dtype)
+
+    outs = []
+    for f in (composite, lambda x, lo, hi: lb.quant_input(x, s, R, lo, hi, 4)):
+        xi = x.clone().requires_grad_(True)
+        lo, hi = torch.tensor(-1.5, requires_grad=True), torch.tensor(1.2, requires_grad=True)
+        y = f(xi, lo, hi)
+        (y * g).sum().backward()
+        outs.append((y.detach(), xi.grad, lo.grad, hi.grad))
+    for a, b in zip(*outs):
+        assert torch.allclose(a, b, atol=1e-5, rtol=1e-4)
+
+    saved = []
+    with torch.autograd.graph.saved_tensors_hooks(lambda t: saved.append(t) or t, lambda t: t):
+        lb.quant_input(x.clone().requires_grad_(True), s, R, torch.tensor(-1.5), torch.tensor(1.2), 4)
+    big = [t for t in saved if t.numel() == x.numel()]
+    assert len(big) == 1 and big[0].dtype == x.dtype

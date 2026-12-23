@@ -179,14 +179,41 @@ def unpack_weight(entry, scale, R=None):
     w = w if R is None else rotate(w, R.T.cpu(), 1)
     return w / along_inputs(scale, w)
 
+class RotQuantInput(torch.autograd.Function):
+    """s * fake_quant((x / s) R) R^T in the precision of x, with the gradients of QuantInput in the rotated basis. Keeps
+    only x for the backward pass and computes the rotation again there: the float32 rotated copies of the inputs of
+    every layer do not fit the 24 GB of training."""
+
+    @staticmethod
+    def forward(ctx, x, s, R, lo, hi, bits, dim):
+        ctx.save_for_backward(x, s, R, lo, hi)
+        ctx.bits, ctx.dim = bits, dim
+        v = rotate(x.float() / s, R, dim)
+        return (rotate(fake_quant(v, lo, hi, bits), R.T, dim) * s).to(x.dtype)
+
+    @staticmethod
+    def backward(ctx, g):
+        x, s, R, lo, hi = ctx.saved_tensors
+        n, dim = 2 ** ctx.bits - 1, ctx.dim
+        step = ((hi - lo) / n).clamp_min(1e-8)
+        v = rotate(x.float() / s, R, dim) / step
+        code = torch.round(v) + torch.round(-lo / step)
+        below, above = code < 0, code > n
+        inside = ~(below | above)
+        gv = rotate(g.float() * s, R, dim)   # gradient of the quantized rotated input
+        g_lo = g_hi = None
+        if ctx.needs_input_grad[3] or ctx.needs_input_grad[4]:
+            rounding = (gv * inside * (torch.round(v) - v)).sum() / n
+            g_lo = ((gv * below).sum() - rounding).reshape(lo.shape)
+            g_hi = ((gv * above).sum() + rounding).reshape(hi.shape)
+        gx = (rotate(gv * inside, R.T, dim) / s).to(x.dtype) if ctx.needs_input_grad[0] else None
+        return gx, None, None, g_lo, g_hi, None, None
+
 def quant_input(x, s, R, lo, hi, bits):
     """s * fake_quant((x / s) R) R^T in the precision of x, with the straight-through gradient; R None: QuantInput."""
     if R is None:
         return QuantInput.apply(x, s, lo, hi, bits)
-    dim = 1 if s.dim() == 4 else -1
-    v = rotate(x.float() / s, R, dim)
-    v = QuantInput.apply(v, torch.ones((), device=v.device), lo, hi, bits)
-    return (rotate(v, R.T, dim) * s).to(x.dtype)
+    return RotQuantInput.apply(x, s, R, lo, hi, bits, 1 if s.dim() == 4 else -1)
 
 def input_scale(entry, module):
     """s in the shape that multiplies the input of the layer."""
