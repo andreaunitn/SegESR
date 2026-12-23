@@ -137,6 +137,30 @@ class QuantWeight(torch.autograd.Function):
         g_step = (g / s * d_step).sum(tuple(range(1, w.dim())), keepdim=True)
         return g * inside, None, g_step, None
 
+class RotQuantWeight(torch.autograd.Function):
+    """codes((w s) R) step R^T / s, with the gradients of QuantWeight in the rotated basis. Keeps only w (the parameter
+    itself) for the backward pass, not a float32 rotated copy of every weight."""
+
+    @staticmethod
+    def forward(ctx, w, s, R, step, bits):
+        ctx.save_for_backward(w, s, R, step)
+        ctx.bits = bits
+        return rotate(weight_codes(rotate(w * s, R, 1), step, bits) * step, R.T, 1) / s
+
+    @staticmethod
+    def backward(ctx, g):
+        w, s, R, step = ctx.saved_tensors
+        n = 2 ** (ctx.bits - 1) - 1
+        v = rotate(w * s, R, 1) / step
+        gq = rotate(g / s, R, 1)   # gradient of the quantized rotated weight
+        inside = torch.round(v).abs() <= n
+        g_step = None
+        if ctx.needs_input_grad[3]:
+            d_step = torch.where(inside, torch.round(v) - v, v.sign() * n)
+            g_step = (gq * d_step).sum(tuple(range(1, w.dim())), keepdim=True)
+        gw = rotate(gq * inside, R.T, 1) * s if ctx.needs_input_grad[0] else None
+        return gw, None, None, g_step, None
+
 # ---------------------------------------------------------------- checkpoint
 
 def pack_codes(codes, bits):
@@ -271,8 +295,7 @@ class LowBit(nn.Module):
     def weight(self, w):
         if self.R is None:
             return QuantWeight.apply(w, self.s_w, self.step(), self.w_bits)
-        q = QuantWeight.apply(rotate(w * self.s_w, self.R, 1), torch.ones((), device=w.device), self.step(), self.w_bits)
-        return rotate(q, self.R.T, 1) / self.s_w
+        return RotQuantWeight.apply(w, self.s_w, self.R, self.step(), self.w_bits)
 
 def attach(unet, checkpoint):
     """Training form, after binarize_layers() on every layer of the checkpoint. Returns the learned factors."""

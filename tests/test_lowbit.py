@@ -258,3 +258,36 @@ def test_rotated_input_quantizer_matches_the_composite_and_keeps_only_x(conv):
         lb.quant_input(x.clone().requires_grad_(True), s, R, torch.tensor(-1.5), torch.tensor(1.2), 4)
     big = [t for t in saved if t.numel() == x.numel()]
     assert len(big) == 1 and big[0].dtype == x.dtype
+
+
+@pytest.mark.parametrize("conv", [True, False])
+def test_rotated_weight_quantizer_matches_the_composite_and_keeps_only_w(conv):
+    """RotQuantWeight == rotate, QuantWeight with s = 1, rotate back (the form it replaces), outputs and gradients; for
+    the backward pass it keeps only the parameter, not float32 rotated copies of it."""
+    torch.manual_seed(0)
+    w0 = torch.randn(16, 48, 3, 3) if conv else torch.randn(16, 48)
+    s = lb.along_inputs(torch.rand(48).add(0.5), w0)
+    R = lb.rotation(48, 5)
+    step0 = lb.weight_step(lb.rotate(w0 * s, R, 1), 4)
+    g = torch.randn_like(w0)
+
+    def composite(w, step):
+        q = lb.QuantWeight.apply(lb.rotate(w * s, R, 1), torch.ones(()), step, 4)
+        return lb.rotate(q, R.T, 1) / s
+
+    outs = []
+    for f in (composite, lambda w, step: lb.RotQuantWeight.apply(w, s, R, step, 4)):
+        w = w0.clone().requires_grad_(True)
+        p = torch.zeros_like(step0, requires_grad=True)
+        y = f(w, step0 * p.exp())
+        (y * g).sum().backward()
+        outs.append((y.detach(), w.grad, p.grad))
+    for a, b in zip(*outs):
+        assert torch.allclose(a, b, atol=1e-5, rtol=1e-4)
+
+    w = w0.clone().requires_grad_(True)
+    saved = []
+    with torch.autograd.graph.saved_tensors_hooks(lambda t: saved.append(t) or t, lambda t: t):
+        lb.RotQuantWeight.apply(w, s, R, step0, 4)
+    big = [t for t in saved if t.numel() == w.numel()]
+    assert len(big) == 1 and big[0].data_ptr() == w.data_ptr()
