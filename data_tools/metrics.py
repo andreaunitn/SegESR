@@ -136,6 +136,11 @@ def main():
     with open(save_path, "w") as f:
         json.dump({args.dataset: results}, f, indent=4)
 
+    # Per-image values (FID is dataset-level), for paired comparisons: data_tools/paired_test.py
+    with open(os.path.join(save_dir, f"perimage_results_{args.name}.json"), "w") as f:
+        json.dump([{"image": image, **{metric: values[i] for metric, values in metrics.items()}}
+                   for i, image in enumerate(image_files)], f)
+
     print(f"Saved metrics to {save_path}")
     for metric, value in results:
         print(f"  {metric}: {value:.4f}")

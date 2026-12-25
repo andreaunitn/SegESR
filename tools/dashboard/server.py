@@ -88,6 +88,8 @@ def make_handler(args, state):
             url = urlparse(self.path)
             if url.path in ("/", "/index.html"):
                 self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/roadmap.json":
+                self.send(200, (HERE / "roadmap.json").read_bytes(), "application/json")
             elif url.path == "/api/status":
                 with state.lock:
                     body = {"status": state.status, "disk": state.disk, "disk_error": state.disk_error, "error": state.error,

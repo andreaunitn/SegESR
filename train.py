@@ -1,1183 +1,417 @@
+"""
+Binary FreqOrtho-SR: training of a one-step SD super-resolution model with 1-bit weights in the UNet (roadmap: binary).
+
+The UNet of FreqOrtho-SR is binarized (segesr/binary.py: alpha * sign(W) per output channel, weights only; every Linear
+and Conv2d except conv_in, conv_out and the time embedding, minus the groups of --keep_fp); the LoRAs of FreqOrtho-SR,
+the biases, the VAE and the text encoder stay in full precision. The binarized layers keep full-precision shadow weights,
+initialized from FreqOrtho-SR and trained with the straight-through estimator by distillation from the full-precision
+model (the same network with its original weights): MSE between the UNet outputs (--lambda_mse) and, optionally, LPIPS
+between the decoded images (--lambda_lpips), on the bicubic LR inputs of the LSDIR training set, with the empty prompt
+of inference.
+
+--mode calib (calibration, roadmap: binary-calib): the signs stay those of FreqOrtho-SR and only alpha (one per output
+channel) and the LoRA weights are trained; the teacher is then a separate full-precision copy of FreqOrtho-SR (the
+LoRAs of the student change).
+
+--lowbit <checkpoint of binary/make_lowbit.py> (roadmap: binary-lowbit): the whole UNet at low bits, starting from a finished
+run: 1-bit weights where that run has them, 8- or 4-bit weights in the layers it kept in full precision, inputs at 8 or 4
+bits (segesr/lowbit.py; bits and layers are those of the checkpoint). All the weights, the weight steps and the input
+ranges are trained; the 1-bit layers start from the shadow weights in the state.pt of that run. A rotation of the inputs
+(checkpoint entry rotation) is kept as it is. The VAE quantization of the checkpoint (entry vae: fixed, not trained) is
+applied to the student only: the student encodes and decodes with the quantized VAE, the teacher with a full-precision
+copy, so the MSE compares the output latents z - pred of the two and the validation compares the whole student with
+the full-precision model; it is copied into the saved checkpoints, for test.py.
+
+Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
+LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
+batch 1 with 2 accumulated batches per step fits a 24 GB GPU.
+
+Outputs in --output_dir: checkpoints/binary_<step>.pt (the binary weights: packed signs and alpha per layer, read by
+test.py), state.pt (resuming), log.jsonl (losses), val.jsonl (validation), config.json, FINISHED. With
+--stop_after_minutes the run saves its state and stops in time for the job limit; running the same command again
+resumes it.
+
+Usage (from the repository root, one-step environment, one GPU; on the cluster: cluster/onestep_train.sh):
+  python train.py --output_dir preset/train_output/binary/w1_all
+"""
+
 import argparse
-import gc
-import logging
+import copy
+import json
 import math
 import os
-import shutil
-import sys
+import random
 import time
-from collections import defaultdict
 from pathlib import Path
-
-from PIL import Image
-
-# Make `segesr` and the vendored `ram` / `basicsr` packages importable without installation
-PROJECT_ROOT = Path(__file__).resolve().parent
-for _path in (PROJECT_ROOT, PROJECT_ROOT / "third_party"):
-    if str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
-
-from packaging import version
-from tqdm.auto import tqdm
-from huggingface_hub import create_repo, upload_folder
 
 import numpy as np
 import torch
 import torch.nn.functional as F
+from PIL import Image
+from torchvision.transforms import functional as TF
 
-import transformers
-from transformers import AutoTokenizer
+from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, checkpoint_modules, clear_gate_records,
+                           decoder_blocks, group_sizes, lora_parameters, pack, selector)
+from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 
-from accelerate import Accelerator, DistributedDataParallelKwargs
-from accelerate.logging import get_logger
-from accelerate.utils import ProjectConfiguration, set_seed
+# Arguments that must not change when a run is resumed
+FIXED_ARGS = ["mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
+              "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit"]
+# settings added after some runs started: a config.json without them had the default
+LATER_ARGS = {"lpips_crop": 0, "lowbit": None}
 
-import diffusers
-from diffusers import AutoencoderKL, AutoencoderTiny, DDPMScheduler
-from diffusers.optimization import get_scheduler
-from diffusers.utils import check_min_version
-from diffusers.utils.import_utils import is_xformers_available
-
-# Will error if the minimal version of diffusers is not installed
-check_min_version("0.21.0.dev0")
-
-from ram.models.ram_lora import ram
-
-from segesr.dataloaders.paired_dataset import PairedCaptionDataset, collate_fn
-from segesr.losses import LPIPSLoss, SamPerceptualLoss
-from segesr.models.controlnet import ControlNetModel
-from segesr.models.unet_2d_condition import UNet2DConditionModel
-from segesr.utils.profiling import PhaseTimer
-from segesr.utils import (
-    decode_latents_to_rgb,
-    get_diffusion_target,
-    cast_frozen_params,
-    get_sam_kwargs,
-    get_tensorboard_writer,
-    to_tensorboard_image,
-    prepare_validation_conditions,
-    import_model_class_from_model_name_or_path,
-    init_sam_weights,
-    load_sam2,
-    parse_args_with_config,
-    predict_original_latents,
-    register_checkpoint_hooks,
-    repage_optimizer_states,
-    save_model_card,
-    unfreeze_params,
-    validation,
-    verify_weights,
-)
-
-logger = get_logger(__name__)
-
-SAM_IMAGE_ATTENTIONS = "sam2_image_attentions"
-SAM_SEGMENTATION_ATTENTIONS = "sam2_segmentation_attentions"
-
-def parse_args(input_args=None):
-    parser = argparse.ArgumentParser(description="SegESR training script.")
-
-    # Models
-    parser.add_argument(
-        "--pretrained_model_name_or_path",
-        type=str,
-        default="preset/models/stable-diffusion-2-base",
-        help="Path to pretrained model or model identifier from huggingface.co/models.",
-    )
-    parser.add_argument(
-        "--seesr_model_path",
-        type=str,
-        default=None,
-        help="SeeSR checkpoint used to initialize the UNet (and the ControlNet) when no self-trained weights are given.",
-    )
-    parser.add_argument(
-        "--unet_model_name_or_path",
-        type=str,
-        default=None,
-        help="Self-trained checkpoint (with a 'unet/' subfolder) to resume the UNet from.",
-    )
-    parser.add_argument(
-        "--controlnet_model_name_or_path",
-        type=str,
-        default=None,
-        help="Checkpoint (with a 'controlnet/' subfolder) to load the ControlNet from. If not specified, it is initialized from the UNet.",
-    )
-    parser.add_argument(
-        "--tiny_vae_path",
-        type=str,
-        default=None,
-        help="Path to the pretrained tiny VAE used to decode predictions for the perceptual losses.",
-    )
-    parser.add_argument(
-        "--ram_path",
-        type=str,
-        default="preset/models/ram_swin_large_14m.pth",
-        help="Path to the pretrained RAM model.",
-    )
-    parser.add_argument(
-        "--ram_ft_path",
-        type=str,
-        default=None,
-        help="Path to the DAPE weights.",
-    )
-    parser.add_argument(
-        "--revision",
-        type=str,
-        default=None,
-        help="Revision of pretrained model identifier from huggingface.co/models.",
-    )
-    parser.add_argument(
-        "--tokenizer_name",
-        type=str,
-        default=None,
-        help="Pretrained tokenizer name or path if not the same as model_name",
-    )
-
-    # Output & logging
-    parser.add_argument(
-        "--output_dir",
-        type=str,
-        default="preset/train_output/segesr",
-        help="The output directory where the model predictions and checkpoints will be written.",
-    )
-    parser.add_argument(
-        "--logging_dir",
-        type=str,
-        default=None,
-        help="TensorBoard log directory (default: 'tensorboard/<output_dir name>/train', next to the test logs of the run).",
-    )
-    parser.add_argument(
-        "--report_to",
-        type=str,
-        default="tensorboard",
-        help='The integration to report the results and logs to: "tensorboard", "wandb", "comet_ml" or "all".',
-    )
-    parser.add_argument(
-        "--tracker_project_name",
-        type=str,
-        default="SegESR",
-        help="The `project_name` argument passed to Accelerator.init_trackers.",
-    )
-    parser.add_argument(
-        "--seed",
-        type=int,
-        default=None,
-        help="A seed for reproducible training."
-    )
-
-    # Data
-    parser.add_argument(
-        "--root_folders",
-        type=str,
-        default="",
-        help="Comma-separated list of training data folders (see PairedCaptionDataset for the expected layout).",
-    )
-    parser.add_argument(
-        "--validation_data_dir",
-        type=str,
-        default=None,
-        help="Comma-separated list of folders with the same structure as the training data, used for the validation loss.",
-    )
-    parser.add_argument(
-        "--resolution",
-        type=int,
-        default=512,
-        help="The resolution of the training images.",
-    )
-    parser.add_argument(
-        "--null_text_ratio",
-        type=float,
-        default=0.5,
-        help="Probability of replacing the tag prompt with an empty string.",
-    )
-    parser.add_argument(
-        "--dataloader_num_workers",
-        type=int,
-        default=0,
-        help="Number of subprocesses to use for data loading. 0 means that the data will be loaded in the main process.",
-    )
-
-    # Training
-    parser.add_argument(
-        "--train_batch_size",
-        type=int,
-        default=16,
-        help="Batch size (per device) for the training dataloader."
-    )
-    parser.add_argument(
-        "--num_train_epochs",
-        type=int,
-        default=1000
-    )
-    parser.add_argument(
-        "--max_train_steps",
-        type=int,
-        default=None,
-        help="Total number of training steps to perform. If provided, overrides num_train_epochs.",
-    )
-    parser.add_argument(
-        "--checkpointing_steps",
-        type=int,
-        default=500,
-        help="Save a checkpoint of the training state every X updates.",
-    )
-    parser.add_argument(
-        "--checkpoints_total_limit",
-        type=int,
-        default=None,
-        help="Max number of checkpoints to store. Older ones are deleted.",
-    )
-    parser.add_argument(
-        "--resume_from_checkpoint",
-        type=str,
-        default=None,
-        help='Resume from a checkpoint saved by `--checkpointing_steps`, or "latest" for the last one in `output_dir`.',
-    )
-    parser.add_argument(
-        "--gradient_accumulation_steps",
-        type=int,
-        default=1,
-        help="Number of updates steps to accumulate before performing a backward/update pass.",
-    )
-    parser.add_argument(
-        "--gradient_checkpointing",
-        action="store_true",
-        help="Whether or not to use gradient checkpointing to save memory at the expense of slower backward pass.",
-    )
-    parser.add_argument(
-        "--learning_rate",
-        type=float,
-        default=5e-5,
-        help="Initial learning rate of the pre-existing (SeeSR) modules.",
-    )
-    parser.add_argument(
-        "--finetune_lr",
-        type=float,
-        default=5e-4,
-        help="Initial learning rate for newly added modules (fusion convs and SAM 2 attentions). Should typically be higher."
-    )
-    parser.add_argument(
-        "--scale_lr",
-        action="store_true",
-        default=False,
-        help="Scale the learning rate by the number of GPUs, gradient accumulation steps, and batch size.",
-    )
-    parser.add_argument(
-        "--lr_scheduler",
-        type=str,
-        default="constant",
-        help='One of ["linear", "cosine", "cosine_with_restarts", "polynomial", "constant", "constant_with_warmup"]',
-    )
-    parser.add_argument(
-        "--lr_warmup_steps",
-        type=int,
-        default=500,
-        help="Number of steps for the warmup in the lr scheduler."
-    )
-    parser.add_argument(
-        "--lr_num_cycles",
-        type=int,
-        default=1,
-        help="Number of hard resets of the lr in cosine_with_restarts scheduler.",
-    )
-    parser.add_argument(
-        "--lr_power",
-        type=float,
-        default=1.0,
-        help="Power factor of the polynomial scheduler."
-    )
-    parser.add_argument(
-        "--use_8bit_adam",
-        action="store_true",
-        help="Whether or not to use 8-bit Adam from bitsandbytes."
-    )
-    parser.add_argument(
-        "--total_batch_size",
-        type=int,
-        default=None,
-        help=(
-            "Samples per optimization step over all GPUs. If set, gradient_accumulation_steps is derived from it:"
-            " total_batch_size / (train_batch_size x number of GPUs). Set by scripts/run_train.sh for multi-GPU runs."
-        ),
-    )
-    parser.add_argument(
-        "--profile_steps",
-        type=int,
-        default=0,
-        help="Time the phases of the first N training samples (GPU synchronized) and print/log the breakdown. 0 = off.",
-    )
-    parser.add_argument(
-        "--use_paged_optimizer",
-        action="store_true",
-        help="With --use_8bit_adam, use the paged 8-bit AdamW, whose states move to CPU memory when the GPU is full.",
-    )
-    parser.add_argument("--adam_beta1", type=float, default=0.9, help="The beta1 parameter for the Adam optimizer.")
-    parser.add_argument("--adam_beta2", type=float, default=0.999, help="The beta2 parameter for the Adam optimizer.")
-    parser.add_argument("--adam_weight_decay", type=float, default=1e-2, help="Weight decay to use.")
-    parser.add_argument("--adam_epsilon", type=float, default=1e-08, help="Epsilon value for the Adam optimizer")
-    parser.add_argument("--max_grad_norm", type=float, default=1.0, help="Max gradient norm.")
-
-    # Precision & memory
-    parser.add_argument(
-        "--mixed_precision",
-        type=str,
-        default="fp16",
-        choices=["no", "fp16", "bf16"],
-        help="Whether to use mixed precision.",
-    )
-    parser.add_argument(
-        "--allow_tf32",
-        action="store_true",
-        help="Whether or not to allow TF32 on Ampere GPUs.",
-    )
-    parser.add_argument(
-        "--enable_xformers_memory_efficient_attention",
-        action="store_true",
-        help="Whether or not to use xformers."
-    )
-    parser.add_argument(
-        "--set_grads_to_none",
-        action="store_true",
-        help="Save more memory by setting grads to None instead of zero.",
-    )
-
-    # Hub
-    parser.add_argument("--push_to_hub", action="store_true", help="Whether or not to push the model to the Hub.")
-    parser.add_argument("--hub_token", type=str, default=None, help="The token to use to push to the Model Hub.")
-    parser.add_argument(
-        "--hub_model_id",
-        type=str,
-        default=None,
-        help="The name of the repository to keep in sync with the local `output_dir`.",
-    )
-
-    # Validation
-    parser.add_argument(
-        "--validation_steps",
-        type=int,
-        default=500,
-        help="Run validation every X steps.",
-    )
-    parser.add_argument(
-        "--validation_image",
-        type=str,
-        default=None,
-        nargs="+",
-        help="LR image(s) used to generate a validation sample. Only the first one is used.",
-    )
-    parser.add_argument(
-        "--validation_prompt",
-        type=str,
-        default=None,
-        nargs="+",
-        help="Optional prompt appended to the RAM tags of the validation image.",
-    )
-    parser.add_argument(
-        "--generate_validation_image",
-        action="store_true",
-        help="Whether to generate a super-resolved `--validation_image` during validation."
-    )
-
-    # Trainable modules
-    parser.add_argument(
-        "--train_controlnet_tag_attention",
-        action="store_true",
-        help="Make the ControlNet text (tag) attention modules trainable."
-    )
-    parser.add_argument(
-        "--train_controlnet_dape_attention",
-        action="store_true",
-        help="Make the ControlNet DAPE image attention modules trainable."
-    )
-    parser.add_argument(
-        "--train_controlnet_sam_image_attention",
-        action="store_true",
-        help="Make the ControlNet SAM 2 image embedding attention modules (SICA) trainable."
-    )
-    parser.add_argument(
-        "--train_controlnet_sam_segmentation_attention",
-        action="store_true",
-        help="Make the ControlNet SAM 2 segmentation attention modules (SMCA) trainable."
-    )
-    parser.add_argument(
-        "--train_controlnet_fusion_conv",
-        action="store_true",
-        help="Make the ControlNet PAFB fusion convolutions trainable."
-    )
-    parser.add_argument(
-        "--train_unet_tag_attention",
-        action="store_true",
-        help="Make the UNet text (tag) attention modules trainable."
-    )
-    parser.add_argument(
-        "--train_unet_dape_attention",
-        action="store_true",
-        help="Make the UNet DAPE image attention modules trainable."
-    )
-    parser.add_argument(
-        "--train_unet_sam_image_attention",
-        action="store_true",
-        help="Make the UNet SAM 2 image embedding attention modules (SICA) trainable."
-    )
-    parser.add_argument(
-        "--train_unet_sam_segmentation_attention",
-        action="store_true",
-        help="Make the UNet SAM 2 segmentation attention modules (SMCA) trainable."
-    )
-    parser.add_argument(
-        "--train_unet_fusion_conv",
-        action="store_true",
-        help="Make the UNet PAFB fusion convolutions trainable."
-    )
-    parser.add_argument(
-        "--init_sam_from_dape",
-        action="store_true",
-        help=(
-            "Initialize the trained SAM 2 attention modules by copying the DAPE attention weights. Use it only when"
-            " starting from SeeSR weights: it overwrites SAM 2 attentions already trained in the loaded checkpoint."
-        ),
-    )
-
-    # SegESR architecture (saved in the UNet/ControlNet configs, so test.py rebuilds it from the checkpoint).
-    # All off = SeeSR.
-    parser.add_argument(
-        "--attention_fusion",
-        type=str,
-        default="sequential",
-        choices=["sequential", "parallel"],
-        help="'sequential': text then DAPE attention (SeeSR). 'parallel': PAFB, parallel attentions fused by a conv.",
-    )
-    parser.add_argument(
-        "--use_sam2_image_attention",
-        action="store_true",
-        help="Add the SAM 2 image embedding attention (SICA). Requires `--attention_fusion parallel`.",
-    )
-    parser.add_argument(
-        "--use_sam2_segmentation_attention",
-        action="store_true",
-        help="Add the SAM 2 mask logit attention (SMCA). Requires `--attention_fusion parallel`.",
-    )
-
-    # SAM 2
-    parser.add_argument(
-        "--sam_model_size",
-        type=str,
-        default="large",
-        choices=["tiny", "small", "base_plus", "large"],
-        help="SAM 2.1 model used for the perceptual loss and the validation sample. Must match the one used to precompute the embeddings.",
-    )
-    parser.add_argument(
-        "--use_sam_loss",
-        action="store_true",
-        help="Add the SAM 2 perceptual loss to the diffusion loss."
-    )
-    parser.add_argument(
-        "--perceptual_loss_decoder",
-        type=str,
-        default="vae",
-        choices=["vae", "tiny"],
-        help=(
-            "Decoder of the predicted x_0 for the perceptual losses: 'vae' = the SD VAE decoder, as in the paper"
-            " (Eq. 7, more memory); 'tiny' = the tiny VAE (`--tiny_vae_path`)."
-        ),
-    )
-    parser.add_argument(
-        "--sam_loss_weight",
-        type=float,
-        default=1.0,
-        help="Weight of the SAM 2 perceptual loss."
-    )
-    parser.add_argument(
-        "--use_lpips_loss",
-        action="store_true",
-        help="Add the LPIPS loss to the diffusion loss."
-    )
-    parser.add_argument(
-        "--lpips_loss_weight",
-        type=float,
-        default=1.0,
-        help="Weight of the LPIPS loss."
-    )
-
-    args = parse_args_with_config(parser, input_args)
-
-    if not args.root_folders:
-        raise ValueError("`--root_folders` must be set.")
-
-    if args.seesr_model_path is None and args.unet_model_name_or_path is None:
-        raise ValueError("Specify either `--seesr_model_path` or `--unet_model_name_or_path`.")
-
-    uses_sam2 = args.use_sam2_image_attention or args.use_sam2_segmentation_attention
-    if uses_sam2 and args.attention_fusion != "parallel":
-        raise ValueError("The SAM 2 attentions require `--attention_fusion parallel`.")
-
-    if args.total_batch_size is not None:
-        # WORLD_SIZE is set by `accelerate launch` (1 for a single-GPU run)
-        num_processes = int(os.environ.get("WORLD_SIZE", "1"))
-        per_pass = args.train_batch_size * num_processes
-        if args.total_batch_size % per_pass != 0:
-            raise ValueError(
-                f"--total_batch_size {args.total_batch_size} is not a multiple of train_batch_size x GPUs = {per_pass}."
-            )
-        args.gradient_accumulation_steps = args.total_batch_size // per_pass
-
-    if (args.use_sam_loss or args.use_lpips_loss) and args.perceptual_loss_decoder == "tiny" and args.tiny_vae_path is None:
-        raise ValueError("`--perceptual_loss_decoder tiny` requires `--tiny_vae_path`.")
-
-    if args.generate_validation_image and not args.validation_image:
-        raise ValueError("`--validation_image` must be set when `--generate_validation_image` is used.")
-
-    if args.resolution % 8 != 0:
-        raise ValueError("`--resolution` must be divisible by 8 for consistently sized encoded images between the VAE and the controlnet encoder.")
-
+def parse_args(argv=None):
+    p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    p.add_argument("--output_dir", required=True)
+    p.add_argument("--mode", choices=["weights", "calib"], default="weights",
+                   help="weights: the shadow weights are trained, signs can change (variant 3); calib: fixed signs, "
+                        "only alpha and the LoRAs are trained (variant 2).")
+    p.add_argument("--keep_fp", nargs="*", default=[], choices=GROUPS,
+                   help="Groups of layers kept in full precision (position: down0..down3, mid, up0..up3; type: res, "
+                        "attn1, attn2, ff).")
+    p.add_argument("--lowbit", default=None,
+                   help="Low-bit checkpoint of binary/make_lowbit.py to start from; its layers replace --keep_fp.")
+    p.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
+    p.add_argument("--init_weights", default="preset/models/freqortho/freqortho_sr.pkl")
+    p.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
+    p.add_argument("--max_steps", type=int, default=30000, help="Optimizer steps.")
+    p.add_argument("--batch_size", type=int, default=1)
+    p.add_argument("--grad_accum", type=int, default=2, help="Batches per optimizer step (effective batch: their product).")
+    p.add_argument("--lr", type=float, default=5e-5)
+    p.add_argument("--warmup_steps", type=int, default=500)
+    p.add_argument("--lambda_mse", type=float, default=1.0, help="MSE between the UNet outputs of student and teacher.")
+    p.add_argument("--lambda_lpips", type=float, default=0.0,
+                   help="LPIPS between the decoded images of student and teacher (decodes in training: more memory).")
+    p.add_argument("--lpips_crop", type=int, default=0,
+                   help="LPIPS on a random square of this many latent pixels (x8 image pixels), decoded alone; 0: whole image.")
+    p.add_argument("--val_count", type=int, default=64, help="Last stems of the data, held out for validation.")
+    p.add_argument("--val_every", type=int, default=2000)
+    p.add_argument("--save_every", type=int, default=2000)
+    p.add_argument("--log_every", type=int, default=10)
+    p.add_argument("--stop_after_minutes", type=float, default=None,
+                   help="Save the state and stop after this time (resume by running the same command again).")
+    p.add_argument("--gradient_checkpointing", action=argparse.BooleanOptionalAction, default=False,
+                   help="Recompute the UNet activations in the backward pass. Off by default: the routing of the LoRA "
+                        "experts of FreqOrtho-SR depends on the data, and the recomputation can take another path "
+                        "(torch.utils.checkpoint.CheckpointError).")
+    p.add_argument("--num_workers", type=int, default=4)
+    p.add_argument("--seed", type=int, default=123)
+    args = p.parse_args(argv)
+    if args.lowbit and (args.keep_fp or args.mode != "weights"):
+        p.error("--lowbit goes with --mode weights and without --keep_fp: the layers are those of the checkpoint")
     return args
 
-def prune_checkpoints(output_dir, keep):
-    """Deletes the oldest 'checkpoint-*' folders so that at most `keep` remain."""
+# ---------------------------------------------------------------- data
 
-    checkpoints = [d for d in os.listdir(output_dir) if d.startswith("checkpoint-")]
-    checkpoints = sorted(checkpoints, key=lambda x: int(x.split("-")[1]))
+def stems(data_dir):
+    root = Path(data_dir)
+    found = sorted(p.stem for p in (root / "gt").glob("*.png"))
+    missing = [s for s in found if not (root / "sr_bicubic" / f"{s}.png").exists()]
+    if not found or missing:
+        raise SystemExit(f"{root}: {len(found)} GT images, {len(missing)} without sr_bicubic/, e.g. {missing[:3]}")
+    return found
 
-    for checkpoint in checkpoints[:max(len(checkpoints) - keep, 0)]:
-        logger.info(f"Removing old checkpoint {checkpoint}")
-        shutil.rmtree(os.path.join(output_dir, checkpoint))
+class PairedSet(torch.utils.data.Dataset):
+    """Bicubic LR input (512 x 512) and GT, in [-1, 1]."""
 
-def main(args):
-    logging_dir = Path(args.logging_dir) if args.logging_dir else Path("tensorboard", Path(args.output_dir).name, "train")
+    def __init__(self, data_dir, names, flip=False):
+        self.root, self.names, self.flip = Path(data_dir), names, flip
 
-    # region Accelerator
-    # Multi-GPU only (no effect on one GPU): gradient_as_bucket_view makes the gradients live in DDP's communication
-    # buckets instead of being copied there, which saves one fp32 copy of all trainable gradients (~6 GB per GPU)
-    ddp_kwargs = DistributedDataParallelKwargs(find_unused_parameters=True, gradient_as_bucket_view=True)
-    accelerator_project_config = ProjectConfiguration(project_dir=args.output_dir, logging_dir=logging_dir)
+    def __len__(self):
+        return len(self.names)
 
-    accelerator = Accelerator(
-        gradient_accumulation_steps=args.gradient_accumulation_steps,
-        mixed_precision=args.mixed_precision,
-        log_with=args.report_to,
-        project_config=accelerator_project_config,
-        kwargs_handlers=[ddp_kwargs]
-    )
-    # endregion
+    def __getitem__(self, i):
+        name = self.names[i]
+        lq = TF.to_tensor(Image.open(self.root / "sr_bicubic" / f"{name}.png").convert("RGB")) * 2 - 1
+        gt = TF.to_tensor(Image.open(self.root / "gt" / f"{name}.png").convert("RGB")) * 2 - 1
+        if self.flip and random.random() < 0.5:
+            lq, gt = lq.flip(-1), gt.flip(-1)
+        return {"lq": lq, "gt": gt}
 
-    # region Logging
-    logging.basicConfig(
-        format="%(asctime)s - %(levelname)s - %(name)s - %(message)s",
-        datefmt="%m/%d/%Y %H:%M:%S",
-        level=logging.INFO,
-    )
+def seed_worker(_):
+    seed = torch.initial_seed() % 2 ** 32
+    np.random.seed(seed)
+    random.seed(seed)
+    torch.set_num_threads(1)
 
-    logger.info(accelerator.state, main_process_only=False)
-    if accelerator.is_local_main_process:
-        transformers.utils.logging.set_verbosity_warning()
-        diffusers.utils.logging.set_verbosity_info()
+def batches(dataset, args, start_step):
+    """Endless batches; the order depends on the seed and on the step the run (re)starts from."""
+
+    epoch = 0
+    while True:
+        g = torch.Generator().manual_seed(args.seed * 100003 + start_step * 7 + epoch)
+        loader = torch.utils.data.DataLoader(dataset, batch_size=args.batch_size, shuffle=True, drop_last=True,
+                                             num_workers=args.num_workers, worker_init_fn=seed_worker, generator=g)
+        yield from loader
+        epoch += 1
+
+# ---------------------------------------------------------------- model
+
+def vae_latents(vae, lq):
+    return vae.encode(lq).latent_dist.mode() * vae.config.scaling_factor
+
+def encode(model, lq, teacher=None):
+    with torch.no_grad():
+        features = model.extract_freq_features(lq)
+        model.set_freq_features_for_lora(features)
+        if teacher is not None:
+            teacher.set_freq_features_for_lora(features)
+        return vae_latents(model.vae, lq)
+
+@torch.no_grad()
+def teacher_latents(z, lq, vae_fp=None):
+    """Latents of the teacher: those of the student, or of the full-precision VAE when the student VAE is quantized."""
+    return z if vae_fp is None else vae_latents(vae_fp, lq)
+
+def unet_pred(model, latents, prompt):
+    return model.unet(latents, model.timesteps1, encoder_hidden_states=prompt.expand(len(latents), -1, -1)).sample
+
+@torch.no_grad()
+def teacher_pred(model, teacher, latents, prompt):
+    """UNet output of full-precision FreqOrtho-SR: the separate copy, or the student with its original weights."""
+
+    if teacher is not None:
+        return unet_pred(teacher, latents, prompt)
+    Switch.teacher = True
+    try:
+        return unet_pred(model, latents, prompt)
+    finally:
+        Switch.teacher = False
+
+def decode(model, z, pred, vae=None):
+    vae = vae or model.vae
+    return vae.decode((z - pred) / vae.config.scaling_factor).sample.clamp(-1, 1)
+
+def random_crop(size, *latents):
+    """The same random size x size square of each latent; all of them when size is 0 or not smaller."""
+    h, w = latents[0].shape[-2:]
+    if size <= 0 or size >= min(h, w):
+        return latents
+    i, j = torch.randint(h - size + 1, ()).item(), torch.randint(w - size + 1, ()).item()
+    return tuple(t[..., i:i + size, j:j + size] for t in latents)
+
+def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None):
+    with torch.autocast("cuda", dtype=torch.float16):
+        z = encode(model, lq, teacher)
+        zt = teacher_latents(z, lq, vae_fp)
+        target = teacher_pred(model, teacher, zt, prompt)
+        pred = unet_pred(model, z.requires_grad_(True), prompt)
+        if vae_fp is None:
+            mse = F.mse_loss(pred.float(), target.float())
+        else:   # different latents: compare the outputs z - pred
+            mse = F.mse_loss((z - pred).float(), (zt - target).float())
+        total, parts = args.lambda_mse * mse, {"mse": mse.item()}
+        if args.lambda_lpips > 0:
+            zc, pc, ztc, tc = random_crop(args.lpips_crop, z, pred, zt, target)
+            x = decode(model, zc, pc).float()
+            with torch.no_grad():
+                ref = decode(model, ztc, tc, vae_fp).float()
+    if args.lambda_lpips > 0:
+        with torch.autocast("cuda", enabled=False):
+            lp = net_lpips(x, ref).mean()
+        total = total + args.lambda_lpips * lp
+        parts["lpips"] = lp.item()
+    return total, parts
+
+def psnr(mse):
+    return 10 * math.log10(4.0 / max(mse, 1e-12))   # images in [-1, 1]: peak-to-peak 2
+
+@torch.no_grad()
+def validate(model, teacher, prompt, net_lpips, val_set, batch=4, vae_fp=None):
+    model.unet.eval()
+    sums = {"mse": 0.0, "lpips": 0.0, "mse_fp": 0.0, "lpips_fp": 0.0}
+    for i in range(0, len(val_set), batch):
+        items = [val_set[j] for j in range(i, min(i + batch, len(val_set)))]
+        lq = torch.stack([e["lq"] for e in items]).cuda()
+        gt = torch.stack([e["gt"] for e in items]).cuda()
+        with torch.autocast("cuda", dtype=torch.float16):
+            z = encode(model, lq, teacher)
+            zt = teacher_latents(z, lq, vae_fp)
+            ref = decode(model, zt, teacher_pred(model, teacher, zt, prompt), vae_fp).float()
+            x = decode(model, z, unet_pred(model, z, prompt)).float()
+        n = len(items)
+        sums["mse"] += F.mse_loss(x, gt).item() * n
+        sums["lpips"] += net_lpips(x, gt).sum().item()
+        sums["mse_fp"] += F.mse_loss(x, ref).item() * n
+        sums["lpips_fp"] += net_lpips(x, ref).sum().item()
+    clear_gate_records(model.unet)
+    k = len(val_set)
+    return {"psnr": psnr(sums["mse"] / k), "lpips": sums["lpips"] / k,
+            "psnr_fp": psnr(sums["mse_fp"] / k), "lpips_fp": sums["lpips_fp"] / k}
+
+# ---------------------------------------------------------------- state
+
+def save_checkpoint(out, model, names, step, lora=False, source=None, vae=None):
+    path = out / "checkpoints" / f"binary_{step}.pt"
+    content = pack(model.unet, names, lora=lora)
+    if source:
+        content.update(pack_lowbit(model.unet, source))
+    if vae:
+        content["vae"] = vae
+    torch.save(content, f"{path}.tmp")
+    os.replace(f"{path}.tmp", path)
+
+def save_state(path, params, optimizer, scaler, step):
+    state = {"step": step, "shadow": [p.detach().cpu() for p in params], "optimizer": optimizer.state_dict(),
+             "scaler": scaler.state_dict(),
+             "rng": {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state(),
+                     "cuda": torch.cuda.get_rng_state()}}
+    tmp = f"{path}.tmp"
+    torch.save(state, tmp)
+    os.replace(tmp, path)
+
+def load_state(path, params, optimizer, scaler):
+    state = torch.load(path, map_location="cpu", weights_only=False)   # our own file (it holds the RNG states)
+    with torch.no_grad():
+        for p, v in zip(params, state["shadow"], strict=True):
+            p.copy_(v)
+    optimizer.load_state_dict(state["optimizer"])
+    scaler.load_state_dict(state["scaler"])
+    random.setstate(state["rng"]["python"])
+    np.random.set_state(state["rng"]["numpy"])
+    torch.set_rng_state(state["rng"]["torch"])
+    torch.cuda.set_rng_state(state["rng"]["cuda"])
+    return state["step"]
+
+def append_json(path, record):
+    with open(path, "a") as f:
+        f.write(json.dumps(record) + "\n")
+
+def check_config(out, args):
+    """Write config.json on the first start; on a resume, refuse changed settings."""
+
+    path = out / "config.json"
+    cfg = {k: getattr(args, k) for k in FIXED_ARGS}
+    if path.exists():
+        old = json.loads(path.read_text())
+        changed = {k: (old.get(k), v) for k, v in cfg.items() if old.get(k, LATER_ARGS.get(k)) != v}
+        if changed:
+            raise SystemExit(f"Settings differ from the run in {out} (old, new): {changed}")
     else:
-        transformers.utils.logging.set_verbosity_error()
-        diffusers.utils.logging.set_verbosity_error()
+        path.write_text(json.dumps(cfg, indent=1) + "\n")
 
-    logging.getLogger("root").setLevel(logging.WARNING)
-    # endregion
+# ---------------------------------------------------------------- main
 
-    if args.seed is not None:
-        set_seed(args.seed)
+def main(argv=None):
+    args = parse_args(argv)
+    start_time = time.time()
+    out = Path(args.output_dir)
+    (out / "checkpoints").mkdir(parents=True, exist_ok=True)
+    if (out / "FINISHED").exists():
+        print(f"{out}: already finished")
+        return
+    check_config(out, args)
+    random.seed(args.seed), np.random.seed(args.seed), torch.manual_seed(args.seed)
 
-    repo_id = None
-    if accelerator.is_main_process:
-        os.makedirs(args.output_dir, exist_ok=True)
-
-        if args.push_to_hub:
-            repo_id = create_repo(
-                repo_id=args.hub_model_id or Path(args.output_dir).name, exist_ok=True, token=args.hub_token
-            ).repo_id
-
-    # region Loading models
-    if args.tokenizer_name:
-        tokenizer = AutoTokenizer.from_pretrained(args.tokenizer_name, revision=args.revision, use_fast=False)
+    import lpips
+    model = build_freqortho(args.init_weights, args.sd_path)
+    with torch.no_grad():
+        prompt = model.encode_prompt([""]).float()
+    model.text_encoder = None   # not needed any more: 1.3 GB
+    torch.cuda.empty_cache()
+    net_lpips = lpips.LPIPS(net="alex").cuda().eval()
+    net_lpips.requires_grad_(False)
+    sizes = group_sizes(model.unet)
+    calib = args.mode == "calib"
+    lowbit, source, ranges, vae, vae_fp = None, None, [], None, None
+    if args.lowbit:
+        lowbit = torch.load(args.lowbit, map_location="cpu", weights_only=True)
+        source, vae = lowbit["source"], lowbit.get("vae")
+        params, names = binarize_layers(model.unet, lambda n: n in lowbit["layers"] or n in lowbit["weights"])
+        ranges = attach(model.unet, lowbit)
+        names = [n for n in names if n in lowbit["layers"]]
+        print(f"{args.lowbit}: {len(lowbit['weights'])} layers with 8- or 4-bit weights, {len(lowbit['inputs'])} with "
+              f"quantized inputs", flush=True)
+        if vae:   # the teacher keeps a full-precision copy; copied before checkpoint_modules (it rebinds forward)
+            vae_fp = copy.deepcopy(model.vae).requires_grad_(False)
+            load_lowbit(model.vae, vae)
+            print(f"VAE of the student: {len(vae['weights'])} layers at 8 bits", flush=True)
     else:
-        tokenizer = AutoTokenizer.from_pretrained(
-            args.pretrained_model_name_or_path,
-            subfolder="tokenizer",
-            revision=args.revision,
-            use_fast=False,
-        )
+        params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp), fixed_signs=calib)
+    if args.lambda_lpips > 0:
+        # the decoded image needs gradients for LPIPS: without recomputation the 512px decoder does not fit
+        checkpoint_modules(decoder_blocks(model.vae))
+    n_bin = sum(model.unet.get_submodule(n).weight.numel() for n in names)
+    teacher = None
+    if calib:   # the LoRAs of the student change: the teacher is a frozen full-precision copy
+        teacher = build_freqortho(args.init_weights, args.sd_path, mixed_precision="fp16")
+        loras = list(lora_parameters(model.unet).values())
+        for p in loras:
+            p.requires_grad_(True)
+        params = params + loras
+    weights, params = params, params + ranges
+    print(f"Mode {args.mode}: {sum(p.numel() for p in params) / 1e6:.2f}M trainable parameters", flush=True)
+    unet_total = sum(p.numel() for p in model.unet.parameters())
+    optimizer = torch.optim.Adam(params, lr=args.lr, betas=(0.9, 0.99), foreach=False)
+    scaler = torch.amp.GradScaler("cuda")
 
-    text_encoder_cls = import_model_class_from_model_name_or_path(args.pretrained_model_name_or_path, args.revision)
-    noise_scheduler = DDPMScheduler.from_pretrained(args.pretrained_model_name_or_path, subfolder="scheduler")
-    noise_scheduler.alphas_cumprod = noise_scheduler.alphas_cumprod.to(accelerator.device)
-    text_encoder = text_encoder_cls.from_pretrained(args.pretrained_model_name_or_path, subfolder="text_encoder", revision=args.revision, device_map={"": str(accelerator.device)})
-    vae = AutoencoderKL.from_pretrained(args.pretrained_model_name_or_path, subfolder="vae", revision=args.revision)
-    vae.enable_tiling()
-    vae.enable_slicing()
+    all_stems = stems(args.data_dir)
+    train_set = PairedSet(args.data_dir, all_stems[:-args.val_count], flip=True)
+    val_set = PairedSet(args.data_dir, all_stems[-args.val_count:])
+    print(f"{len(names)} binary layers, {n_bin / 1e6:.1f}M of {sizes['all'] / 1e6:.1f}M binarizable weights "
+          f"({unet_total / 1e6:.1f}M UNet parameters with the LoRAs); kept in full precision: {args.keep_fp or 'none'}; "
+          f"{len(train_set)} training images, {len(val_set)} validation images", flush=True)
 
-    tiny_vae = None
-    if args.tiny_vae_path:
-        tiny_vae = AutoencoderTiny.from_pretrained(args.tiny_vae_path)
-        tiny_vae.enable_tiling()
-        tiny_vae.enable_slicing()
-
-    # RAM/DAPE is only needed to tag and embed the validation image
-    ram_model = None
-    if args.generate_validation_image:
-        ram_model = ram(pretrained=args.ram_path, pretrained_condition=args.ram_ft_path, image_size=384, vit="swin_l")
-        ram_model.eval()
-        ram_model.requires_grad_(False)
-
-    # SAM 2 is needed for the perceptual loss and to condition the validation image
-    sam_generator = None
-    uses_sam2 = args.use_sam2_image_attention or args.use_sam2_segmentation_attention
-    if args.use_sam_loss or (uses_sam2 and args.generate_validation_image):
-        sam_generator = load_sam2(
-            model_size=args.sam_model_size,
-            device=accelerator.device,
-            apply_postprocessing=False,
-            points_per_side=16,
-            points_per_batch=128,
-            stability_score_thresh=0.9,
-        )
-
-    # The validation image is fixed: its RAM tags/embeddings and SAM 2 conditions are computed once here, so
-    # the RAM model (and SAM 2, if only needed for this) does not occupy GPU memory during training
-    validation_conditions = None
-    if args.generate_validation_image:
-        validation_conditions = prepare_validation_conditions(
-            args.validation_image[0], ram_model, sam_generator if uses_sam2 else None, accelerator.device
-        )
-        del ram_model
-        if not args.use_sam_loss:
-            sam_generator = None
-        gc.collect()
-        torch.cuda.empty_cache()
-
-    # Modules missing from the loaded checkpoint (e.g. the SAM 2 attentions when starting from SeeSR) keep their initialization
-    architecture = dict(
-        use_image_cross_attention=True,
-        attention_fusion=args.attention_fusion,
-        use_sam2_image_attention=args.use_sam2_image_attention,
-        use_sam2_segmentation_attention=args.use_sam2_segmentation_attention,
-    )
-    logger.info(f"SegESR architecture: {architecture}")
-
-    unet_path = args.unet_model_name_or_path or args.seesr_model_path
-    logger.info(f"Loading UNet weights from {unet_path}")
-    unet = UNet2DConditionModel.from_pretrained(
-        unet_path, subfolder="unet", device_map=None, low_cpu_mem_usage=False, revision=args.revision, **architecture
-    )
-
-    if args.controlnet_model_name_or_path:
-        logger.info(f"Loading ControlNet weights from {args.controlnet_model_name_or_path}")
-        controlnet = ControlNetModel.from_pretrained(
-            args.controlnet_model_name_or_path, subfolder="controlnet", device_map=None, low_cpu_mem_usage=False, **architecture
-        )
+    state_path = out / "state.pt"
+    if state_path.exists():
+        step = load_state(state_path, params, optimizer, scaler)
+        print(f"Resumed at step {step}", flush=True)
     else:
-        logger.info("Initializing ControlNet weights from the UNet")
-        controlnet = ControlNetModel.from_unet(unet, use_image_cross_attention=True)
-
-    # `accelerator.save_state(...)` serializes the models into diffusers-style 'unet/' and 'controlnet/' subfolders
-    register_checkpoint_hooks(accelerator)
-
-    text_encoder.eval()
-    text_encoder.requires_grad_(False)
-    vae.eval()
-    vae.requires_grad_(False)
-    if tiny_vae is not None:
-        tiny_vae.eval()
-        tiny_vae.requires_grad_(False)
-
-    controlnet.train()
-    controlnet.requires_grad_(False)
-    unet.train()
-    unet.requires_grad_(False)
-
-    # Make ControlNet and UNet modules trainable
-    trainable_modules = [
-        (args.train_controlnet_tag_attention, controlnet, "ControlNet", "attentions", ["image", "sam2"]),
-        (args.train_controlnet_dape_attention, controlnet, "ControlNet", "image_attentions", ["sam2"]),
-        (args.train_controlnet_sam_image_attention, controlnet, "ControlNet", SAM_IMAGE_ATTENTIONS, None),
-        (args.train_controlnet_sam_segmentation_attention, controlnet, "ControlNet", SAM_SEGMENTATION_ATTENTIONS, None),
-        (args.train_controlnet_fusion_conv, controlnet, "ControlNet", "fusion_conv", None),
-        (args.train_unet_tag_attention, unet, "UNet", "attentions", ["image", "sam2"]),
-        (args.train_unet_dape_attention, unet, "UNet", "image_attentions", ["sam2"]),
-        (args.train_unet_sam_image_attention, unet, "UNet", SAM_IMAGE_ATTENTIONS, None),
-        (args.train_unet_sam_segmentation_attention, unet, "UNet", SAM_SEGMENTATION_ATTENTIONS, None),
-        (args.train_unet_fusion_conv, unet, "UNet", "fusion_conv", None),
-    ]
-
-    # Modules absent from the chosen architecture (e.g. the fusion convs of SeeSR) are skipped
-    for enabled, model, model_name, target_suffix, exclude_keywords in trainable_modules:
-        if enabled and any(name.endswith(target_suffix) for name, _ in model.named_modules()):
-            unfreeze_params(model, model_name, target_suffix, exclude_keywords=exclude_keywords)
-
-    # SAM 2 attention modules that exist and are being trained (in either model)
-    trained_sam_modules = []
-    if args.use_sam2_image_attention and (args.train_controlnet_sam_image_attention or args.train_unet_sam_image_attention):
-        trained_sam_modules.append(SAM_IMAGE_ATTENTIONS)
-    if args.use_sam2_segmentation_attention and (args.train_controlnet_sam_segmentation_attention or args.train_unet_sam_segmentation_attention):
-        trained_sam_modules.append(SAM_SEGMENTATION_ATTENTIONS)
-
-    if args.init_sam_from_dape and trained_sam_modules:
-        for model in (controlnet, unet):
-            init_sam_weights(model, accelerator, trained_sam_modules)
-            if verify_weights(model, accelerator, trained_sam_modules) is False:
-                raise RuntimeError(f"DAPE -> SAM 2 weight initialization failed for {model.__class__.__name__}.")
-    # endregion
-
-    # region Optimizations
-    if args.enable_xformers_memory_efficient_attention:
-        if is_xformers_available():
-            import xformers
-
-            xformers_version = version.parse(xformers.__version__)
-            if xformers_version == version.parse("0.0.16"):
-                logger.warning(
-                    "xFormers 0.0.16 cannot be used for training in some GPUs. If you observe problems during training, please update xFormers to at least 0.0.17."
-                )
-            unet.enable_xformers_memory_efficient_attention()
-            controlnet.enable_xformers_memory_efficient_attention()
-        else:
-            raise ValueError("xformers is not available. Make sure it is installed correctly")
-
-    if args.gradient_checkpointing:
-        logger.info("Enabling gradient checkpointing.")
-        unet.enable_gradient_checkpointing()
-        controlnet.enable_gradient_checkpointing()
-        if (args.use_sam_loss or args.use_lpips_loss) and args.perceptual_loss_decoder == "vae":
-            vae.enable_gradient_checkpointing()  # the perceptual losses backpropagate through the VAE decoder
-            # diffusers checkpoints the decoder only in training mode; the SD VAE has no dropout and only GroupNorm,
-            # so training mode changes nothing else
-            vae.decoder.train()
-
-    # Trainable weights stay float32 (mixed precision keeps float32 master weights); the frozen ones are stored in
-    # the mixed-precision dtype, in which autocast uses them anyway
-    frozen_dtype = {"fp16": torch.float16, "bf16": torch.bfloat16}.get(accelerator.mixed_precision, torch.float32)
-    num_cast = cast_frozen_params([unet, controlnet], frozen_dtype)
-    logger.info(f"Frozen UNet/ControlNet parameters stored in {frozen_dtype}: {num_cast:,}")
-
-    if args.allow_tf32:
-        torch.backends.cuda.matmul.allow_tf32 = True
-
-    if args.scale_lr:
-        args.learning_rate = (
-            args.learning_rate * args.gradient_accumulation_steps * args.train_batch_size * accelerator.num_processes
-        )
-
-    if args.use_8bit_adam:
-        try:
-            import bitsandbytes as bnb
-        except ImportError:
-            raise ImportError("To use 8-bit Adam, please install the bitsandbytes library: `pip install bitsandbytes`.")
-
-        # The paged variant moves the optimizer states to CPU memory when the GPU is full
-        optimizer_class = bnb.optim.PagedAdamW8bit if args.use_paged_optimizer else bnb.optim.AdamW8bit
-    else:
-        optimizer_class = torch.optim.AdamW
-    # endregion
-
-    # region Optimizer
-    # Newly added modules (fusion convs and trained SAM 2 attentions) use `finetune_lr`
-    new_module_keywords = ["fusion_conv"] + trained_sam_modules
-
-    new_module_params = []
-    base_model_params = []
-    for name, param in list(controlnet.named_parameters()) + list(unet.named_parameters()):
-        if param.requires_grad:
-            if any(keyword in name for keyword in new_module_keywords):
-                new_module_params.append(param)
-            else:
-                base_model_params.append(param)
-
-    num_new_params = sum(p.numel() for p in new_module_params)
-    num_base_params = sum(p.numel() for p in base_model_params)
-    logger.info(f"Trainable Base Model Parameters: {num_base_params:,} (LR: {args.learning_rate})")
-    logger.info(f"Trainable New Module Parameters: {num_new_params:,} (LR: {args.finetune_lr})")
-    logger.info(f"Total Trainable Parameters: {num_base_params + num_new_params:,}")
-
-    optimizer_grouped_parameters = [
-        {"params": base_model_params, "lr": args.learning_rate},
-        {"params": new_module_params, "lr": args.finetune_lr},
-    ]
-    optimizer_grouped_parameters = [g for g in optimizer_grouped_parameters if g["params"]]
-
-    if not optimizer_grouped_parameters:
-        raise ValueError("No trainable parameters found. Check your --train_* flags.")
-
-    optimizer = optimizer_class(
-        optimizer_grouped_parameters,
-        betas=(args.adam_beta1, args.adam_beta2),
-        weight_decay=args.adam_weight_decay,
-        eps=args.adam_epsilon,
-    )
-
-    params_to_optimize = base_model_params + new_module_params
-    # endregion
-
-    # region Dataloaders
-    logger.info("Creating train dataloader...")
-    train_dataset = PairedCaptionDataset(
-        root_folders=args.root_folders,
-        tokenizer=tokenizer,
-        null_text_ratio=args.null_text_ratio,
-        load_sam=uses_sam2,
-    )
-
-    train_dataloader = torch.utils.data.DataLoader(
-        train_dataset,
-        num_workers=args.dataloader_num_workers,
-        batch_size=args.train_batch_size,
-        shuffle=True,
-        collate_fn=collate_fn,
-        pin_memory=True,
-        persistent_workers=args.dataloader_num_workers > 0,
-        prefetch_factor=4 if args.dataloader_num_workers > 0 else None,
-    )
-
-    # Validation runs on the main process only, so its dataloader is not sharded by `accelerator.prepare`
-    validation_dataloader = None
-    if args.validation_data_dir:
-        logger.info("Creating validation dataloader...")
-        validation_dataset = PairedCaptionDataset(
-            root_folders=args.validation_data_dir,
-            tokenizer=tokenizer,
-            null_text_ratio=0.0,
-            load_sam=uses_sam2,
-        )
-
-        validation_dataloader = torch.utils.data.DataLoader(
-            validation_dataset,
-            num_workers=args.dataloader_num_workers,
-            batch_size=args.train_batch_size,
-            shuffle=False,
-            collate_fn=collate_fn,
-        )
-    # endregion
-
-    # region Scheduler
-    overrode_max_train_steps = False
-    num_update_steps_per_epoch = math.ceil(len(train_dataloader) / args.gradient_accumulation_steps)
-    if args.max_train_steps is None:
-        args.max_train_steps = args.num_train_epochs * num_update_steps_per_epoch
-        overrode_max_train_steps = True
-
-    lr_scheduler = get_scheduler(
-        args.lr_scheduler,
-        optimizer=optimizer,
-        num_warmup_steps=args.lr_warmup_steps * accelerator.num_processes,
-        num_training_steps=args.max_train_steps * accelerator.num_processes,
-        num_cycles=args.lr_num_cycles,
-        power=args.lr_power,
-    )
-    # endregion
-
-    # region Prepare everything with accelerator
-    controlnet, unet, optimizer, train_dataloader, lr_scheduler = accelerator.prepare(
-        controlnet, unet, optimizer, train_dataloader, lr_scheduler
-    )
-
-    # Frozen models only used for inference are cast to half-precision
-    weight_dtype = torch.float32
-    if accelerator.mixed_precision == "fp16":
-        weight_dtype = torch.float16
-    elif accelerator.mixed_precision == "bf16":
-        weight_dtype = torch.bfloat16
-
-    vae.to(accelerator.device, dtype=weight_dtype)
-    text_encoder.to(accelerator.device, dtype=weight_dtype)
-    if tiny_vae is not None:
-        tiny_vae.to(accelerator.device, dtype=weight_dtype)
-
-    sam_loss_fn = None
-    if args.use_sam_loss:
-        sam_image_encoder = sam_generator.predictor.model.image_encoder
-        sam_image_encoder.to(accelerator.device, dtype=weight_dtype)
-        sam_loss_fn = SamPerceptualLoss(sam_image_encoder)
-
-    lpips_loss_fn = None
-    if args.use_lpips_loss:
-        logger.info("Loading LPIPS loss model")
-        lpips_loss_fn = LPIPSLoss(device=accelerator.device)
-
-    num_update_steps_per_epoch = math.ceil(len(train_dataloader) / args.gradient_accumulation_steps)
-    if overrode_max_train_steps:
-        args.max_train_steps = args.num_train_epochs * num_update_steps_per_epoch
-
-    # Afterwards we recalculate our number of training epochs
-    args.num_train_epochs = math.ceil(args.max_train_steps / num_update_steps_per_epoch)
-
-    if accelerator.is_main_process:
-        # Trackers (e.g. tensorboard) only accept scalar config values
-        tracker_config = {k: v for k, v in vars(args).items() if isinstance(v, (int, float, str, bool))}
-        # TensorBoard would store the config as "hparams" in an extra, curve-less run: write it as text instead
-        accelerator.init_trackers(args.tracker_project_name, config=None if args.report_to == "tensorboard" else tracker_config)
-        writer = get_tensorboard_writer(accelerator)
-        if writer is not None:
-            writer.add_text("config", "\n".join(f"    {k}: {v}" for k, v in sorted(tracker_config.items())), 0)
-
-        # The validation input (bicubic x4), to compare with the validation samples logged during training
-        writer = get_tensorboard_writer(accelerator)
-        if writer is not None and validation_conditions is not None:
-            val_input = validation_conditions["image"]
-            val_input = val_input.resize((val_input.width * 4, val_input.height * 4), Image.BICUBIC)
-            writer.add_image("validation/input_bicubic", to_tensorboard_image(val_input), 0, dataformats="HWC")
-    # endregion
-
-    # region Train
-    total_batch_size = args.train_batch_size * accelerator.num_processes * args.gradient_accumulation_steps
-    accelerator.print(
-        f"Training on {accelerator.num_processes} GPU(s): {args.train_batch_size} per GPU x {args.gradient_accumulation_steps} "
-        f"accumulation steps = {total_batch_size} samples per update"
-    )
-
-    logger.info("***** Running training *****")
-    logger.info(f"  Num examples = {len(train_dataset)}")
-    logger.info(f"  Num batches each epoch = {len(train_dataloader)}")
-    logger.info(f"  Num Epochs = {args.num_train_epochs}")
-    logger.info(f"  Instantaneous batch size per device = {args.train_batch_size}")
-    logger.info(f"  Total train batch size (w. parallel, distributed & accumulation) = {total_batch_size}")
-    logger.info(f"  Gradient Accumulation steps = {args.gradient_accumulation_steps}")
-    logger.info(f"  Total optimization steps = {args.max_train_steps}")
-    global_step = 0
-    first_epoch = 0
-
-    # Potentially load in the weights and states from a previous save
-    initial_global_step = 0
-    if args.resume_from_checkpoint:
-        if args.resume_from_checkpoint != "latest":
-            path = os.path.basename(args.resume_from_checkpoint)
-        else:
-            dirs = os.listdir(args.output_dir) if os.path.isdir(args.output_dir) else []
-            dirs = [d for d in dirs if d.startswith("checkpoint")]
-            dirs = sorted(dirs, key=lambda x: int(x.split("-")[1]))
-            path = dirs[-1] if len(dirs) > 0 else None
-
-        if path is None:
-            accelerator.print(f"Checkpoint '{args.resume_from_checkpoint}' does not exist. Starting a new training run.")
-            args.resume_from_checkpoint = None
-        else:
-            accelerator.print(f"Resuming from checkpoint {path}")
-            accelerator.load_state(os.path.join(args.output_dir, path))
-            if args.use_8bit_adam and args.use_paged_optimizer:
-                logger.info(f"Paged optimizer states restored: {repage_optimizer_states(optimizer)}")
-            global_step = int(path.split("-")[1])
-
-            initial_global_step = global_step
-            first_epoch = global_step // num_update_steps_per_epoch
-
-    progress_bar = tqdm(
-        range(0, args.max_train_steps),
-        initial=initial_global_step,
-        desc="Steps",
-        disable=not accelerator.is_local_main_process,
-    )
-
-    run_validation = validation_dataloader is not None or args.generate_validation_image
-
-    # Architecture of the trained models: decides which SAM 2 inputs they receive
-    model_config = accelerator.unwrap_model(unet).config
-
-    # Values of the micro-batches of the current optimization step, logged once per step as their mean
-    step_values = defaultdict(list)
-    grad_norm = None
-    step_start = time.time()
-    if torch.cuda.is_available():
-        torch.cuda.reset_peak_memory_stats()
-
-    # Optional per-phase timing of the first `--profile_steps` samples
-    timer = PhaseTimer()
-
-    for epoch in range(first_epoch, args.num_train_epochs):
-        data_start = time.time()
-        for step, batch in enumerate(train_dataloader):
-            step_values["time/data_wait_per_step"].append(time.time() - data_start)
-            # The first optimization step is skipped: it includes one-off start-up costs
-            timer.enabled = step >= args.gradient_accumulation_steps and timer.iterations < args.profile_steps
-            timer.totals["data wait"] += (time.time() - data_start) if timer.enabled else 0.0
-            timer.start()
-            with accelerator.accumulate(controlnet, unet):
-                # Ground truth latents
-                pixel_values = batch["pixel_values"].to(accelerator.device, dtype=weight_dtype)
-                with torch.no_grad():
-                    latents = vae.encode(pixel_values).latent_dist.sample()
-                latents = latents * vae.config.scaling_factor
-
-                # Sample noise to be added to the latents + timestep for each image
-                noise = torch.randn_like(latents)
-                bsz = latents.shape[0]
-                timesteps = torch.randint(0, noise_scheduler.config.num_train_timesteps, (bsz,), device=latents.device).long()
-                noisy_latents = noise_scheduler.add_noise(latents, noise, timesteps)
-
-                # Conditions
-                with torch.no_grad():
-                    encoder_hidden_states = text_encoder(batch["input_ids"].to(accelerator.device))[0]
-                controlnet_image = batch["conditioning_pixel_values"].to(accelerator.device, dtype=weight_dtype)
-                ram_encoder_hidden_states = batch["ram_values"].to(accelerator.device, dtype=weight_dtype)
-                timer.mark("VAE encode + text encoder + inputs")
-
-                sam_kwargs = get_sam_kwargs(batch, accelerator.device, weight_dtype, model_config)
-                timer.mark("SAM 2 inputs")
-
-                down_block_res_samples, mid_block_res_sample = controlnet(
-                    noisy_latents,
-                    timesteps,
-                    encoder_hidden_states=encoder_hidden_states,
-                    controlnet_cond=controlnet_image,
-                    return_dict=False,
-                    image_encoder_hidden_states=ram_encoder_hidden_states,
-                    **sam_kwargs,
-                )
-                timer.mark("ControlNet forward")
-
-                model_pred = unet(
-                    noisy_latents,
-                    timesteps,
-                    encoder_hidden_states=encoder_hidden_states,
-                    down_block_additional_residuals=[sample.to(dtype=weight_dtype) for sample in down_block_res_samples],
-                    mid_block_additional_residual=mid_block_res_sample.to(dtype=weight_dtype),
-                    image_encoder_hidden_states=ram_encoder_hidden_states,
-                    **sam_kwargs,
-                ).sample
-
-                timer.mark("UNet forward")
-                del encoder_hidden_states, controlnet_image, ram_encoder_hidden_states, sam_kwargs
-                del down_block_res_samples, mid_block_res_sample
-
-                target = get_diffusion_target(noise_scheduler, latents, noise, timesteps)
-                diffusion_loss = F.mse_loss(model_pred.float(), target.float(), reduction="mean")
-                loss = diffusion_loss
-                logs = {"loss/train_diffusion": diffusion_loss.detach().item()}
-
-                if sam_loss_fn is not None or lpips_loss_fn is not None:
-                    # Eq. 6-7: decode the posterior mean x_0 with the frozen (differentiable) decoder, so that
-                    # the perceptual losses backpropagate into the UNet and the ControlNet
-                    pred_x0_latents = predict_original_latents(noise_scheduler, noisy_latents, model_pred, timesteps)
-                    decoder = vae if args.perceptual_loss_decoder == "vae" else tiny_vae
-                    sr_rgb = decode_latents_to_rgb(decoder, pred_x0_latents, weight_dtype)
-                    gt_rgb = (pixel_values.to(torch.float32) + 1.0) / 2.0
-
-                    if sam_loss_fn is not None:
-                        sam_loss = sam_loss_fn(sr_rgb, gt_rgb)
-                        loss = loss + args.sam_loss_weight * sam_loss
-                        logs["loss/train_sam"] = sam_loss.detach().item() * args.sam_loss_weight
-
-                    if lpips_loss_fn is not None:
-                        lpips_loss = lpips_loss_fn(sr_rgb, gt_rgb)
-                        loss = loss + args.lpips_loss_weight * lpips_loss
-                        logs["loss/train_lpips"] = lpips_loss.detach().item() * args.lpips_loss_weight
-
-                timer.mark("losses (diffusion + x_0 decode + perceptual losses)")
-                accelerator.backward(loss)
-                timer.mark("backward")
-
-                if accelerator.sync_gradients:
-                    # Norm of the unscaled gradients (with fp16, the raw ones are multiplied by the loss scale)
-                    total_norm = accelerator.clip_grad_norm_(params_to_optimize, args.max_grad_norm)
-                    grad_norm = float(total_norm) if total_norm is not None else None
-
-                optimizer.step()
-                lr_scheduler.step()
-                optimizer.zero_grad(set_to_none=args.set_grads_to_none)
-                timer.mark("clip + optimizer step")
-
-            logs["loss/train"] = loss.detach().item()
-            for key, value in logs.items():
-                step_values[key].append(value)
-
-            timer.end_iteration()
-            if timer.enabled and timer.iterations == args.profile_steps:
-                breakdown = timer.summary()
-                total = sum(breakdown.values())
-                accelerator.print(f"Time per sample over the first {args.profile_steps} samples (total {total:.2f} s):")
-                for phase, seconds in breakdown.items():
-                    accelerator.print(f"  {phase:52s} {seconds:7.3f} s  ({100 * seconds / total:5.1f}%)")
-                accelerator.log({f"profile/{phase}": seconds for phase, seconds in breakdown.items()}, step=global_step)
-
-            # Checks if the accelerator has performed an optimization step behind the scenes
-            if accelerator.sync_gradients:
-                progress_bar.update(1)
-                global_step += 1
-
-                logs = {key: float(np.mean(values)) for key, values in step_values.items()}
-                # Data waits add up over the micro-batches of the step
-                logs["time/data_wait_per_step"] = float(np.sum(step_values["time/data_wait_per_step"]))
-                step_values.clear()
-                logs["lr"] = lr_scheduler.get_last_lr()[0]
-                if grad_norm is not None:
-                    logs["grad_norm"] = grad_norm
-                # fp16 loss scale: it halves (and the step is skipped) whenever the gradients overflow
-                if accelerator.scaler is not None:
-                    logs["loss_scale"] = accelerator.scaler.get_scale()
-                logs["time/seconds_per_step"] = time.time() - step_start
-                if torch.cuda.is_available():
-                    logs["gpu/max_memory_allocated_gb"] = torch.cuda.max_memory_allocated() / 2**30
-
-                # Every process saves its state (RNG); only the main one writes the weights (see the checkpoint hooks)
-                if global_step % args.checkpointing_steps == 0:
-                    if accelerator.is_main_process and args.checkpoints_total_limit is not None:
-                        prune_checkpoints(args.output_dir, args.checkpoints_total_limit - 1)
-                    accelerator.wait_for_everyone()
-
-                    save_path = os.path.join(args.output_dir, f"checkpoint-{global_step}")
-                    accelerator.save_state(save_path)
-                    logger.info(f"Saved state to {save_path}")
-
-                if accelerator.is_main_process:
-                    if run_validation and global_step % args.validation_steps == 0:
-                        val_logs = validation(
-                            accelerator.unwrap_model(unet),
-                            accelerator.unwrap_model(controlnet),
-                            vae,
-                            text_encoder,
-                            tokenizer,
-                            noise_scheduler,
-                            tiny_vae,
-                            validation_conditions,
-                            sam_loss_fn,
-                            lpips_loss_fn,
-                            validation_dataloader,
-                            global_step,
-                            args,
-                            accelerator,
-                            weight_dtype
-                        )
-
-                        for key, value in val_logs.items():
-                            logs[f"loss/{key}"] = value
-
-                        if "val_loss" in val_logs:
-                            logger.info(f"validation_loss: {val_logs['val_loss']:.4f}")
-
-                progress_bar.set_postfix(**{k: f"{v:.4g}" for k, v in logs.items() if k.startswith("loss/train")})
-                accelerator.log(logs, step=global_step)
-                step_start = time.time()
-
-            if global_step >= args.max_train_steps:
-                break
-
-            data_start = time.time()
-
-        if global_step >= args.max_train_steps:
-            break
-    # endregion
-
-    # Save the trained modules in the same layout as the checkpoints ('unet/' and 'controlnet/')
-    accelerator.wait_for_everyone()
-    if accelerator.is_main_process:
-        accelerator.unwrap_model(controlnet).save_pretrained(os.path.join(args.output_dir, "controlnet"))
-        accelerator.unwrap_model(unet).save_pretrained(os.path.join(args.output_dir, "unet"))
-
-        if args.push_to_hub:
-            save_model_card(
-                repo_id,
-                image_logs=None,
-                base_model=args.pretrained_model_name_or_path,
-                repo_folder=args.output_dir,
-            )
-            upload_folder(
-                repo_id=repo_id,
-                folder_path=args.output_dir,
-                commit_message="End of training",
-                ignore_patterns=["step_*", "epoch_*"],
-            )
-
-    accelerator.end_training()
+        step = 0
+        if lowbit:
+            n = load_shadows(model.unet, lowbit, Path(source["run"]) / "state.pt")
+            print(f"Shadow weights of {n} 1-bit layers from {source['run']}, step {source['step']}", flush=True)
+        append_json(out / "val.jsonl", {"step": 0, **validate(model, teacher, prompt, net_lpips, val_set, vae_fp=vae_fp)})
+        save_checkpoint(out, model, names, 0, calib, source, vae)   # zero-shot binarization of FreqOrtho-SR
+    data = batches(train_set, args, step)
+
+    sums, n_sums, t_log = {}, 0, time.time()
+    torch.cuda.reset_peak_memory_stats()
+    def train_mode():
+        if args.gradient_checkpointing:   # train mode only for the checkpointing (no dropout in the SD UNet)
+            model.unet.train()
+            model.unet.enable_gradient_checkpointing()
+
+    train_mode()
+    while step < args.max_steps:
+        for group in optimizer.param_groups:
+            group["lr"] = args.lr * min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else args.lr
+        optimizer.zero_grad(set_to_none=True)
+        for _ in range(args.grad_accum):
+            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp)
+            scaler.scale(loss / args.grad_accum).backward()
+            for k, v in parts.items():
+                sums[k] = sums.get(k, 0.0) + v / args.grad_accum
+        scaler.unscale_(optimizer)
+        grad_norm = torch.nn.utils.clip_grad_norm_(weights, 1.0).item()
+        if ranges:   # apart: their gradients sum over whole feature maps and would dominate the norm
+            torch.nn.utils.clip_grad_norm_(ranges, 1.0)
+        scaler.step(optimizer)
+        scaler.update()
+        clear_gate_records(model.unet)
+        step += 1
+        n_sums += 1
+
+        if step % args.log_every == 0:
+            rec = {"step": step, **{k: v / n_sums for k, v in sums.items()}, "grad_norm": grad_norm,
+                   "sec_per_step": (time.time() - t_log) / args.log_every,
+                   "peak_mem_gb": torch.cuda.max_memory_allocated() / 2 ** 30}
+            append_json(out / "log.jsonl", rec)
+            print(json.dumps(rec), flush=True)
+            sums, n_sums, t_log = {}, 0, time.time()
+        if step % args.val_every == 0 or step == args.max_steps:
+            append_json(out / "val.jsonl", {"step": step, **validate(model, teacher, prompt, net_lpips, val_set, vae_fp=vae_fp)})
+            train_mode()
+        if step % args.save_every == 0 or step == args.max_steps:
+            save_checkpoint(out, model, names, step, calib, source, vae)
+            save_state(state_path, params, optimizer, scaler, step)
+        if args.stop_after_minutes and time.time() - start_time > 60 * args.stop_after_minutes and step < args.max_steps:
+            save_state(state_path, params, optimizer, scaler, step)
+            print(f"Stopped for the time limit at step {step}; run the same command again to resume.", flush=True)
+            return
+
+    (out / "FINISHED").write_text(f"{step}\n")
+    print(f"Finished at step {step}", flush=True)
 
 if __name__ == "__main__":
-    main(parse_args())
+    main()

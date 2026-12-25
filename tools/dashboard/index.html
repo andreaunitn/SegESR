@@ -3,18 +3,23 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,300..900&display=swap" rel="stylesheet">
 <title>SegESR Monitor</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --border: #dfe3e8; --text: #1c2127; --muted: #66707c;
   --accent: #2f6fdf; --run: #1f8a4c; --pend: #b7791f; --fail: #c53030; --done: #66707c;
   --best: #e6f4ea; --bar: #e8ecf1;
+  --up: #1a7f37; --down: #c62828;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #111418; --panel: #191d22; --border: #2c323a; --text: #e3e7ec; --muted: #8b95a1;
     --accent: #6ea0ff; --run: #4cc38a; --pend: #e0a84e; --fail: #f07070; --done: #8b95a1;
     --best: #1d3a2a; --bar: #262c34;
+    --up: #4ccb72; --down: #ff7b72;
   }
 }
 * { box-sizing: border-box; }
@@ -54,6 +59,22 @@ td.num, th.num { text-align: right; }
 .thumb img { width: 100%; aspect-ratio: 1; height: auto; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; display: block; }
 .thumb select { width: 100%; margin-top: 6px; font-size: 14px; background: var(--panel); color: var(--text); border: 1px solid var(--border); border-radius: 4px; }
 .run.test { grid-template-columns: minmax(0, 1fr); }
+/* One-step runs take a whole row: text on the left, the validation chart in its own panel on the right */
+.run.onestep { grid-column: 1 / -1; grid-template-columns: minmax(260px, 1fr) minmax(0, 560px); gap: 24px; }
+.run.onestep .thumb { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px 16px; }
+@media (max-width: 1000px) { .run.onestep { grid-template-columns: minmax(0, 1fr); } }
+.val-chart { width: 100%; height: auto; display: block; }
+.val-chart text { fill: var(--muted); font-size: 11px; }
+.val-chart .grid { stroke: var(--border); }
+.val-legend { display: flex; justify-content: center; gap: 12px; font-size: 13px; }
+.val-legend i { display: inline-block; width: 10px; height: 3px; vertical-align: middle; margin-right: 4px; }
+table.val { font-size: 13px; margin-top: 6px; }
+table.val td, table.val th { padding: 1px 6px; }
+table.rel-test { margin-top: 12px; }
+table.rel-test tr.ds-first td { border-top: 1px solid var(--border); }
+.verdict-kill, .verdict-pass { margin: 6px 0 0; font-size: 13px; font-weight: 600; }
+.verdict-kill { color: var(--fail); }
+.verdict-pass { color: var(--run); }
 .test-row { padding: 6px 0; border-bottom: 1px solid var(--border); }
 .test-row:last-child { border-bottom: 0; }
 .test-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -62,9 +83,33 @@ td.num, th.num { text-align: right; }
 details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 .models { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; font-size: 15px; }
 .models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
-table.metrics { width: auto; }
+/* Comparison presets of the Valutazioni section ("compare" of the roadmap nodes) */
+.presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
+.presets button { font: 500 13.5px/1 system-ui, sans-serif; color: var(--text); background: var(--panel); border: 1px solid var(--border);
+  border-radius: 7px; padding: 6px 11px; cursor: pointer; }
+.presets button:hover { border-color: var(--accent); color: var(--accent); }
+.presets button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.presets button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Results table in the style of a paper (booktabs): rules above, below and between the datasets, no cell lines;
+   best value in bold, second best underlined */
+table.metrics { width: auto; border-top: 2px solid var(--text); border-bottom: 2px solid var(--text);
+  font-family: "Source Serif 4", Georgia, "Times New Roman", serif; font-variant-numeric: tabular-nums lining-nums; }
+table.metrics th, table.metrics td { font-size: 16px; }
+table.metrics th { color: var(--text); font-weight: 600; border-bottom: 1px solid var(--text); }
+table.metrics td { border-bottom: none; }
+table.metrics tr.dataset td { border-top: 1px solid var(--text); border-bottom: none; padding-top: 12px; }
+/* Normal values light and the best one heavy, so that the bold stands out as in a printed table */
+table.metrics td .v { font-weight: 350; }
+table.metrics td.best .v { font-weight: 800; }
+table.metrics td.second .v { text-decoration: underline; text-underline-offset: 3px; }
+table.metrics td.best .delta, table.metrics td.second .delta { text-decoration: none; }
+.legend { color: var(--muted); font-size: 13px; margin: 6px 0 0; }
 table.metrics td.num, table.metrics th.num { min-width: 90px; }
-td.best { background: var(--best); font-weight: 700; }
+td.best { font-weight: 700; }
+/* Value and delta side by side, each right-aligned in a fixed width, so the numbers line up down a column */
+table.metrics .v { display: inline-block; min-width: 7ch; text-align: right; }
+.delta { display: inline-block; min-width: 8ch; text-align: right; margin-left: 8px; font-size: 14px; font-weight: 400; }
+.delta.up { color: var(--up); } .delta.down { color: var(--down); } .delta.same { color: var(--muted); }
 tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid var(--border); }
 .disk-bar { height: 14px; background: var(--bar); border-radius: 7px; overflow: hidden; margin: 6px 0 10px; }
 .disk-bar > div { height: 100%; }
@@ -73,22 +118,179 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 #lightbox div { position: absolute; top: 10px; left: 16px; color: #fff; font-size: 15px; }
 @media (max-width: 760px) {
   .runs { grid-template-columns: minmax(0, 1fr); }
-  .run { grid-template-columns: 1fr; }
+  .run, .run.onestep { grid-template-columns: 1fr; gap: 12px; }
   .thumb, .thumb img { width: 100%; height: auto; }
 }
+/* Roadmap: a left-to-right tree of the directions tried. Children hang from the top of their parent:
+   each child has a stub at its title row, siblings share a vertical spine, and the parent joins it from its toggle. */
+#roadmap { --rm-line: #c3cad3; --rm-gap: 30px; --rm-stub: 18px; --rm-a: 20px; --rm-y: calc(var(--rm-a) + 4px);
+  --rm-card: color-mix(in srgb, var(--panel) 95%, var(--text)); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #roadmap { --rm-line: #3b434d; --rm-card: color-mix(in srgb, var(--panel) 90%, #8fa3c0); } }
+.rm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin-bottom: 6px; }
+.rm-head h2 { margin: 0; }
+.rm-tools { display: flex; flex-wrap: wrap; gap: 6px; }
+.rm-tools button { font: 500 13.5px/1 system-ui, sans-serif; color: var(--text); background: var(--rm-card); border: 1px solid var(--rm-line);
+  border-radius: 7px; padding: 6px 11px; cursor: pointer; }
+.rm-tools button:hover { border-color: var(--accent); color: var(--accent); }
+.rm-tools button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.rm-tools button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rm-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 14px; color: var(--muted); margin-left: auto; }
+.rm-legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.rm-legend b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rm-updated { width: 100%; font-size: 13px; color: var(--muted); }
+.rm-scroll { overflow-x: auto; padding: 10px 14px 14px 2px; }
+.rm-tree, .rm-tree ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.rm-tree li { display: flex; align-items: flex-start; position: relative; }
+.rm-tree ul { position: relative; padding-left: var(--rm-gap); margin-top: -4px; }
+.rm-tree ul::before { content: ""; position: absolute; left: 0; top: var(--rm-y); width: var(--rm-gap); border-top: 1.5px solid var(--rm-line); }
+.rm-tree ul > li { padding: 4px 0 4px var(--rm-stub); }
+.rm-tree ul > li::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; border-left: 1.5px solid var(--rm-line); }
+.rm-tree ul > li:first-child::before { top: var(--rm-y); }
+.rm-tree ul > li:last-child::before { bottom: auto; height: var(--rm-y); }
+.rm-tree ul > li:only-child::before { display: none; }
+.rm-tree ul > li::after { content: ""; position: absolute; left: 0; top: var(--rm-y); width: var(--rm-stub); border-top: 1.5px solid var(--rm-line); }
+/* The path to what is running or still to do is drawn in the accent color */
+.rm-tree ul > li.live::after, .rm-tree ul.live::before { border-top: 2px solid var(--accent); margin-top: -0.25px; }
+/* The live part of a spine, from the parent down to the last live child (its length is set by rmSpines) */
+.rm-tree ul.live::after { content: ""; position: absolute; left: calc(var(--rm-gap) - 0.25px); top: var(--rm-y); height: var(--lh, 0);
+  border-left: 2px solid var(--accent); }
+.rm-node { position: relative; flex: none; }
+/* A box per node: the left edge carries the status color */
+.rm-card { display: grid; grid-template-columns: 20px 1fr; column-gap: 9px; align-items: start; width: 268px; text-align: left;
+  font: inherit; color: inherit; background: var(--rm-card); border: 1px solid var(--rm-line); border-left: 4px solid var(--st, var(--rm-line));
+  border-radius: 10px; padding: 9px 16px 10px 10px; cursor: pointer; }
+.rm-card:hover { border-color: var(--muted); border-left-color: var(--st, var(--muted)); }
+.rm-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rm-node.sel .rm-card { border-color: var(--accent); border-left-color: var(--st, var(--accent)); box-shadow: 0 0 0 1px var(--accent); }
+.rm-node.failed { --st: var(--fail); } .rm-node.passed { --st: var(--run); } .rm-node.running { --st: var(--pend); }
+.rm-node.mixed { --st: var(--accent); } .rm-node.done { --st: var(--done); }
+.rm-title { font-size: 15px; font-weight: 650; line-height: 1.3; }
+/* inline-block: not struck through in the failed nodes */
+.rm-model { display: inline-block; max-width: 100%; font-weight: 450; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
+.rm-when { grid-column: 2; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.rm-sum { grid-column: 2; font-size: 13.5px; line-height: 1.4; color: var(--muted); margin-top: 2px;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.rm-node.failed .rm-title { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+/* Progress of the branch: its leaves by outcome, and how many are closed */
+.rm-prog { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; margin-top: 8px; }
+.rm-bar { flex: 1; display: flex; height: 5px; border-radius: 3px; background: var(--bar); overflow: hidden; }
+.rm-bar i { display: block; height: 100%; }
+.rm-bar .passed { background: var(--run); } .rm-bar .failed { background: var(--fail); } .rm-bar .running { background: var(--pend); }
+.rm-bar .mixed { background: var(--accent); } .rm-bar .done { background: var(--done); }
+.rm-prog span { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Status icons, drawn as SVG so they sit centered */
+.rm-dot { grid-row: 1 / span 3; width: 20px; height: 20px; display: block; flex: none; }
+.rm-dot svg { width: 100%; height: 100%; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; display: block; }
+.rm-dot.failed svg { stroke: var(--fail); stroke-width: 2.2; }
+.rm-dot.passed svg { color: var(--run); } .rm-dot.passed svg circle { fill: var(--run); stroke: none; } .rm-dot.passed svg path { stroke: var(--panel); stroke-width: 2.2; }
+.rm-dot.done svg { stroke: var(--done); }
+.rm-dot.running svg { stroke: var(--pend); } .rm-dot.running svg .core { fill: var(--pend); stroke: none; transform-origin: 10px 10px; animation: rm-pulse 1.8s ease-in-out infinite; }
+.rm-dot.planned svg { stroke: var(--muted); stroke-width: 1.8; }
+.rm-dot.mixed svg { stroke: var(--accent); } .rm-dot.mixed svg .half { fill: var(--accent); stroke: none; }
+@keyframes rm-pulse { 50% { transform: scale(.6); opacity: .5; } }
+@media (prefers-reduced-motion: reduce) { .rm-dot.running svg .core { animation: none; } }
+/* Open/close a branch: "−" on the box edge where the branch leaves, "+N" (the nodes inside) when closed */
+.rm-toggle { position: absolute; top: calc(var(--rm-a) - 11px); left: calc(100% - 11px); z-index: 1;
+  height: 22px; min-width: 22px; padding: 0 6px; border-radius: 11px; border: 1.5px solid var(--rm-line); background: var(--panel);
+  color: var(--muted); font: 600 12px/1 system-ui, sans-serif; display: inline-flex; align-items: center; justify-content: center;
+  cursor: pointer; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.rm-toggle[aria-expanded="true"] { padding: 0; font-size: 15px; }
+.rm-toggle:hover { border-color: var(--accent); color: var(--accent); }
+.rm-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The folded closed directions of a live branch: one dashed box, centered on the connector */
+.rm-fold-btn { display: inline-flex; align-items: center; gap: 8px; height: 30px; margin-top: calc(var(--rm-a) - 15px);
+  padding: 0 11px 0 9px; border: 1px dashed var(--rm-line); border-radius: 10px; background: var(--rm-card); color: var(--muted);
+  font: 500 13px/1 system-ui, sans-serif; cursor: pointer; white-space: nowrap; }
+.rm-fold-btn b { font-size: 15px; font-weight: 600; width: 12px; text-align: center; }
+.rm-fold-btn:hover { border-color: var(--accent); color: var(--accent); }
+.rm-fold-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.rm-tally { display: inline-flex; align-items: center; gap: 3px; color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.rm-tally .rm-dot { width: 14px; height: 14px; }
+/* On narrow screens the tree turns top-down: children indented under their parent, one spine on the left */
+@media (max-width: 760px) {
+  .rm-tree li { flex-direction: column; align-items: stretch; }
+  .rm-tree ul { padding-left: 0; margin: 0 0 0 17px; }
+  .rm-tree ul::before, .rm-tree ul.live::after { display: none; }
+  .rm-tree ul > li { padding: 3px 0 3px 16px; }
+  .rm-tree ul > li::before, .rm-tree ul > li:first-child::before { display: block; top: 0; bottom: 0; height: auto; }
+  .rm-tree ul > li:last-child::before { bottom: auto; height: calc(var(--rm-a) + 3px); }
+  .rm-tree ul > li::after { top: calc(var(--rm-a) + 3px); width: 16px; }
+  .rm-card { width: 100%; }
+  .rm-node { display: flex; flex-direction: column; }
+  .rm-toggle { left: auto; right: -9px; }
+  .rm-legend { margin-left: 0; }
+}
+.rm-detail { border-top: 1px solid var(--border); padding-top: 12px; max-width: 80ch; }
+.rm-detail h3 { font-family: "Source Serif 4", Georgia, serif; font-size: 21px; font-weight: 600; margin: 0 0 2px; display: flex; align-items: center; gap: 10px; }
+.rm-detail .meta { color: var(--muted); font-size: 14px; margin-bottom: 6px; }
+.rm-detail p { margin: 4px 0; font-size: 15.5px; }
+.rm-detail ul { margin: 6px 0 0; padding-left: 20px; font-size: 15px; color: var(--text); }
+.rm-detail li { margin: 3px 0; }
+.rm-detail h4 { font-size: 14px; font-weight: 650; margin: 12px 0 4px; }
+.rm-detail ul.rm-params { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 2px 18px; font-size: 14.5px; font-variant-numeric: tabular-nums; }
+.rm-detail ul.rm-params li { margin: 0; }
+.rm-params span { color: var(--muted); }
+.rm-detail.has-dg { max-width: none; display: grid; grid-template-columns: minmax(300px, 1fr) minmax(0, 1.35fr); gap: 4px 32px; align-items: start; }
+@media (max-width: 1100px) { .rm-detail.has-dg { grid-template-columns: minmax(0, 1fr); } }
+.rm-diagram { margin: 6px 0 4px; min-width: 0; } .rm-dgcol { min-width: 0; }
+.rm-diagram svg { display: block; width: 100%; height: auto; overflow: visible; margin-left: auto; }
+.dg-n { --f: #f3f4f6; --s: #9aa3ad; }
+.dg-n.ext { --f: #e7f0fd; --s: #789cce; } .dg-n.back { --f: #fef2f2; --s: #e08b88; }
+.dg-n.enc, .dg-n.dec { --f: #eae0f0; --s: #9673a6; } .dg-n.cond { --f: #d5e8d4; --s: #82b366; }
+.dg-n.new, .dg-n.newc { --f: #fdebd9; --s: #e67e22; } .dg-n.oracle { --f: transparent; }
+.dg-n.bin, .dg-n.binc { --f: #e3e6f6; --s: #5b6bb5; } .dg-n.fp { --f: #f3f4f6; --s: #9aa3ad; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .dg-n:not(.oracle) { --f: color-mix(in srgb, var(--s) 22%, var(--panel)); } }
+.dg-n .b { fill: var(--f); stroke: var(--s); stroke-width: 1.3; }
+.dg-n.cond .b, .dg-n.newc .b, .dg-n.oracle .b, .dg-n.binc .b { stroke-dasharray: 6 5; }
+.dg-n.zoomable { cursor: zoom-in; } .dg-n.zoomable:hover .b, .dg-n.zoomable.open .b { stroke-width: 2.4; }
+.dg-n.zoomable:focus { outline: none; } .dg-n.zoomable:focus-visible .b { stroke: var(--accent); stroke-width: 2.4; }
+.dg-n .zi { fill: none; stroke: var(--s); stroke-width: 1.5; stroke-linecap: round; }
+.dg-n .t { font: 500 15px system-ui, sans-serif; fill: var(--text); }
+.dg-n .s { font: 12.5px system-ui, sans-serif; fill: var(--muted); }
+.dg-n .th { stroke: var(--border); }
+.dg-m { font: 600 17px "Latin Modern Roman", "CMU Serif", "Source Serif 4", Georgia, serif; fill: var(--text); }
+.dg-m tspan.sub { font-style: italic; font-weight: 400; font-size: 12.5px; }
+.dg-e { fill: none; stroke: var(--text); stroke-width: 1.3; }
+.dg-e.cond { stroke: #82b366; } .dg-e.new { stroke: #e67e22; stroke-width: 1.6; }
+.dg-e.oracle, .dg-e.loss, .dg-e.skip { stroke-dasharray: 5 4; } .dg-e.loss, .dg-e.skip { stroke: var(--muted); }
+.dg-a { fill: none; stroke: var(--text); stroke-width: 1.3; } .dg-a.cond { stroke: #82b366; } .dg-a.new { stroke: #e67e22; } .dg-a.loss { stroke: var(--muted); }
+.dg-l { font: 12.5px system-ui, sans-serif; fill: var(--muted); }
+.dg-legend { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 18px; font-size: 13px; color: var(--muted); margin-top: 10px; }
+.dg-legend span { display: inline-flex; align-items: center; gap: 6px; }
+.dg-legend img { width: 13px; height: 14px; }
+.dg-legend i { display: inline-block; width: 18px; height: 12px; border-radius: 3px; border: 1.3px solid; }
+.dg-legend i.new { background: #fdebd9; border-color: #e67e22; } .dg-legend i.cond { background: #d5e8d4; border: 1.3px dashed #82b366; }
+.dg-legend i.bin { background: #e3e6f6; border-color: #5b6bb5; } .dg-legend i.binc { background: #e3e6f6; border: 1.3px dashed #5b6bb5; }
+.dg-legend i.fp { background: #f3f4f6; border-color: #9aa3ad; } .dg-legend i.skip { height: 0; border: 0; border-top: 1.5px dashed var(--muted); border-radius: 0; }
+.dg-zoom { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--border); }
+.dg-zoom-head { display: flex; align-items: baseline; gap: 12px; font-size: 14px; }
+.dg-zoom-head b { font-weight: 600; } .dg-zoom-head .muted { flex: 1; }
+.dg-zoom-head button { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+.dg-zoom-head button:hover { color: var(--text); }
+.dg-legend i.oracle { border: 1.3px dashed #9aa3ad; } .dg-legend i.loss { height: 0; border: 0; border-top: 1.5px dashed var(--muted); border-radius: 0; }
+.rm-detail code { font-size: 13.5px; background: var(--bar); padding: 1px 5px; border-radius: 4px; }
+.rm-status { white-space: nowrap; font-size: 13px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; }
+.rm-status.failed { color: var(--fail); } .rm-status.passed { color: var(--run); } .rm-status.running { color: var(--pend); }
+.rm-status.mixed { color: var(--accent); } .rm-status.planned, .rm-status.done { color: var(--muted); }
 </style>
 </head>
 <body>
 <header>
   <h1>SegESR Monitor</h1>
   <nav>
-    <a href="#jobs">Job</a><a href="#training">Training</a><a href="#testing">Testing</a><a href="#eval">Valutazioni</a>
+    <a href="#roadmap">Roadmap</a><a href="#jobs">Job</a><a href="#training">Training</a><a href="#testing">Testing</a><a href="#eval">Valutazioni</a>
     <a href="#errors">Errori</a><a href="#disk">Spazio</a><a href="#history">Storico</a>
   </nav>
   <span id="updated">in attesa dei dati…</span>
 </header>
 <main>
   <div id="banner"></div>
+  <section id="roadmap" aria-label="Roadmap"><div class="rm-head"><h2>Roadmap</h2><div class="rm-tools">
+      <button type="button" data-rm-all="open">Espandi tutto</button><button type="button" data-rm-all="close">Comprimi tutto</button>
+      <button type="button" data-rm-hide aria-pressed="false">Nascondi chiusi</button></div>
+      <div class="rm-legend"></div><span class="rm-updated"></span></div>
+    <div class="rm-scroll"></div><div class="rm-detail" aria-live="polite"></div></section>
   <section id="jobs"><h2>Job attivi e in coda <span class="count"></span></h2><div class="body scroll"></div></section>
   <section id="training"><h2>Training</h2><div class="body"></div></section>
   <section id="testing"><h2>Testing</h2><div class="body"></div></section>
@@ -103,8 +305,10 @@ const METRICS = [
   ["psnr", "PSNR", 1, 2], ["ssim", "SSIM", 1, 4], ["lpips", "LPIPS", -1, 4], ["dists", "DISTS", -1, 4],
   ["fid", "FID", -1, 2], ["niqe", "NIQE", -1, 4], ["maniqa", "MANIQA", 1, 4], ["musiq", "MUSIQ", 1, 2],
   ["clipiqa", "CLIPIQA", 1, 4],
+  // Efficienza (data_tools/efficiency.py): UNet weights and MACs of one pass at 512x512, theoretical
+  ["unet_mb", "Pesi UNet (MB)", -1, 0], ["gmac", "GMAC", -1, 0], ["gmac_fp", "GMAC con pesi FP", -1, 0],
 ];
-const DATASETS = ["DIV2K", "RealSR", "DRealSR", "RealLR200"];
+const DATASETS = ["DIV2K", "RealSR", "DRealSR", "Efficienza", "RealLR200"];
 const ACTIVE = new Set(["RUNNING", "PENDING"]);
 const DAY = 86400e3;
 
@@ -119,12 +323,22 @@ const short = s => { const d = date(s); return d ? d.toLocaleString("it-IT", { d
 const bytes = n => n >= 1e12 ? (n / 1e12).toFixed(2) + " TB" : n >= 1e9 ? (n / 1e9).toFixed(1) + " GB" : (n / 1e6).toFixed(0) + " MB";
 const fmt = (v, d) => v === undefined || v === null ? "—" : Number(v).toFixed(d);
 const stepOf = s => parseInt(String(s).replace(/\D/g, "")) || 0;
-const body = id => document.querySelector(`#${id} .body`);
-const count = (id, n) => { const el = document.querySelector(`#${id} .count`); if (el) el.textContent = n; };
+// Every refresh rebuilds the page from strings: an element is touched only when its HTML actually changed, so
+// unchanged sections keep their DOM (no re-layout, no image reload, no lost scroll position)
+const lastHTML = new WeakMap();
+function setHTML(el, html) {
+  if (!el || lastHTML.get(el) === html) return false;
+  lastHTML.set(el, html);
+  el.innerHTML = html;
+  return true;
+}
+const body = id => { const el = document.querySelector(`#${id} .body`); return { set innerHTML(html) { setHTML(el, html); } }; };
+const count = (id, n) => { const el = document.querySelector(`#${id} .count`); if (el && el.textContent !== String(n)) el.textContent = n; };
 
 let data = null;
 let doneRunsOpen = false;
 let doneTestsOpen = false;
+let historyOpen = false;   // the job history starts folded, and stays as the user left it across refreshes
 const selectedSample = {};
 
 function renderJobs(jobs) {
@@ -138,16 +352,76 @@ function renderJobs(jobs) {
       <td>${j.state === "RUNNING" ? short(j.start) : "—"}</td></tr>`).join("")}</table>`;
 }
 
+// Validation over the training, two metrics each on its own scale (PSNR and LPIPS for the one-step runs, AUROC and
+// Spearman per epoch for the reliability head)
+const VAL_ONESTEP = { x: "step", series: [["psnr", "PSNR ↑", 3, true], ["lpips", "LPIPS ↓", 4, false]] };
+const VAL_RELIABILITY = { x: "epoch", series: [["auroc", "AUROC ↑", 4, true], ["spearman_p", "Spearman ↑", 4, true]] };
+// Probe runs: AUROC of the control and of v0 + UNet on one shared scale (the comparison of the kill rule)
+const VAL_PROBE = { x: "epoch", shared: true, series: [["control_auroc", "controllo ↑", 4, true], ["unet_auroc", "v0 + UNet ↑", 4, true]] };
+const PROBE_NAMES = { control: "controllo", unet: "v0 + UNet", unet_only: "solo UNet", v0: "v0", testa: "testa" };
+// Test of best.pt on the held-out datasets (chosen on the LSDIR validation only): AUROC, Spearman and ECE per model,
+// the trivial baselines (AUROC only) last; best value of each row in bold
+const TEST_METRICS = [["auroc", "AUROC", true], ["spearman_p", "Spearman", true], ["ece", "ECE", false]];
+const BASELINE_NAMES = { sr_hf_energy: "energia HF", lr_std: "std LR" };
+function reliabilityTest(t) {
+  if (!t || !Object.keys(t.results).length) return "";
+  const models = [...new Set(Object.values(t.results).flatMap(Object.keys))];
+  const label = m => PROBE_NAMES[m] || BASELINE_NAMES[m] || m;
+  const rows = Object.entries(t.results).map(([ds, ms]) => TEST_METRICS.map(([key, name, up], i) => {
+    const vs = models.map(m => ms[m]?.[key]).filter(v => typeof v === "number");
+    const best = vs.length > 1 ? (up ? Math.max(...vs) : Math.min(...vs)) : null;
+    return `<tr${i === 0 ? ' class="ds-first"' : ""}><td>${i === 0 ? `<b>${esc(ds)}</b>` : ""}</td><td>${name}</td>${models.map(m => {
+      const v = ms[m]?.[key];
+      return `<td class="num${v === best ? " best" : ""}">${typeof v === "number" ? fmt(v, 3) : ""}</td>`; }).join("")}</tr>`;
+  }).join("")).join("");
+  const v = t.verdict;
+  const verdict = v ? `<p class="${v.kill ? "verdict-kill" : "verdict-pass"}">Guadagno su DRealSR ${v.drealsr_gain >= 0 ? "+" : ""}${fmt(v.drealsr_gain, 4)} (soglia ${fmt(v.min_gain, 2)}): ${v.kill ? "kill" : "superato"}</p>` : "";
+  return `<table class="val rel-test"><tr><th colspan="2">Test di best.pt</th>${models.map(m => `<th class="num">${esc(label(m))}</th>`).join("")}</tr>${rows}</table>${verdict}`;
+}
+function valChart(val, spec = VAL_ONESTEP) {
+  // The side margins fit the longest value label of their series (about 6.6 px per character at 11 px)
+  const width = ([key, , digits]) => Math.max(0, ...val.map(v => typeof v[key] === "number" ? v[key].toFixed(digits).length : 0)) * 6.6 + 8;
+  const W = 320, H = 170, T = 8, B = 22;
+  const L = Math.max(34, width(spec.series[0])), R = Math.max(40, spec.series[1] ? width(spec.series[1]) : 0);
+  const X = spec.x, xs = val.map(v => v[X]), xMax = Math.max(...xs, 1);
+  const x = s => L + (W - L - R) * s / xMax;
+  const colors = ["var(--accent)", "var(--pend)"], labelXs = [[L - 4, "end"], [W - R + 4, "start"]];
+  let svg = `<line class="grid" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>
+    <text x="${L}" y="${H - 6}">0</text><text x="${W - R}" y="${H - 6}" text-anchor="end">${xMax}</text>`;
+  const all = spec.series.flatMap(([key]) => val.map(v => v[key]).filter(v => typeof v === "number"));
+  spec.series.forEach(([key, , digits], i) => {
+    const vs = spec.shared ? all : val.map(v => v[key]).filter(v => typeof v === "number");
+    if (!vs.length) return;
+    let lo = Math.min(...vs), hi = Math.max(...vs);
+    if (hi - lo < 1e-9) { lo -= 1e-3; hi += 1e-3; }
+    const y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
+    const pts = val.filter(v => typeof v[key] === "number").map(v => `${x(v[X]).toFixed(1)},${y(v[key]).toFixed(1)}`);
+    const [labelX, anchor] = labelXs[i];
+    svg += `<polyline fill="none" stroke="${colors[i]}" stroke-width="2" points="${pts.join(" ")}"/>
+      ${pts.map(pt => `<circle r="2.5" fill="${colors[i]}" cx="${pt.split(",")[0]}" cy="${pt.split(",")[1]}"/>`).join("")}
+      <text x="${labelX}" y="${T + 10}" text-anchor="${anchor}">${hi.toFixed(digits)}</text>
+      <text x="${labelX}" y="${H - B}" text-anchor="${anchor}">${lo.toFixed(digits)}</text>`;
+  });
+  const bests = spec.series.map(([key, , , up]) => val.reduce((b, v) => (up ? (v[key] ?? -1e9) > (b[key] ?? -1e9) : (v[key] ?? 1e9) < (b[key] ?? 1e9)) ? v : b, val[0]));
+  const rows = [...val].sort((a, b) => a[X] - b[X]);
+  return `<svg class="val-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Validation ${spec.series.map(s => s[1]).join(" e ")}">${svg}</svg>
+    <div class="val-legend">${spec.series.map(([, label], i) => `<span><i style="background:${colors[i]}"></i>${label}</span>`).join("")}</div>
+    <table class="val"><tr><th class="num">${X === "epoch" ? "Epoca" : "Step"}</th>${spec.series.map(([, label]) => `<th class="num">${label.replace(/ [↑↓]$/, "")}</th>`).join("")}</tr>
+    ${rows.map(v => `<tr><td class="num">${v[X]}</td>${spec.series.map(([key, , digits], i) => `<td class="num${v === bests[i] ? " best" : ""}">${fmt(v[key], digits)}</td>`).join("")}</tr>`).join("")}</table>`;
+}
+
 function runCard(r) {
   const p = r.progress;
+  const reliability = r.kind === "reliability";
+  const onestep = r.kind === "onestep" || reliability;
   const pct = p ? Math.min(100, 100 * p.step / p.total) : 0;
   const samples = r.samples || [];
   const chosen = samples.includes(selectedSample[r.name]) ? selectedSample[r.name] : samples[samples.length - 1];
   const stalled = r.state === "RUNNING" && p && p.log_age_s > 1800;
-  const losses = p ? Object.entries(p.losses).map(([k, v]) => `${k} ${v.toFixed(4)}`).join(" · ") : "—";
+  const losses = p && Object.keys(p.losses).length ? Object.entries(p.losses).map(([k, v]) => `${k} ${v.toFixed(4)}`).join(" · ") : "—";
   const eta = p && r.state === "RUNNING" ? (() => { const end = new Date(Date.now() + (p.total - p.step) * p.sec_per_it * 1000); return `${p.eta} (≈ ${end.toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" })})`; })() : "—";
   const imgPath = chosen ? `${r.output_dir}/validation_samples/${chosen}` : null;
-  return `<div class="run">
+  return `<div class="run${onestep ? " onestep" : ""}">
     <div>
       <h3>${esc(r.name)} ${badge(r.state)}</h3>
       ${p ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
@@ -157,28 +431,62 @@ function runCard(r) {
         <span>Fine stimata</span><span>${eta}</span>
         <span>Loss</span><span>${esc(losses)}</span>
         ${stalled ? `<span>Attenzione</span><span style="color:var(--fail)">log fermo da ${Math.round(p.log_age_s / 60)} min</span>` : ""}
-        <span>Modello finale</span><span>${r.final_model ? "sì (unet + controlnet)" : "no"}</span>
+        ${onestep && p && !reliability ? `<span>Memoria (picco)</span><span>${fmt(p.extra.peak_mem_gb, 1)} GB</span>` : ""}
+        ${p && p.desc ? `<span>Fase</span><span>${esc(p.desc)}</span>` : ""}
+        ${reliability && p && p.extra.epoch ? `<span>Epoca</span><span>${p.extra.epoch}${p.extra.epochs ? " / " + p.extra.epochs : ""}</span>` : ""}
+        ${onestep ? "" : `<span>Modello finale</span><span>${r.final_model ? "sì (unet + controlnet)" : "no"}</span>`}
+        <span>Job</span><span>${(r.jobs || []).map(j => esc(j.jobid)).join(", ") || "—"}</span>
       </div>
-      <div class="chips">${(r.checkpoints || []).map(c => `<span class="chip">${esc(c)}</span>`).join("") || `<span class="muted">nessun checkpoint</span>`}</div>
+      <div class="chips">${(r.checkpoints || []).map(c => `<span class="chip">${esc(reliability ? c : onestep ? "step " + stepOf(c) : c)}</span>`).join("") || `<span class="muted">nessun checkpoint</span>`}</div>
+      ${reliability ? reliabilityTest(r.test) : ""}
     </div>
-    <div class="thumb">${imgPath ? `<img loading="lazy" src="/image?path=${encodeURIComponent(imgPath)}" data-title="${esc(r.name)} · ${esc(chosen)}" alt="${esc(chosen)}">
+    <div class="thumb">${onestep ? (r.val && r.val.length ? valChart(r.val, reliability ? (r.name.startsWith("reliability_probe/") ? VAL_PROBE : VAL_RELIABILITY) : VAL_ONESTEP) : "nessuna validation") : imgPath ? `<img loading="lazy" src="/image?path=${encodeURIComponent(imgPath)}" data-title="${esc(r.name)} · ${esc(chosen)}" alt="${esc(chosen)}">
       <select data-run="${esc(r.name)}">${samples.map(s => `<option ${s === chosen ? "selected" : ""}>${esc(s)}</option>`).join("")}</select>` : "nessuna validation"}</div>
+  </div>`;
+}
+
+// A job that no section knows (data preparation, a training waiting for its dependency...): state and progress bar
+function jobCard(r) {
+  const j = r.jobs[0], p = r.progress;
+  const pct = p ? Math.min(100, 100 * p.step / p.total) : 0;
+  const where = j.state === "RUNNING" ? j.nodelist : j.dependency ? `in attesa di ${j.dependency.replace(/\(unfulfilled\)/g, "")}` : j.reason;
+  const eta = p && p.sec_per_it ? (() => { const end = new Date(Date.now() + (p.total - p.step) * p.sec_per_it * 1000); return `${p.eta} (≈ ${end.toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" })})`; })() : "—";
+  return `<div class="run">
+    <div>
+      <h3>${esc(r.name)} ${badge(r.state)}</h3>
+      ${p ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
+      <div class="kv">
+        ${p ? `<span>${esc(p.desc || "Avanzamento")}</span><span>${p.step.toLocaleString("it-IT")} / ${p.total.toLocaleString("it-IT")} (${pct.toFixed(1)}%)</span>
+        <span>Velocità</span><span>${p.sec_per_it ? p.sec_per_it.toFixed(2) + " s/it" : "—"}</span>
+        <span>Fine stimata</span><span>${eta}</span>` : ""}
+        <span>Script</span><span>${esc(r.script || "—")}</span>
+        <span>Nodo / attesa</span><span>${esc(where || "—")}</span>
+        <span>Tempo</span><span>${esc(j.elapsed || "—")}</span>
+        <span>Job</span><span>${esc(j.jobid)}</span>
+      </div>
+    </div>
   </div>`;
 }
 
 function renderTraining(runs) {
   // Short tests (no checkpoint saved) are left out once they are over
   const active = runs.filter(r => ACTIVE.has(r.state));
-  const done = runs.filter(r => !ACTIVE.has(r.state) && (r.checkpoints.length || r.final_model));
-  body("training").innerHTML = (active.length ? `<div class="runs">${active.map(runCard).join("")}</div>` : `<p class="muted">Nessun training in corso.</p>`)
+  const done = runs.filter(r => r.kind !== "job" && !ACTIVE.has(r.state) && (r.checkpoints.length || r.final_model));
+  body("training").innerHTML = (active.length ? `<div class="runs">${active.map(r => r.kind === "job" ? jobCard(r) : runCard(r)).join("")}</div>` : `<p class="muted">Nessun training in corso.</p>`)
     + (done.length ? `<details ${doneRunsOpen ? "open" : ""} ontoggle="doneRunsOpen = this.open"><summary>Completati (${done.length})</summary><div class="runs">${done.map(runCard).join("")}</div></details>` : "");
 }
 
-// SeeSR (base) and SegESR only; the old runs below are kept in metrics/ but not shown
-const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-15000_norefresh"]);
-const isOurModel = m => (m === "seesr" || m.startsWith("segesr")) && !HIDDEN_MODELS.has(m);
+// The base models (SeeSR, FreqOrtho-SR) and SegESR on them; the old runs and the checks below are kept in metrics/
+// but not shown
+const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-15000_norefresh", "freqortho_sam_smoke",
+  "freqortho_sam_zero"]);
+const isOurModel = m => (m === "seesr" || m.startsWith("segesr") || m.startsWith("freqortho") || m.startsWith("binary"))
+  && !HIDDEN_MODELS.has(m);
+// Baselines of the current comparison (roadmap: binary-compare), shown next to our models in testing and evaluations
+const isShownModel = m => isOurModel(m) || m.startsWith("passionsr") || m === "osediff";
 
-const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto" };
+const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto",
+  sam2: "SAM 2", m2f: "Mask2Former", loading: "Avvio" };
 const endTime = seconds => new Date(Date.now() + seconds * 1000).toLocaleString("it-IT", { weekday: "short", day: "2-digit", hour: "2-digit", minute: "2-digit" });
 const duration = seconds => { const m = Math.round(seconds / 60); return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`; };
 
@@ -187,13 +495,14 @@ const checkpointOf = row => ((row.model || "").match(/checkpoint-\d+/) || [""])[
 function testRow(row, showCheckpoint) {
   const checkpoint = showCheckpoint && checkpointOf(row);
   const pct = row.total ? Math.min(100, 100 * row.done / row.total) : 0;
-  const active = row.phase === "generation" || row.phase === "metrics";
+  const active = ["generation", "metrics", "sam2", "m2f"].includes(row.phase);
   const left = active && row.sec_per_item ? (row.total - row.done) * row.sec_per_item : null;
   let detail = PHASES[row.phase] || "—";
   if (active) detail += ` ${row.done.toLocaleString("it-IT")} / ${(row.total || 0).toLocaleString("it-IT")}`
     + (row.sec_per_item ? ` · ${row.sec_per_item.toFixed(1)} s/img` : "")
     + (left !== null ? ` · fine fase ≈ ${endTime(left)} (${duration(left)})` : "");
   else if (row.phase === "done") detail += row.metrics ? " · metriche salvate" : "";
+  if (row.models && row.models.length) detail += ` · ${row.models.join(", ")}`;
   return `<div class="test-row">
     <div class="test-head"><b>${esc(row.dataset)}</b> ${badge(row.state)} ${checkpoint ? `<span class="muted">${esc(checkpoint)}</span>` : ""}</div>
     ${active ? `<div class="progress"><div style="width:${pct}%"></div></div>` : ""}
@@ -214,8 +523,8 @@ function testCard(t) {
 }
 
 function renderTesting(allTests) {
-  // Same models as the Valutazioni section (SeeSR base and SegESR); rows of a job not started yet have no model
-  const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.model ? isOurModel(r.model) : ACTIVE.has(r.state)) }))
+  // Same models as the Valutazioni section; rows of a job not started yet have no model
+  const tests = allTests.map(t => ({ ...t, rows: t.rows.filter(r => r.kind === "seghall" || (r.model ? isShownModel(r.model) : ACTIVE.has(r.state))) }))
     .filter(t => t.rows.length);
   const active = tests.filter(t => ACTIVE.has(t.state));
   const done = tests.filter(t => !ACTIVE.has(t.state));
@@ -224,15 +533,32 @@ function renderTesting(allTests) {
 }
 
 function defaultModels(models, mtimes) {
-  return models.filter(m => m === "seesr" || m.startsWith("segesr_eccv") || m.startsWith("segesr_spatial") || (mtimes[m] || 0) * 1000 > Date.now() - 7 * DAY);
+  return models.filter(m => m === "seesr" || m === "freqortho" || m.startsWith("segesr_eccv") || m.startsWith("segesr_spatial") || (mtimes[m] || 0) * 1000 > Date.now() - 7 * DAY);
+}
+
+// Comparison presets: the roadmap nodes with "compare" ({label, models}; the first model is the baseline of the
+// deltas), in roadmap order, with the models that have results
+let evalPresets = [];
+function presetsOf(models) {
+  const out = [];
+  if (roadmap) rmWalk(roadmap.root, n => {
+    if (n.compare) out.push({ id: n.id, label: n.compare.label, models: n.compare.models.filter(m => models.includes(m)) });
+  });
+  return out.filter(p => p.models.length);
 }
 
 function renderEval(evaluations) {
   const results = evaluations.results;
-  const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isOurModel).sort();
+  const models = [...new Set(Object.values(results).flatMap(r => Object.keys(r)))].filter(isShownModel).sort();
   let chosen = store.get("models", null);
   if (!chosen) chosen = defaultModels(models, evaluations.mtimes);
+  // Models that appeared since the selection was saved are added when they are among the default ones
+  const seen = store.get("models_seen", chosen);
+  const added = defaultModels(models.filter(m => !seen.includes(m)), evaluations.mtimes);
+  if (added.length) { chosen = [...chosen, ...added]; store.set("models", chosen); }
+  store.set("models_seen", models);
   chosen = chosen.filter(m => models.includes(m));
+  store.set("models", chosen);   // the change handler keeps this order (the first model is the baseline)
   const datasets = [...DATASETS.filter(d => results[d]), ...Object.keys(results).filter(d => !DATASETS.includes(d))];
   let rows = "";
   for (const d of datasets) {
@@ -240,14 +566,33 @@ function renderEval(evaluations) {
     if (!metrics.length) continue;
     rows += `<tr class="dataset"><td colspan="${chosen.length + 1}">${esc(d)}</td></tr>`;
     for (const [key, label, dir, digits] of metrics) {
-      const values = chosen.map(m => results[d][m]?.[key]);
+      // Compared at the shown precision, so that values that look the same are all marked as best
+      const values = chosen.map(m => results[d][m]?.[key]).map(v => v === undefined ? v : Number(Number(v).toFixed(digits)));
       const valid = values.filter(v => v !== undefined);
       const best = valid.length > 1 ? (dir > 0 ? Math.max(...valid) : Math.min(...valid)) : null;
-      rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map(v => `<td class="num ${v !== undefined && v === best ? "best" : ""}">${fmt(v, digits)}</td>`).join("")}</tr>`;
+      // Second best (underlined), only with three models or more, as in papers
+      const ranked = [...new Set(valid)].sort((a, b) => dir > 0 ? b - a : a - b);
+      const second = valid.length > 2 && ranked.length > 1 ? ranked[1] : null;
+      // Difference from the baseline (the first selected model, when it has the metric): green better, red worse
+      const base = values[0];
+      const delta = (i, v) => {
+        if (base === undefined || v === undefined) return "";
+        if (i === 0) return `<span class="delta same"></span>`;
+        const d = Number((v - base).toFixed(digits));
+        const cls = d === 0 ? "same" : (d * dir > 0 ? "up" : "down");
+        return `<span class="delta ${cls}">${d === 0 ? "=" : (d > 0 ? "+" : "") + d.toFixed(digits)}</span>`;
+      };
+      rows += `<tr><td>${label} ${dir > 0 ? "↑" : "↓"}</td>${values.map((v, i) => `<td class="num ${v !== undefined && v === best ? "best" : v !== undefined && v === second ? "second" : ""}"><span class="v">${fmt(v, digits)}</span>${delta(i, v)}</td>`).join("")}</tr>`;
     }
   }
-  body("eval").innerHTML = `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
-    + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>` : `<p class="muted">Seleziona almeno un modello.</p>`);
+  evalPresets = presetsOf(models);
+  const pressed = p => p.models.length === chosen.length && p.models.every((m, i) => m === chosen[i]);
+  const presets = evalPresets.length ? `<div class="presets"><span class="muted">Confronti:</span>${evalPresets.map(p =>
+    `<button data-preset="${esc(p.id)}" aria-pressed="${pressed(p)}" title="${esc(p.models.join(", "))}">${esc(p.label)}</button>`).join("")}`
+    + `<button data-preset="" aria-pressed="false">Nessuno</button></div>` : "";
+  body("eval").innerHTML = presets + `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
+    + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>`
+      + `<p class="legend"><b>grassetto</b>: migliore · <u>sottolineato</u>: secondo · accanto a ogni valore la differenza dalla baseline, il primo modello selezionato (${esc(chosen[0])})</p>` : `<p class="muted">Seleziona almeno un modello.</p>`);
 }
 
 function renderErrors(errors) {
@@ -279,14 +624,14 @@ function renderDisk(disk, limitTB, error) {
 function renderHistory(jobs) {
   const done = jobs.filter(j => !ACTIVE.has(j.state) && (date(j.end) || new Date(0)) > Date.now() - 7 * DAY).reverse();
   count("history", `(${done.length})`);
-  body("history").innerHTML = done.length ? `<table><tr><th>ID</th><th>Nome</th><th>Stato</th><th class="num">Durata</th><th>Nodo</th><th>Inizio</th><th>Fine</th></tr>
+  body("history").innerHTML = done.length ? `<details ${historyOpen ? "open" : ""} ontoggle="historyOpen = this.open"><summary>Mostra i job conclusi (${done.length})</summary><table><tr><th>ID</th><th>Nome</th><th>Stato</th><th class="num">Durata</th><th>Nodo</th><th>Inizio</th><th>Fine</th></tr>
     ${done.map(j => `<tr><td>${esc(j.jobid)}</td><td>${esc(j.jobname)}</td><td>${badge(j.state)}</td><td class="num">${esc(j.elapsed)}</td>
-      <td>${esc(j.nodelist)}</td><td>${short(j.start)}</td><td>${short(j.end)}</td></tr>`).join("")}</table>` : `<p class="muted">Nessun job concluso.</p>`;
+      <td>${esc(j.nodelist)}</td><td>${short(j.start)}</td><td>${short(j.end)}</td></tr>`).join("")}</table></details>` : `<p class="muted">Nessun job concluso.</p>`;
 }
 
 function render() {
   const banner = document.getElementById("banner");
-  banner.innerHTML = data.error ? `<div class="banner">Aggiornamento fallito: ${esc(data.error)}${data.status ? " · mostro gli ultimi dati ricevuti" : ""}</div>` : "";
+  setHTML(banner, data.error ? `<div class="banner">Aggiornamento fallito: ${esc(data.error)}${data.status ? " · mostro gli ultimi dati ricevuti" : ""}</div>` : "");
   document.getElementById("updated").textContent = data.updated
     ? `aggiornato ${new Date(data.updated * 1000).toLocaleTimeString("it-IT")} · ogni ${data.interval}s` : "in attesa dei dati…";
   if (!data.status) return;
@@ -302,14 +647,24 @@ async function refresh() {
     data = next;
     if (changed) render();
   } catch (e) {
-    document.getElementById("banner").innerHTML = `<div class="banner">Il server locale non risponde (${esc(e.message)}).</div>`;
+    setHTML(document.getElementById("banner"), `<div class="banner">Il server locale non risponde (${esc(e.message)}).</div>`);
   }
 }
+
+document.addEventListener("click", e => {
+  const b = e.target.closest("[data-preset]");
+  if (!b) return;
+  const preset = evalPresets.find(p => p.id === b.dataset.preset);
+  store.set("models", preset ? [...preset.models] : []);
+  render();
+});
 
 document.addEventListener("change", e => {
   const t = e.target;
   if (t.dataset.model !== undefined) {
-    const chosen = [...document.querySelectorAll("input[data-model]:checked")].map(i => i.dataset.model);
+    // Kept in selection order: the first selected model is the baseline of the deltas
+    const chosen = store.get("models", []).filter(m => m !== t.dataset.model);
+    if (t.checked) chosen.push(t.dataset.model);
     store.set("models", chosen); render();
   } else if (t.dataset.run !== undefined) {
     selectedSample[t.dataset.run] = t.value; render();
@@ -324,6 +679,290 @@ document.addEventListener("click", e => {
   } else if (lightbox.contains(e.target)) lightbox.style.display = "none";
 });
 document.addEventListener("keydown", e => { if (e.key === "Escape") lightbox.style.display = "none"; });
+
+// ---- Roadmap (tools/dashboard/roadmap.json, kept up to date by hand) ----
+const RM = {
+  failed: ["✗", "Fallito", "falliti"], passed: ["✓", "Superato", "superati"], running: ["", "In corso", "in corso"],
+  planned: ["", "Da fare", "da fare"], mixed: ["", "Parziale", "parziali"], done: ["", "Concluso", "conclusi"],
+};
+const RM_ORDER = ["failed", "passed", "mixed", "done", "running", "planned"];
+// Order of the segments in a progress bar: closed outcomes first, then what is running; to do is the empty track
+const RM_BAR = ["passed", "done", "mixed", "failed", "running"];
+let roadmap = null, roadmapText = "";
+let rmSelected = store.get("roadmapSelected", null);
+const rmOpen = store.get("roadmapOpen", {});
+let rmHideClosed = store.get("roadmapHideClosed", false);
+const rmIndex = {};
+
+const rmWalk = (n, f, depth = 0) => { f(n, depth); (n.children || []).forEach(c => rmWalk(c, f, depth + 1)); };
+const rmLive = n => n.status === "running" || n.status === "planned" || (n.children || []).some(rmLive);
+// Branches are open when something in them is still alive, unless the user opened or closed them
+const rmIsOpen = n => n.id in rmOpen ? rmOpen[n.id] : rmLive(n);
+const rmKids = n => (n.children || []).filter(c => !rmHideClosed || rmLive(c));
+const RM_ICON = {
+  failed: '<svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>',
+  passed: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"/><path d="M6 10.4l2.7 2.7 5.3-5.8"/></svg>',
+  done: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5"/><path d="M6.3 10.4l2.5 2.5 4.9-5.4"/></svg>',
+  running: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5"/><circle class="core" cx="10" cy="10" r="4"/></svg>',
+  planned: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5" stroke-dasharray="3.3 2.4"/></svg>',
+  mixed: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="8.5"/><path class="half" d="M10 4.5a5.5 5.5 0 0 0 0 11z"/></svg>',
+};
+const rmDot = s => `<span class="rm-dot ${esc(s)}" aria-hidden="true">${RM_ICON[s] || ""}</span>`;
+
+// In a branch that is still alive, the closed directions (failed, passed, concluded) fold into one item,
+// so only what is running or still to do stays in view; the item opens them in place
+function rmChildren(n, kids) {
+  const closed = kids.filter(c => !rmLive(c));
+  if (!closed.length || closed.length === kids.length) return kids.map(rmNode).join("");
+  const key = `${n.id}:closed`, shown = rmOpen[key] === true;
+  const t = {};
+  closed.forEach(c => { t[c.status] = (t[c.status] || 0) + 1; });
+  const tally = RM_ORDER.filter(st => t[st]).map(st => `<span class="rm-tally">${rmDot(st)}${t[st]}</span>`).join("");
+  const label = `${closed.length} ${closed.length === 1 ? "direzione chiusa" : "direzioni chiuse"}`;
+  const fold = `<li class="rm-fold"><button class="rm-fold-btn" data-rm-fold="${esc(key)}" aria-expanded="${shown}"
+    aria-label="${shown ? "Nascondi" : "Mostra"} ${label}"><b>${shown ? "−" : "+"}</b>${shown ? "Nascondi " + label : label}${shown ? "" : tally}</button></li>`;
+  return fold + (shown ? kids : kids.filter(rmLive)).map(rmNode).join("");
+}
+
+// The leaves of a branch, by outcome
+function rmLeaves(n) {
+  const t = {}; let total = 0;
+  (n.children || []).forEach(c => rmWalk(c, d => { if (!(d.children || []).length) { t[d.status] = (t[d.status] || 0) + 1; total++; } }));
+  return { t, total };
+}
+const rmDescendants = n => (n.children || []).reduce((s, c) => s + 1 + rmDescendants(c), 0);
+
+function rmProgress(n) {
+  const { t, total } = rmLeaves(n);
+  if (!total) return "";
+  const closed = (t.passed || 0) + (t.failed || 0) + (t.done || 0) + (t.mixed || 0);
+  const segs = RM_BAR.filter(s => t[s]).map(s => `<i class="${s}" style="width:${(100 * t[s] / total).toFixed(2)}%"></i>`).join("");
+  const title = RM_ORDER.filter(s => t[s]).map(s => `${t[s]} ${t[s] === 1 ? RM[s][1].toLowerCase() : RM[s][2]}`).join(", ");
+  return `<span class="rm-prog" title="${esc(title)}"><span class="rm-bar">${segs}</span><span>${closed}/${total}</span></span>`;
+}
+
+// The names of the node's models in the results table; several with a common start are shortened to it
+function rmModels(n) {
+  const names = n.models || [];
+  if (!names.length) return "";
+  let short = names.join(", ");
+  if (names.length > 2) {
+    let k = 0;
+    while (names.every(m => k < m.length && m[k] === names[0][k])) k++;
+    short = `${names[0].slice(0, k)}*`;
+  }
+  return ` <span class="rm-model" title="${esc(names.join(", "))}">(${esc(short)})</span>`;
+}
+
+function rmNode(n) {
+  const kids = rmKids(n);
+  const open = kids.length > 0 && rmIsOpen(n);
+  const live = rmLive(n);
+  const toggle = kids.length ? `<button class="rm-toggle" data-rm-toggle="${esc(n.id)}" aria-expanded="${open}"
+      aria-label="${open ? "Chiudi" : "Apri"} il ramo ${esc(n.title)}">${open ? "−" : "+" + rmDescendants(n)}</button>` : "";
+  const label = RM[n.status] ? RM[n.status][1] : n.status;
+  return `<li class="${live ? "live" : ""}">
+    <div class="rm-node ${esc(n.status)}${rmSelected === n.id ? " sel" : ""}">
+      <button class="rm-card" data-rm="${esc(n.id)}" aria-label="${esc(n.title)}: ${esc(label)}">
+        ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}${rmModels(n)}</span>
+        ${n.when ? `<span class="rm-when">${esc(n.when)}</span>` : ""}
+        <span class="rm-sum">${esc(n.summary || "")}</span>${rmProgress(n)}
+      </button>${toggle}
+    </div>
+    ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}">${rmChildren(n, kids)}</ul>` : ""}
+  </li>`;
+}
+
+// Model diagram of a roadmap node, in the style of the paper figures (SeeSR drawio): "diagram" in roadmap.json,
+// or the id of another node to reuse its diagram.
+// nodes: {id, k, t, s, x, y, w, h, tr}. k: img (thumbnail with label I_t; img: "lr" | "hr"), ext (extractor),
+// back (backbone), enc / dec (VAE), cond (features), new / newc (module or features we add), op (fixed operation),
+// oracle (from the GT). tr: true trainable (fire), false frozen (snowflake); models default to frozen, new to trainable.
+// edges: [from, to, kind: ""|cond|new|oracle|loss, route]. labels: {t, x, y}. Edges between boxes on one row are
+// horizontal, between boxes that overlap in x vertical; otherwise horizontal then vertical ("v": vertical then horizontal).
+const DG_IMG = {"snow": "data:image/png;base64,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", "fire": "data:image/png;base64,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", "lr": "data:image/jpeg;base64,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", "hr": "data:image/jpeg;base64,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"};
+const DG_H = 56;
+function dgBox(n) {
+  const img = n.k === "img";
+  return { x: n.x, y: n.y, w: img ? DG_H : n.w, h: img ? DG_H : n.h || DG_H, below: img ? 24 + (n.s ? 14 : 0) : 0 };
+}
+function dgRoute(a, b, route) {
+  const ay = a.y + a.h / 2, by = b.y + b.h / 2;
+  if (Math.abs(ay - by) < 1) return b.x >= a.x + a.w ? [[a.x + a.w, ay], [b.x, by]] : [[a.x, ay], [b.x + b.w, by]];
+  const down = b.y > a.y, lo = Math.max(a.x, b.x), hi = Math.min(a.x + a.w, b.x + b.w);
+  const aEdge = down ? a.y + a.h + a.below : a.y, bEdge = down ? b.y : b.y + b.h + b.below;
+  if (hi - lo >= 12 && !route) { const x = (lo + hi) / 2; return [[x, aEdge], [x, bEdge]]; }
+  if (route === "v") { const x = a.x + a.w / 2; return [[x, aEdge], [x, by], [b.x > x ? b.x : b.x + b.w, by]]; }
+  const x = b.x + b.w / 2, right = x > a.x + a.w / 2;
+  return [[right ? a.x + a.w : a.x, ay], [x, ay], [x, bEdge]];
+}
+function dgTrain(n) {
+  if (n.tr !== undefined) return n.tr;
+  return ["ext", "back", "enc", "dec"].includes(n.k) ? false : n.k === "new" ? true : null;
+}
+function dgNode(n) {
+  const g = dgBox(n), cx = g.x + g.w / 2, cy = g.y + g.h / 2;
+  if (n.k === "img") return `<g class="dg-n img"><image href="${DG_IMG[n.img || (n.t === "LR" ? "lr" : "hr")]}" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}"/>
+    <rect class="th" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" fill="none"/>
+    <text class="dg-m" x="${cx}" y="${g.y + g.h + 18}" text-anchor="middle">I<tspan class="sub" dy="3">${esc(n.t)}</tspan></text>
+    ${n.s ? `<text class="s" x="${cx}" y="${g.y + g.h + 34}" text-anchor="middle">${esc(n.s)}</text>` : ""}</g>`;
+  const i = Math.min(12, g.h * 0.2);
+  const shape = n.k === "enc" ? `<polygon class="b" points="${g.x},${g.y} ${g.x + g.w},${g.y + i} ${g.x + g.w},${g.y + g.h - i} ${g.x},${g.y + g.h}"/>`
+    : n.k === "dec" ? `<polygon class="b" points="${g.x},${g.y + i} ${g.x + g.w},${g.y} ${g.x + g.w},${g.y + g.h} ${g.x},${g.y + g.h - i}"/>`
+    : `<rect class="b" x="${g.x}" y="${g.y}" width="${g.w}" height="${g.h}" rx="${n.k === "back" ? 13 : 9}"/>`;
+  const lines = n.t.split("\n"), y0 = cy + 5.5 - 8.5 * (lines.length - 1) - (n.s ? 8 : 0);
+  const tr = dgTrain(n), tx = tr !== null && g.w < 130 && !["enc", "dec"].includes(n.k) ? cx - 6 : cx, iy = n.k === "dec" ? g.y + 4 : n.k === "enc" ? g.y + i + 1 : g.y + 5;
+  const icon = tr === null ? "" : `<image href="${DG_IMG[tr ? "fire" : "snow"]}" x="${g.x + g.w - 17}" y="${iy}" width="12" height="13"/>`;
+  const zoom = n.zoom ? `<g class="zi"><circle cx="${g.x + 12}" cy="${g.y + g.h - 12}" r="4.2"/><path d="M${g.x + 15},${g.y + g.h - 9} l3.6,3.6"/></g>` : "";
+  const open = n.zoom && dgZoom && dgZoom.id === n.id && dgZoom.node === rmSelected;
+  const attrs = n.zoom ? ` zoomable${open ? " open" : ""}" data-dg-zoom="${esc(n.id)}" tabindex="0" role="button" aria-expanded="${!!open}" aria-label="${open ? "Chiudi" : "Mostra"} l'interno di ${esc(n.t.replace("\n", " "))}` : "";
+  return `<g class="dg-n ${esc(n.k)}${attrs}">${shape}${icon}${zoom}
+    ${lines.map((l, j) => `<text class="t" x="${tx}" y="${y0 + 17 * j}" text-anchor="middle">${esc(l)}</text>`).join("")}
+    ${n.s ? `<text class="s" x="${tx}" y="${y0 + 17 * lines.length - 1}" text-anchor="middle">${esc(n.s)}</text>` : ""}</g>`;
+}
+function rmDiagram(d) {
+  if (typeof d === "string") d = rmIndex[d] && rmIndex[d].diagram;
+  if (!d || !(d.nodes || []).length) return "";
+  const byId = Object.fromEntries(d.nodes.map(n => [n.id, n]));
+  const labels = d.labels || [], edges = (d.edges || []).filter(([f, t]) => byId[f] && byId[t]);
+  const boxes = d.nodes.map(dgBox);
+  const W = Math.max(...boxes.map(g => g.x + g.w), ...labels.map(l => l.x + 6.9 * l.t.length)) + 4;
+  const H = Math.max(...boxes.map(g => g.y + g.h + g.below), ...labels.map(l => l.y + 4)) + 4;
+  const marker = k => `<marker id="dg-a${k ? "-" + k : ""}" viewBox="0 0 9 9" refX="8" refY="4.5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path class="dg-a ${k}" d="M0.5,0.5 L8,4.5 L0.5,8.5"/></marker>`;
+  const kinds = ["", "cond", "new", "loss"];
+  const paths = edges.map(([f, t, k = "", route]) => {
+    const pts = dgRoute(dgBox(byId[f]), dgBox(byId[t]), route), m = kinds.includes(k) ? k : "";
+    return `<path class="dg-e ${esc(k)}" d="M${pts.map(p => p.map(v => v.toFixed(1)).join(",")).join(" L")}" marker-end="url(#dg-a${m ? "-" + m : ""})"/>`;
+  }).join("");
+  const trs = d.nodes.map(dgTrain), ks = new Set(d.nodes.map(n => n.k)), es = new Set(edges.map(e => e[2]));
+  const legend = [
+    trs.includes(true) && `<span><img src="${DG_IMG.fire}" alt="">addestrabile</span>`,
+    trs.includes(false) && `<span><img src="${DG_IMG.snow}" alt="">congelato</span>`,
+    (ks.has("new") || ks.has("newc")) && `<span><i class="new"></i>aggiunto da noi</span>`,
+    ks.has("cond") && `<span><i class="cond"></i>feature</span>`,
+    (ks.has("oracle") || es.has("oracle")) && `<span><i class="oracle"></i>dal GT (oracolo)</span>`,
+    es.has("loss") && `<span><i class="loss"></i>solo in training</span>`,
+    ks.has("bin") && `<span><i class="bin"></i>pesi a 1 bit</span>`,
+    ks.has("binc") && `<span><i class="binc"></i>a 1 bit, un gruppo alla volta</span>`,
+    ks.has("fp") && `<span><i class="fp"></i>precisione piena</span>`,
+    es.has("skip") && `<span><i class="skip"></i>connessione skip</span>`,
+    d.nodes.some(n => n.zoom) && `<span>clic sul blocco con la lente: l'interno</span>`].filter(Boolean).join("");
+  return `<div class="rm-diagram"><svg viewBox="-2 -2 ${W + 4} ${H + 4}" style="max-width:${Math.round(W)}px" role="img" aria-label="${esc(d.alt || "Schema del modello")}">
+    <defs>${kinds.map(marker).join("")}</defs>${paths}${d.nodes.map(dgNode).join("")}
+    ${labels.map(l => `<text class="dg-l" x="${l.x}" y="${l.y}">${esc(l.t)}</text>`).join("")}</svg>
+    <div class="dg-legend">${legend}</div></div>`;
+}
+
+// A diagram node with "zoom" (a diagram in the same format) opens it below the diagram when clicked
+let dgZoom = null;   // {node: roadmap node id, id: diagram node id}
+function rmDiagramWithZoom(n) {
+  const main = rmDiagram(n.diagram);
+  if (!main) return "";
+  const d = typeof n.diagram === "string" ? rmIndex[n.diagram] && rmIndex[n.diagram].diagram : n.diagram;
+  const z = dgZoom && dgZoom.node === n.id && d.nodes.find(x => x.id === dgZoom.id && x.zoom);
+  if (!z) return main;
+  return `<div class="rm-dgcol">${main}<div class="dg-zoom"><div class="dg-zoom-head"><b>Dentro: ${esc(z.t.replace("\n", " "))}</b>
+    <span class="muted">${esc(z.zoom.caption || "")}</span><button data-dg-close>Chiudi</button></div>${rmDiagram(z.zoom)}</div></div>`;
+}
+
+function rmDetail(n) {
+  if (!n) return `<p class="muted">Seleziona un nodo per leggerne l'esito.</p>`;
+  const label = RM[n.status] ? RM[n.status][1] : n.status;
+  const kids = n.children || [];
+  return `<div class="rm-text"><h3>${rmDot(n.status)}${esc(n.title)} <span class="rm-status ${esc(n.status)}">${esc(label)}</span></h3>
+    <div class="meta">${[n.when, kids.length ? `${kids.length} ${kids.length === 1 ? "ramo" : "rami"}` : ""].filter(Boolean).map(esc).join(", ")}</div>
+    <p>${esc(n.summary || "")}</p>
+    ${(n.detail || []).length ? `<ul>${n.detail.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
+    ${(n.models || []).length ? `<p>Nella tabella dei risultati: ${n.models.map(m => `<code>${esc(m)}</code>`).join(", ")}</p>` : ""}
+    ${(n.params || []).length ? `<h4>Iperparametri</h4><ul class="rm-params">${n.params.map(([k, v]) => `<li><span>${esc(k)}:</span> ${esc(v)}</li>`).join("")}</ul>` : ""}
+    ${n.ref ? `<p class="muted">Riferimento: <code>${esc(n.ref)}</code></p>` : ""}</div>${rmDiagramWithZoom(n)}`;
+}
+
+function renderRoadmap() {
+  const sec = document.getElementById("roadmap");
+  if (!roadmap) return;
+  Object.keys(rmIndex).forEach(k => delete rmIndex[k]);
+  const counts = {};
+  rmWalk(roadmap.root, n => { rmIndex[n.id] = n; counts[n.status] = (counts[n.status] || 0) + 1; });
+  if (!rmIndex[rmSelected]) rmSelected = null;
+  setHTML(sec.querySelector(".rm-legend"), RM_ORDER.filter(s => counts[s])
+    .map(s => `<span>${rmDot(s)}<b>${counts[s]}</b> ${counts[s] === 1 ? RM[s][1].toLowerCase() : RM[s][2]}</span>`).join(""));
+  sec.querySelector(".rm-updated").textContent = roadmap.updated
+    ? `aggiornata il ${new Date(roadmap.updated).toLocaleDateString("it-IT", { day: "numeric", month: "long" })}` : "";
+  sec.querySelector("[data-rm-hide]").setAttribute("aria-pressed", String(rmHideClosed));
+  const treeChanged = setHTML(sec.querySelector(".rm-scroll"), `<ul class="rm-tree">${rmNode(roadmap.root)}</ul>`);
+  const det = sec.querySelector(".rm-detail");
+  setHTML(det, rmDetail(rmIndex[rmSelected]));
+  det.classList.toggle("has-dg", !!det.querySelector(".rm-diagram"));
+  if (treeChanged) rmSpines();
+}
+
+// The live spine runs from the parent down to its last live child
+function rmSpines() {
+  document.querySelectorAll("#roadmap ul.live").forEach(ul => {
+    const tops = [...ul.children].filter(li => li.classList.contains("live")).map(li => li.offsetTop);
+    ul.style.setProperty("--lh", `${Math.max(0, ...tops)}px`);
+  });
+}
+document.fonts?.ready.then(rmSpines);
+
+async function loadRoadmap() {
+  try {
+    const text = await (await fetch("/roadmap.json", { cache: "no-store" })).text();
+    if (text === roadmapText) return;
+    roadmap = JSON.parse(text); roadmapText = text;
+    if (!rmSelected) { rmWalk(roadmap.root, n => { if (!rmSelected && n.status === "running" && !(n.children || []).length) rmSelected = n.id; }); }
+    renderRoadmap();
+    if (data && data.status) renderEval(data.status.evaluations);   // the presets come from the roadmap
+  } catch (e) {
+    setHTML(document.querySelector("#roadmap .rm-scroll"), `<p class="muted">Roadmap non disponibile: ${esc(e.message)}. Controlla tools/dashboard/roadmap.json.</p>`);
+  }
+}
+
+document.addEventListener("click", e => {
+  const toggle = e.target.closest("[data-rm-toggle]");
+  const card = e.target.closest("[data-rm]");
+  const all = e.target.closest("[data-rm-all]");
+  if (all && roadmap) {
+    // Collapse all keeps the first level in view
+    const open = all.dataset.rmAll === "open";
+    rmWalk(roadmap.root, n => { if ((n.children || []).length) { rmOpen[n.id] = open || n === roadmap.root; rmOpen[`${n.id}:closed`] = open; } });
+    store.set("roadmapOpen", rmOpen);
+    renderRoadmap();
+  } else if (e.target.closest("[data-rm-fold]")) {
+    const key = e.target.closest("[data-rm-fold]").dataset.rmFold;
+    rmOpen[key] = rmOpen[key] !== true; store.set("roadmapOpen", rmOpen);
+    renderRoadmap();
+    document.querySelector(`[data-rm-fold="${CSS.escape(key)}"]`)?.focus();
+  } else if (e.target.closest("[data-rm-hide]")) {
+    rmHideClosed = !rmHideClosed; store.set("roadmapHideClosed", rmHideClosed);
+    renderRoadmap();
+  } else if (toggle) {
+    const n = rmIndex[toggle.dataset.rmToggle];
+    rmOpen[n.id] = !rmIsOpen(n); store.set("roadmapOpen", rmOpen);
+    renderRoadmap();
+    document.querySelector(`[data-rm-toggle="${CSS.escape(n.id)}"]`)?.focus();
+  } else if (e.target.closest("[data-dg-zoom]")) {
+    const id = e.target.closest("[data-dg-zoom]").dataset.dgZoom;
+    dgZoom = dgZoom && dgZoom.node === rmSelected && dgZoom.id === id ? null : { node: rmSelected, id };
+    renderRoadmap();
+    document.querySelector(`[data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
+  } else if (e.target.closest("[data-dg-close]")) {
+    const id = dgZoom && dgZoom.id;
+    dgZoom = null; renderRoadmap();
+    if (id) document.querySelector(`[data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
+  } else if (card) {
+    rmSelected = card.dataset.rm; store.set("roadmapSelected", rmSelected); dgZoom = null;
+    renderRoadmap();
+    document.querySelector(`[data-rm="${CSS.escape(rmSelected)}"]`)?.focus();
+  }
+});
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches && e.target.matches("[data-dg-zoom]")) { e.preventDefault(); e.target.dispatchEvent(new MouseEvent("click", { bubbles: true })); }
+  else if (e.key === "Escape" && dgZoom) { dgZoom = null; renderRoadmap(); }
+});
+loadRoadmap();
+setInterval(loadRoadmap, 60000);
 
 refresh();
 setInterval(refresh, 15000);

@@ -1,0 +1,15 @@
+# SegESR ablation: hybrid PAFB, trained in one stage. The SeeSR path (text attention, then DAPE attention on its
+# output) stays as in SeeSR and frozen: DAPE reads the text attention output as in SeeSR, so it needs no
+# adaptation (the stage 2 of configs/train_segesr_stage2.yaml adapts it to the parallel PAFB). SICA adds its change
+# through a zero-initialized conv and the spatial SMCA modulates the sum, so the model starts exactly as SeeSR.
+# The modules that start at zero get a higher learning rate (zero_init_lr), as the zero convs of ControlNet.
+base_config: train_segesr.yaml
+
+output_dir: preset/train_output/segesr_hybrid
+
+attention_fusion: hybrid
+sam2_segmentation_injection: spatial   # SMCA: h * (1 + gamma) + beta from the mask map, starting as the identity
+
+max_train_steps: 24000                 # the 10K + 14K steps of the two-stage baseline, in one stage
+checkpointing_steps: 2000
+zero_init_lr: 1.0e-5                   # the zero conv of SICA and the spatial SMCA
