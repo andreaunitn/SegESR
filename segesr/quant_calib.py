@@ -3,8 +3,8 @@ Calibration and simulated quantization for the tests without training of the bin
 checkpoints (roadmap: binary). Used by binary/quick_tests/*.py and binary/make_lowbit.py; the checkpoint format and the
 training form are in segesr/lowbit.py.
 
-Bench          a finished run of train.py on its validation images, against full-precision FreqOrtho-SR, and the inputs of
-               its layers observed on a few training images (Observer)
+Bench          a finished run of train.py on its validation images, against the full-precision base model
+               (FreqOrtho-SR or OSEDiff), and the inputs of its layers observed on a few training images (Observer)
 best_range     the clipping range of uniform quantization with the smallest squared error on a sample of inputs
 Quantizer      forward pre-hook quantizing the input of a layer (one range per layer or per channel)
 InputRanges, choose, ScaledQuantizer
@@ -92,7 +92,7 @@ def parse_args(argv, doc):
     return p.parse_args(argv)
 
 class Bench:
-    """A trained run of train.py on its validation images, against full-precision FreqOrtho-SR, and the observed inputs
+    """A trained run of train.py on its validation images, against the full-precision base model, and the observed inputs
     of its layers. Refuses to start if it does not reproduce the validation of the run."""
 
     @torch.no_grad()
@@ -100,7 +100,7 @@ class Bench:
         import lpips
 
         import train
-        from segesr.binary import build_freqortho, load_packed
+        from segesr.binary import build_model, load_packed
 
         self.start, self.args, self.train, run = time.time(), args, train, Path(args.run)
         cfg = json.loads((run / "config.json").read_text())
@@ -110,7 +110,7 @@ class Bench:
         self.zero_shot = history[0]
         torch.manual_seed(args.seed)
 
-        self.model = build_freqortho(cfg["init_weights"], cfg["sd_path"])
+        self.model = build_model(cfg.get("base", "freqortho"), cfg["init_weights"], cfg["sd_path"])
         self.prompt = self.model.encode_prompt([""]).float()
         self.net_lpips = lpips.LPIPS(net="alex").cuda().eval()
         stems = train.stems(cfg["data_dir"])
@@ -119,7 +119,7 @@ class Bench:
         picked = torch.randperm(len(pool), generator=torch.Generator().manual_seed(args.seed))[:args.calib_count]
         self.calib = train.PairedSet(cfg["data_dir"], [pool[i] for i in picked.tolist()])
         self.val = [(lq.cpu(), gt.cpu()) for lq, gt in self.batches(val)]
-        self.reference = [self.outputs(lq.cuda()).cpu() for lq, _ in self.val]   # full-precision FreqOrtho-SR
+        self.reference = [self.outputs(lq.cuda()).cpu() for lq, _ in self.val]   # the full-precision base model
 
         checkpoint = torch.load(run / "checkpoints" / f"binary_{args.step}.pt", map_location="cpu", weights_only=True)
         print(f"{load_packed(self.model.unet, checkpoint)} layers with 1-bit weights", flush=True)

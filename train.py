@@ -1,6 +1,10 @@
 """
 Binary FreqOrtho-SR: training of a one-step SD super-resolution model with 1-bit weights in the UNet (roadmap: binary).
 
+--base osediff (roadmap: binary-osediff): the same training on OSEDiff with merged LoRAs and the empty prompt
+(segesr/osediff.py) in place of FreqOrtho-SR; the MSE then compares the output latents of the step (the x0 predictions),
+not the UNet outputs, so that its weight against the LPIPS is that of FreqOrtho-SR (there the two are the same).
+
 The UNet of FreqOrtho-SR is binarized (segesr/binary.py: alpha * sign(W) per output channel, weights only; every Linear
 and Conv2d except conv_in, conv_out and the time embedding, minus the groups of --keep_fp); the LoRAs of FreqOrtho-SR,
 the biases, the VAE and the text encoder stay in full precision. The binarized layers keep full-precision shadow weights,
@@ -50,15 +54,15 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision.transforms import functional as TF
 
-from segesr.binary import (GROUPS, Switch, binarize_layers, build_freqortho, checkpoint_modules, clear_gate_records,
-                           decoder_blocks, group_sizes, lora_parameters, pack, selector)
+from segesr.binary import (BASES, DEFAULT_WEIGHTS, GROUPS, Switch, binarize_layers, build_model, checkpoint_modules,
+                           clear_gate_records, decoder_blocks, denoised, group_sizes, lora_parameters, pack, selector)
 from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 
 # Arguments that must not change when a run is resumed
-FIXED_ARGS = ["mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
+FIXED_ARGS = ["base", "mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
               "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit"]
 # settings added after some runs started: a config.json without them had the default
-LATER_ARGS = {"lpips_crop": 0, "lowbit": None}
+LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho"}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -72,7 +76,8 @@ def parse_args(argv=None):
     p.add_argument("--lowbit", default=None,
                    help="Low-bit checkpoint of binary/make_lowbit.py to start from; its layers replace --keep_fp.")
     p.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
-    p.add_argument("--init_weights", default="preset/models/freqortho/freqortho_sr.pkl")
+    p.add_argument("--base", choices=BASES, default="freqortho", help="Base model: FreqOrtho-SR or OSEDiff (merged LoRAs).")
+    p.add_argument("--init_weights", default=None, help="Weights of the base model (default: those of --base).")
     p.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
     p.add_argument("--max_steps", type=int, default=30000, help="Optimizer steps.")
     p.add_argument("--batch_size", type=int, default=1)
@@ -99,6 +104,9 @@ def parse_args(argv=None):
     args = p.parse_args(argv)
     if args.lowbit and (args.keep_fp or args.mode != "weights"):
         p.error("--lowbit goes with --mode weights and without --keep_fp: the layers are those of the checkpoint")
+    if args.base != "freqortho" and args.mode != "weights":
+        p.error("--mode calib trains the LoRAs of FreqOrtho-SR: --base freqortho only")
+    args.init_weights = args.init_weights or DEFAULT_WEIGHTS[args.base]
     return args
 
 # ---------------------------------------------------------------- data
@@ -168,7 +176,7 @@ def unet_pred(model, latents, prompt):
 
 @torch.no_grad()
 def teacher_pred(model, teacher, latents, prompt):
-    """UNet output of full-precision FreqOrtho-SR: the separate copy, or the student with its original weights."""
+    """UNet output of the full-precision model: the separate copy, or the student with its original weights."""
 
     if teacher is not None:
         return unet_pred(teacher, latents, prompt)
@@ -180,7 +188,7 @@ def teacher_pred(model, teacher, latents, prompt):
 
 def decode(model, z, pred, vae=None):
     vae = vae or model.vae
-    return vae.decode((z - pred) / vae.config.scaling_factor).sample.clamp(-1, 1)
+    return vae.decode(denoised(model, z, pred) / vae.config.scaling_factor).sample.clamp(-1, 1)
 
 def random_crop(size, *latents):
     """The same random size x size square of each latent; all of them when size is 0 or not smaller."""
@@ -196,10 +204,10 @@ def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None):
         zt = teacher_latents(z, lq, vae_fp)
         target = teacher_pred(model, teacher, zt, prompt)
         pred = unet_pred(model, z.requires_grad_(True), prompt)
-        if vae_fp is None:
+        if vae_fp is None and not hasattr(model, "denoise"):   # FreqOrtho-SR, same latents: the outputs differ by pred
             mse = F.mse_loss(pred.float(), target.float())
-        else:   # different latents: compare the outputs z - pred
-            mse = F.mse_loss((z - pred).float(), (zt - target).float())
+        else:   # different latents, or OSEDiff (output = x0 prediction): compare the output latents
+            mse = F.mse_loss(denoised(model, z, pred).float(), denoised(model, zt, target).float())
         total, parts = args.lambda_mse * mse, {"mse": mse.item()}
         if args.lambda_lpips > 0:
             zc, pc, ztc, tc = random_crop(args.lpips_crop, z, pred, zt, target)
@@ -241,9 +249,10 @@ def validate(model, teacher, prompt, net_lpips, val_set, batch=4, vae_fp=None):
 
 # ---------------------------------------------------------------- state
 
-def save_checkpoint(out, model, names, step, lora=False, source=None, vae=None):
+def save_checkpoint(out, model, names, step, lora=False, source=None, vae=None, base="freqortho"):
     path = out / "checkpoints" / f"binary_{step}.pt"
     content = pack(model.unet, names, lora=lora)
+    content["base"] = base   # read by test.py and binary/make_lowbit.py
     if source:
         content.update(pack_lowbit(model.unet, source))
     if vae:
@@ -304,7 +313,7 @@ def main(argv=None):
     random.seed(args.seed), np.random.seed(args.seed), torch.manual_seed(args.seed)
 
     import lpips
-    model = build_freqortho(args.init_weights, args.sd_path)
+    model = build_model(args.base, args.init_weights, args.sd_path)
     with torch.no_grad():
         prompt = model.encode_prompt([""]).float()
     model.text_encoder = None   # not needed any more: 1.3 GB
@@ -317,6 +326,8 @@ def main(argv=None):
     if args.lowbit:
         lowbit = torch.load(args.lowbit, map_location="cpu", weights_only=True)
         source, vae = lowbit["source"], lowbit.get("vae")
+        if lowbit.get("base", "freqortho") != args.base:
+            raise SystemExit(f"{args.lowbit} is a checkpoint of {lowbit.get('base', 'freqortho')}, not of --base {args.base}")
         params, names = binarize_layers(model.unet, lambda n: n in lowbit["layers"] or n in lowbit["weights"])
         ranges = attach(model.unet, lowbit)
         names = [n for n in names if n in lowbit["layers"]]
@@ -334,7 +345,7 @@ def main(argv=None):
     n_bin = sum(model.unet.get_submodule(n).weight.numel() for n in names)
     teacher = None
     if calib:   # the LoRAs of the student change: the teacher is a frozen full-precision copy
-        teacher = build_freqortho(args.init_weights, args.sd_path, mixed_precision="fp16")
+        teacher = build_model(args.base, args.init_weights, args.sd_path, mixed_precision="fp16")
         loras = list(lora_parameters(model.unet).values())
         for p in loras:
             p.requires_grad_(True)
@@ -362,7 +373,7 @@ def main(argv=None):
             n = load_shadows(model.unet, lowbit, Path(source["run"]) / "state.pt")
             print(f"Shadow weights of {n} 1-bit layers from {source['run']}, step {source['step']}", flush=True)
         append_json(out / "val.jsonl", {"step": 0, **validate(model, teacher, prompt, net_lpips, val_set, vae_fp=vae_fp)})
-        save_checkpoint(out, model, names, 0, calib, source, vae)   # zero-shot binarization of FreqOrtho-SR
+        save_checkpoint(out, model, names, 0, calib, source, vae, args.base)   # zero-shot binarization of the base model
     data = batches(train_set, args, step)
 
     sums, n_sums, t_log = {}, 0, time.time()
@@ -403,7 +414,7 @@ def main(argv=None):
             append_json(out / "val.jsonl", {"step": step, **validate(model, teacher, prompt, net_lpips, val_set, vae_fp=vae_fp)})
             train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
-            save_checkpoint(out, model, names, step, calib, source, vae)
+            save_checkpoint(out, model, names, step, calib, source, vae, args.base)
             save_state(state_path, params, optimizer, scaler, step)
         if args.stop_after_minutes and time.time() - start_time > 60 * args.stop_after_minutes and step < args.max_steps:
             save_state(state_path, params, optimizer, scaler, step)

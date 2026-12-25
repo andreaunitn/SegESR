@@ -23,7 +23,8 @@
 # resumes from the images in raw/.
 # A MODELS entry <name>=<weights> runs a model with other weights and scores it as <name>: PiSA-SR for a .pkl
 # (e.g. a checkpoint of the archived bibandsr/train.py), FreqOrtho-SR for a .pkl of preset/train_output/freqortho_sam/
-# (train.py --mode lora of the archived SAM 2 direction), binary FreqOrtho-SR for a binary_<step>.pt of train.py (test.py).
+# (train.py --mode lora of the archived SAM 2 direction), binary FreqOrtho-SR for a binary_<step>.pt of train.py (test.py;
+# binary OSEDiff for a checkpoint of train.py --base osediff).
 # (SegESR on FreqOrtho-SR with the SAM 2 branches ran here through its own test.py: archive/freqortho_sam/, tag
 # pre-archive-freqortho-sam.)
 # PiSA-SR and FreqOrtho-SR run in their default one-step mode. With LAMBDA_SEM set, they run instead in the adjustable
@@ -92,10 +93,9 @@ generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags
                 "$ROOT/data_tools/passionsr_test.py" --config "$config" "${quant[@]}" \
                 --weights_dir "$MODELS_DIR/passionsr" --sd_path "$MODELS_DIR/stable-diffusion-2-1-base" \
                 -i "$lr" -o "$out" ;;
-        binary)   # binary FreqOrtho-SR (test.py)
+        binary)   # binary FreqOrtho-SR or OSEDiff (test.py; the base model is that of the checkpoint)
             in_onestep python test.py \
-                --pretrained_model_path "$MODELS_DIR/stable-diffusion-2-1-base" \
-                --pretrained_path "$MODELS_DIR/freqortho/freqortho_sr.pkl" --checkpoint "$weights" \
+                --pretrained_model_path "$MODELS_DIR/stable-diffusion-2-1-base" --checkpoint "$weights" \
                 --process_size 512 --upscale 4 -i "$lr" -o "$out" ;;
         *) echo "Unknown model: $kind"; exit 1 ;;
     esac

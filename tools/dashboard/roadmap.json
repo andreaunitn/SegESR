@@ -6927,7 +6927,8 @@
        "Base (25 dic): OSEDiff con l'embedding del prompt vuoto e il LoRA osediff.ckpt di PassionSR (preset/external/PassionSR/preset/models), fusi nei pesi; è l'impostazione di PassionSR. In tabella passionsr_fp (OSEDiff con prompt vuoto) è quasi pari all'OSEDiff ufficiale: RealSR LPIPS 0,288 contro 0,292, FID 134 contro 124.",
        "Da battere, RealSR / DRealSR, LPIPS e FID: passionsr_u_w8a8 0,286 / 0,297 e 143 / 144; passionsr_uv_w8a8 0,296 / 0,302 e 137 / 139; MUSIQ 66,0 / 60,5 contro 68,8 / 65,1 del modello pieno.",
        "Piano: (1) costruttore di OSEDiff e generalizzazione di train.py e test.py (uscita, prompt, niente feature di frequenza), test sul nodo di login; (2) test economico senza training, circa 1 ora: il nostro OSEDiff pieno riproduce passionsr_fp (PSNR > 40 dB), binarizzazione di un gruppo alla volta (LPIPS verso FP) e mix_hr al passo 0; si ferma se mix_hr al passo 0 supera 0,35 (FreqOrtho 0,266): i gruppi non si trasferiscono, prima la precisione automatica; (3) training mix_hr 30 000 passi (circa 34 ore), W8A8 senza training, benchmark.",
-       "Probabilità: circa 65% di arrivare alla qualità di PassionSR W8A8 con circa 3 volte meno memoria; circa 35% di batterlo nettamente anche in FID."
+       "Probabilità: circa 65% di arrivare alla qualità di PassionSR W8A8 con circa 3 volte meno memoria; circa 35% di batterlo nettamente anche in FID.",
+       "Codice pronto il 25 dic: segesr/osediff.py (OSEDiff ufficiale con i LoRA fusi, prompt vuoto, uscita x0 dal passo t = 999), train.py --base osediff (MSE sulle latenti di uscita), test.py legge la base dal checkpoint (--checkpoint none: modello pieno). Codice e pesi di OSEDiff ricopiati da preset/archive in preset/external e preset/models. Test economico: cluster/binary/base_check.sh (binary/quick_tests/base_check.py), risultati in preset/train_output/binary_osediff/check. Da lanciare dopo l'OK."
       ],
       "params": [
        [

@@ -18,6 +18,9 @@ nn.Parameter of the layer) is trained, usually with the LoRAs.
 A binary checkpoint holds, per binarized layer, the packed signs (1 bit per weight) and alpha, and the LoRA weights when
 they were trained: pack() / load_packed(). The layers can also have low-bit inputs, and 8- or 4-bit weights in place of
 1-bit ones: segesr/lowbit.py.
+
+Base models (build_model): FreqOrtho-SR (default) or OSEDiff with merged LoRAs (segesr/osediff.py, roadmap:
+binary-osediff); denoised() gives the output latents of the one step of either.
 """
 
 import sys
@@ -218,6 +221,26 @@ def clear_gate_records(unet):
     for m in unet.modules():
         if hasattr(m, "gate_weights_for_lb"):
             m.gate_weights_for_lb.clear()
+
+BASES = ("freqortho", "osediff")
+DEFAULT_WEIGHTS = {"freqortho": "preset/models/freqortho/freqortho_sr.pkl", "osediff": "preset/models/osediff/osediff.pkl"}
+
+def build_model(base, weights, sd_path, mixed_precision="fp32", **kw):
+    """The base model with the interface of PiSASR_eval: FreqOrtho-SR or OSEDiff (segesr/osediff.py)."""
+
+    if base == "osediff":
+        from segesr.osediff import build_osediff
+        return build_osediff(weights, sd_path, mixed_precision, **kw)
+    if base != "freqortho":
+        raise SystemExit(f"unknown base model: {base}")
+    return build_freqortho(weights, sd_path, mixed_precision, **kw)
+
+def denoised(model, z, pred):
+    """Output latents of the one step from the LR latents z and the UNet output: z - pred for FreqOrtho-SR, the x0
+    prediction of OSEDiff (model.denoise)."""
+
+    step = getattr(model, "denoise", None)
+    return z - pred if step is None else step(z, pred)
 
 def build_freqortho(weights, sd_path, mixed_precision="fp32", **kw):
     """FreqOrtho-SR (PiSASR_eval of its code) in its default one-pass mode, every LoRA active."""

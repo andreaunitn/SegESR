@@ -1,6 +1,10 @@
 """
 Inference of binary FreqOrtho-SR (train.py), for the evaluation of cluster/onestep_baselines.sh.
 
+The base model is that of the checkpoint (entry base: FreqOrtho-SR, the default, or OSEDiff with merged LoRAs and the
+empty prompt, segesr/osediff.py); for OSEDiff everything else is the official test_osediff.py, which has the same
+preprocessing and color fix. --checkpoint none runs the full-precision base model (--base) through the same code.
+
 The weights of the binarized UNet layers are replaced by alpha * sign of the checkpoint (segesr/binary.py); a low-bit
 checkpoint also has 8- or 4-bit weights and quantized inputs, simulated (segesr/lowbit.py). Everything else is test_pisasr.py of FreqOrtho-SR, so that the outputs compare with the `freqortho` baseline: the same
 preprocessing (small inputs enlarged to the process size, x4 bicubic upsampling, multiple of 8), the default one-pass
@@ -20,7 +24,7 @@ from PIL import Image
 from torchvision import transforms
 import torchvision.transforms.functional as TF
 
-from segesr.binary import build_freqortho, load_packed
+from segesr.binary import BASES, DEFAULT_WEIGHTS, build_model, load_packed
 from segesr.lowbit import load_lowbit
 
 def preprocess(path, process_size, upscale):
@@ -40,9 +44,12 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--input_image", "-i", required=True, help="An LR image or a folder of PNG LR images.")
     parser.add_argument("--output_dir", "-o", required=True)
-    parser.add_argument("--checkpoint", required=True, help="binary_<step>.pt of train.py, or binary_<config>.pt of binary/make_lowbit.py.")
+    parser.add_argument("--checkpoint", required=True, help="binary_<step>.pt of train.py, binary_<config>.pt of "
+                        "binary/make_lowbit.py, or none (the full-precision base model).")
+    parser.add_argument("--base", choices=BASES, default=None,
+                        help="Base model; by default that of the checkpoint (FreqOrtho-SR for checkpoints without it).")
     parser.add_argument("--pretrained_model_path", default="preset/models/stable-diffusion-2-1-base")
-    parser.add_argument("--pretrained_path", default="preset/models/freqortho/freqortho_sr.pkl")
+    parser.add_argument("--pretrained_path", default=None, help="Weights of the base model (default: those of the base).")
     parser.add_argument("--process_size", type=int, default=512)
     parser.add_argument("--upscale", type=int, default=4)
     parser.add_argument("--align_method", choices=["wavelet", "adain", "nofix"], default="adain")
@@ -52,21 +59,37 @@ def main(argv=None):
     parser.add_argument("--latent_tiled_overlap", type=int, default=32)
     parser.add_argument("--mixed_precision", default="fp16")
     args = parser.parse_args(argv)
-    for name in ("pretrained_model_path", "pretrained_path", "checkpoint", "input_image", "output_dir"):
+    checkpoint = None
+    if args.checkpoint != "none":
+        args.checkpoint = os.path.abspath(args.checkpoint)
+        checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
+        saved = checkpoint.get("base", "freqortho")
+        if args.base and args.base != saved:
+            raise SystemExit(f"{args.checkpoint} is a checkpoint of {saved}, not of --base {args.base}")
+        args.base = saved
+    args.base = args.base or "freqortho"
+    args.pretrained_path = args.pretrained_path or DEFAULT_WEIGHTS[args.base]
+    for name in ("pretrained_model_path", "pretrained_path", "input_image", "output_dir"):
         setattr(args, name, os.path.abspath(getattr(args, name)))
 
-    model = build_freqortho(args.pretrained_path, args.pretrained_model_path, mixed_precision=args.mixed_precision,
-                            vae_encoder_tiled_size=args.vae_encoder_tiled_size,
-                            vae_decoder_tiled_size=args.vae_decoder_tiled_size,
-                            latent_tiled_size=args.latent_tiled_size, latent_tiled_overlap=args.latent_tiled_overlap)
-    checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    print(f"{load_packed(model.unet, checkpoint)} binary layers from {args.checkpoint}", flush=True)
+    model = build_model(args.base, args.pretrained_path, args.pretrained_model_path, mixed_precision=args.mixed_precision,
+                        vae_encoder_tiled_size=args.vae_encoder_tiled_size,
+                        vae_decoder_tiled_size=args.vae_decoder_tiled_size,
+                        latent_tiled_size=args.latent_tiled_size, latent_tiled_overlap=args.latent_tiled_overlap)
+    if checkpoint is None:
+        print(f"full-precision {args.base}", flush=True)
+        checkpoint = {"layers": {}}
+    else:
+        print(f"{load_packed(model.unet, checkpoint)} binary layers from {args.checkpoint} ({args.base})", flush=True)
     quantized = load_lowbit(model.unet, checkpoint)
     if quantized:
         print(f"{len(checkpoint['weights'])} layers with 8- or 4-bit weights, {len(quantized)} with quantized inputs", flush=True)
     if "vae" in checkpoint:   # the tiled VAE calls the same modules: the hooks act on every tile
         print(f"{len(load_lowbit(model.vae, checkpoint['vae']))} VAE layers at low bits", flush=True)
-    from src.my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix   # FreqOrtho-SR, on the path now
+    if args.base == "osediff":   # the same functions in both codes, on the path now
+        from my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix
+    else:
+        from src.my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix
 
     names = sorted(glob.glob(f"{args.input_image}/*.png")) if os.path.isdir(args.input_image) else [args.input_image]
     os.makedirs(args.output_dir, exist_ok=True)
