@@ -6916,14 +6916,18 @@
      {
       "id": "binary-osediff",
       "title": "Il nostro metodo su OSEDiff (confronto alla pari)",
-      "status": "planned",
-      "summary": "Da fare (deciso il 22 dic): stessa ricetta del W8A8 (pesi a 1 bit, blocchi ad alta risoluzione a 8 bit, attivazioni a 8 bit) applicata a OSEDiff invece che a FreqOrtho. Toglie l'obiezione principale di un revisore: oggi battiamo PassionSR, che parte da OSEDiff, ma partiamo da un modello migliore.",
+      "status": "running",
+      "summary": "Avviato il 25 dic (codice in preparazione): stessa ricetta della W8A8 applicata a OSEDiff con il prompt vuoto di PassionSR, per un confronto alla pari. Obiettivo: qualità di PassionSR W8A8 con una UNet circa 3 volte più piccola (264 contro circa 870 MB).",
       "detail": [
        "Motivo: PassionSR e QArtSR quantizzano OSEDiff; noi FreqOrtho, che a precisione piena è già migliore (RealSR FID 111 contro 124). Con la stessa base il confronto è diretto.",
        "Cosa serve: OSEDiff come insegnante e come punto di partenza (pesi in preset/archive/models/osediff, da rimettere in preset/models), poi lo stesso training del W8A8 e il benchmark su RealSR, DRealSR, DIV2K.",
        "Criterio: il nostro OSEDiff compresso deve battere PassionSR U_W8A8 (stessa base) con una UNet molto più piccola. Se perde, il vantaggio di oggi veniva dalla base FreqOrtho.",
        "Costo: un training e un benchmark, come i precedenti. Va adattato il codice di train.py al modello OSEDiff.",
-       "Da chiedere prima di partire."
+       "Da chiedere prima di partire.",
+       "Base (25 dic): OSEDiff con l'embedding del prompt vuoto e il LoRA osediff.ckpt di PassionSR (preset/external/PassionSR/preset/models), fusi nei pesi; è l'impostazione di PassionSR. In tabella passionsr_fp (OSEDiff con prompt vuoto) è quasi pari all'OSEDiff ufficiale: RealSR LPIPS 0,288 contro 0,292, FID 134 contro 124.",
+       "Da battere, RealSR / DRealSR, LPIPS e FID: passionsr_u_w8a8 0,286 / 0,297 e 143 / 144; passionsr_uv_w8a8 0,296 / 0,302 e 137 / 139; MUSIQ 66,0 / 60,5 contro 68,8 / 65,1 del modello pieno.",
+       "Piano: (1) costruttore di OSEDiff e generalizzazione di train.py e test.py (uscita, prompt, niente feature di frequenza), test sul nodo di login; (2) test economico senza training, circa 1 ora: il nostro OSEDiff pieno riproduce passionsr_fp (PSNR > 40 dB), binarizzazione di un gruppo alla volta (LPIPS verso FP) e mix_hr al passo 0; si ferma se mix_hr al passo 0 supera 0,35 (FreqOrtho 0,266): i gruppi non si trasferiscono, prima la precisione automatica; (3) training mix_hr 30 000 passi (circa 34 ore), W8A8 senza training, benchmark.",
+       "Probabilità: circa 65% di arrivare alla qualità di PassionSR W8A8 con circa 3 volte meno memoria; circa 35% di batterlo nettamente anche in FID."
       ],
       "params": [
        [
@@ -7055,7 +7059,8 @@
         ]
        ],
        "labels": []
-      }
+      },
+      "when": "25 dic"
      },
      {
       "id": "binary-vae8",
@@ -7161,7 +7166,8 @@
        "Fonte: DMQuant, generatori one-step text-to-image a W2A4 (FID COCO da 84,6 a 52,3 su PixArt-OneStep).",
        "Costo: medio-alto. Serve un modello di score in memoria oltre a studente e insegnante (24 GB stretti: gradient checkpointing, LoRA per lo score).",
        "Test: ripartire dal W8A8 o dal W4A8 con la nuova loss per pochi passi, confrontando FID e DISTS su RealSR con le stesse metriche.",
-       "Probabilità: medie, ma è la metrica che ci manca. Da chiedere prima di partire."
+       "Probabilità: medie, ma è la metrica che ci manca. Da chiedere prima di partire.",
+       "Divisione 25 dic: da provare prima sulla W4A4 (artefatti più visibili: testo spezzato, chiazze), poi sulla W8A8."
       ],
       "params": [
        [
@@ -7378,7 +7384,7 @@
       "id": "binary-rot-a4",
       "title": "Rotazione dei canali per attivazioni a 4 bit (spunto da QuantFace, TRecQ-DM)",
       "status": "done",
-      "summary": "Superato il 22 dic per i blocchi ad alta risoluzione: con riscalamento più rotazione il W4A4 (194 MB, attivazioni a 4 bit ovunque) passa da LPIPS verso FP 0,337 a 0,145 senza training, al livello del W4A8 (0,148). Sui layer a 1 bit la rotazione non serve: i pesi binari nella base ruotata peggiorano (passo 0: 0,321 contro 0,266). Training W4A4 (rotazione sui blocchi ad alta risoluzione, tutto il VAE a 8 bit) concluso a 30 000 passi: LPIPS verso FP 0,113 (migliore al passo 26 000; W4A8 0,103). Benchmark: pari al W4A8 a 30 000 passi (FID RealSR 137 contro 136, DIV2K 37-39 contro 38), MANIQA e CLIPIQA più alti, NIQE peggiore; ancora sotto W8A8 e mix_hr per FID e fedeltà. Le attivazioni a 4 bit costano poco rispetto al W4A8, ma il limite resta il peso a 4 bit.",
+      "summary": "Superato il 22 dic per i blocchi ad alta risoluzione: con riscalamento più rotazione il W4A4 (194 MB, attivazioni a 4 bit ovunque) passa da LPIPS verso FP 0,337 a 0,145 senza training, al livello del W4A8 (0,148). Sui layer a 1 bit la rotazione non serve: i pesi binari nella base ruotata peggiorano (passo 0: 0,321 contro 0,266). Training W4A4 (rotazione sui blocchi ad alta risoluzione, tutto il VAE a 8 bit) concluso a 30 000 passi: LPIPS verso FP 0,113 (migliore al passo 26 000; W4A8 0,103). Benchmark: pari al W4A8 a 30 000 passi (FID RealSR 137 contro 136, DIV2K 37-39 contro 38), MANIQA e CLIPIQA più alti, NIQE peggiore; ancora sotto W8A8 e mix_hr per FID e fedeltà. Le attivazioni a 4 bit costano poco rispetto al W4A8, ma il limite resta il peso a 4 bit. Controllo visivo (25 dic): niente trama a righe, ma testo spezzato (anche nel W4A8), trame a chiazze e griglia leggera sulle zone piatte; W8A8 identica a FreqOrtho. Il MANIQA alto del W4A4 viene da questi artefatti. Esito: non scartato, è il punto spinto della tabella memoria/qualità (e il candidato INT4 per la velocità); versione principale W8A8.",
       "detail": [
        "Fonti: QuantFace (rotation-scaling channel balancing, 4-6 bit), TRecQ-DM (scale equivalenti per canale, W4A4 con INT4 reale).",
        "Test economico, senza training: A4 con e senza rotazione sul W8A8, LPIPS verso FP.",
@@ -7393,7 +7399,9 @@
        "Segmento 2 (job 1077175) fermato dal controllo di revisione per i soli commit della roadmap; controllo ristretto a train.py e segesr/ (39815b4), ripreso dallo step 13049 con il job 1077177.",
        "Training concluso il 25 dic (segmento 3, job 1077236). LPIPS verso FP: 22k 0,123, 24k 0,117, 26k 0,113, 28k 0,113, 30k 0,114; migliore 26 000.",
        "Benchmark binary_mix_hr_w4a4r_last30k (job 1077246) e binary_mix_hr_w4a4r_best26k (job 1077247), PSNR / LPIPS / DISTS / FID / NIQE / CLIPIQA / MUSIQ / MANIQA. RealSR last: 26,12 / 0,287 / 0,230 / 138 / 6,21 / 0,681 / 68,3 / 0,502; best: 26,20 / 0,281 / 0,227 / 137 / 6,22 / 0,673 / 68,1 / 0,495. DRealSR last: 28,96 / 0,301 / 0,235 / 155 / 7,13 / 0,700 / 63,9 / 0,492; best: 29,05 / 0,294 / 0,235 / 153 / 7,21 / 0,691 / 63,5 / 0,485. DIV2K last: 24,70 / 0,310 / 0,223 / 36,7 / 5,36 / 0,672 / 65,6 / 0,464; best: 24,72 / 0,312 / 0,226 / 39,5 / 5,36 / 0,668 / 65,0 / 0,448.",
-       "Rispetto al W4A8 a 30 000 passi: LPIPS e FID quasi uguali, MANIQA +0,03-0,04 e CLIPIQA +0,03-0,04 (sopra FreqOrtho), NIQE peggiore su RealSR. Come per il W4A8, le metriche senza riferimento salgono mentre FID e NIQE no: da controllare a occhio la trama a righe. Best e last differiscono meno di 0,01 sulla validazione: entrambi in tabella, la scelta di quale mostrare è manuale."
+       "Rispetto al W4A8 a 30 000 passi: LPIPS e FID quasi uguali, MANIQA +0,03-0,04 e CLIPIQA +0,03-0,04 (sopra FreqOrtho), NIQE peggiore su RealSR. Come per il W4A8, le metriche senza riferimento salgono mentre FID e NIQE no: da controllare a occhio la trama a righe. Best e last differiscono meno di 0,01 sulla validazione: entrambi in tabella, la scelta di quale mostrare è manuale.",
+       "Controllo visivo 25 dic: 10 immagini (4 RealSR, 3 DRealSR, 3 DIV2K), ritaglio centrale e ritaglio dove il W4A4 si allontana di più da FreqOrtho nelle alte frequenze; colonne GT, FreqOrtho, W8A8, W4A8 30k, W4A4r best26k, last30k. W4A4: lettere frammentate e deformate (eduroam, anche nel W4A8 30k), superfici marmorizzate (sassi DRealSR), mattoni persi su DIV2K, griglia a blocchi leggera su zona piatta (Nikon_017, più nel last30k), aloni rossi sui bordi. Best e last simili (best più liscio). W8A8 visivamente pari a FreqOrtho.",
+       "Divisione dei prossimi passi (25 dic): aggiunte del metodo (OSEDiff, precisione automatica) sulla W8A8; velocità su CPU con la W8A8 (INT8) e su GPU con la W4A4 (INT4); loss nuove (dmloss, featloss) provate prima sulla W4A4, che ha il difetto più visibile, poi sulla W8A8. La W4A4 si rifà alla fine con la ricetta definitiva."
       ],
       "params": [
        [
@@ -7496,7 +7504,8 @@
       "detail": [
        "Costo: basso, una loss in più nel training attuale.",
        "Test: training del W4A8 per 10 000 passi con la loss in più, confronto con il W4A8 a 10 000 passi (LPIPS verso FP 0,116) e controllo visivo delle righe.",
-       "Probabilità: medie. Da chiedere prima di partire."
+       "Probabilità: medie. Da chiedere prima di partire.",
+       "Divisione 25 dic: da provare prima sulla W4A4 (artefatti più visibili: testo spezzato, chiazze), poi sulla W8A8."
       ],
       "params": [
        [
