@@ -6842,7 +6842,9 @@
         "binary_mix_hr",
         "binary_mix_hr_w8a8",
         "binary_mix_hr_w4a8",
-        "binary_mix_hr_w4a8_30k"
+        "binary_mix_hr_w4a8_30k",
+        "binary_mix_hr_w4a4r_last30k",
+        "binary_mix_hr_w4a4r_best26k"
        ]
       }
      },
@@ -7375,8 +7377,8 @@
      {
       "id": "binary-rot-a4",
       "title": "Rotazione dei canali per attivazioni a 4 bit (spunto da QuantFace, TRecQ-DM)",
-      "status": "running",
-      "summary": "Superato il 22 dic per i blocchi ad alta risoluzione: con riscalamento più rotazione il W4A4 (194 MB, attivazioni a 4 bit ovunque) passa da LPIPS verso FP 0,337 a 0,145 senza training, al livello del W4A8 (0,148). Sui layer a 1 bit la rotazione non serve: i pesi binari nella base ruotata peggiorano (passo 0: 0,321 contro 0,266).",
+      "status": "done",
+      "summary": "Superato il 22 dic per i blocchi ad alta risoluzione: con riscalamento più rotazione il W4A4 (194 MB, attivazioni a 4 bit ovunque) passa da LPIPS verso FP 0,337 a 0,145 senza training, al livello del W4A8 (0,148). Sui layer a 1 bit la rotazione non serve: i pesi binari nella base ruotata peggiorano (passo 0: 0,321 contro 0,266). Training W4A4 (rotazione sui blocchi ad alta risoluzione, tutto il VAE a 8 bit) concluso a 30 000 passi: LPIPS verso FP 0,113 (migliore al passo 26 000; W4A8 0,103). Benchmark: pari al W4A8 a 30 000 passi (FID RealSR 137 contro 136, DIV2K 37-39 contro 38), MANIQA e CLIPIQA più alti, NIQE peggiore; ancora sotto W8A8 e mix_hr per FID e fedeltà. Le attivazioni a 4 bit costano poco rispetto al W4A8, ma il limite resta il peso a 4 bit.",
       "detail": [
        "Fonti: QuantFace (rotation-scaling channel balancing, 4-6 bit), TRecQ-DM (scale equivalenti per canale, W4A4 con INT4 reale).",
        "Test economico, senza training: A4 con e senza rotazione sul W8A8, LPIPS verso FP.",
@@ -7388,7 +7390,10 @@
        "Training lanciato il 23 dic (job 1077070, code c7cc499): CONFIGS=w4a4r OUT=preset/train_output/binary_lowbit/mix_hr_rot TRAIN=w4a4r TRAIN_STEPS=30000 cluster/binary/make_lowbit.sh; checkpoint con tutto il VAE a 8 bit (binary-vae8), applicato solo allo studente nel training. Partenza attesa circa 0,15 di LPIPS verso FP: sopra 0,16 si cancella.",
        "Checkpoint pronto (LPIPS verso FP 0,153, UNet 194 MB). I primi due training (job 1077071, 1077075) sono andati in OOM per le copie float32 ruotate di input e pesi salvate per il backward; corretto (1e35d74: si ricalcola la rotazione nel backward). Training in corso dal 23 dic, job 1077078: picco 21,0 GB su 22, 7,0 s/step (W4A8 5,3), circa 58 h.",
        "Regola di valutazione fissata il 24 dic, prima della fine: si valutano l'ultimo checkpoint (binary_mix_hr_w4a4r_last30k) e il migliore sulla validazione (binary_mix_hr_w4a4r_best<step>k; LPIPS verso FP, 64 immagini LSDIR tenute fuori). Entrambi in tabella e nei confronti; principale l'ultimo, il migliore solo se più basso di almeno 0,01.",
-       "Segmento 2 (job 1077175) fermato dal controllo di revisione per i soli commit della roadmap; controllo ristretto a train.py e segesr/ (39815b4), ripreso dallo step 13049 con il job 1077177."
+       "Segmento 2 (job 1077175) fermato dal controllo di revisione per i soli commit della roadmap; controllo ristretto a train.py e segesr/ (39815b4), ripreso dallo step 13049 con il job 1077177.",
+       "Training concluso il 25 dic (segmento 3, job 1077236). LPIPS verso FP: 22k 0,123, 24k 0,117, 26k 0,113, 28k 0,113, 30k 0,114; migliore 26 000.",
+       "Benchmark binary_mix_hr_w4a4r_last30k (job 1077246) e binary_mix_hr_w4a4r_best26k (job 1077247), PSNR / LPIPS / DISTS / FID / NIQE / CLIPIQA / MUSIQ / MANIQA. RealSR last: 26,12 / 0,287 / 0,230 / 138 / 6,21 / 0,681 / 68,3 / 0,502; best: 26,20 / 0,281 / 0,227 / 137 / 6,22 / 0,673 / 68,1 / 0,495. DRealSR last: 28,96 / 0,301 / 0,235 / 155 / 7,13 / 0,700 / 63,9 / 0,492; best: 29,05 / 0,294 / 0,235 / 153 / 7,21 / 0,691 / 63,5 / 0,485. DIV2K last: 24,70 / 0,310 / 0,223 / 36,7 / 5,36 / 0,672 / 65,6 / 0,464; best: 24,72 / 0,312 / 0,226 / 39,5 / 5,36 / 0,668 / 65,0 / 0,448.",
+       "Rispetto al W4A8 a 30 000 passi: LPIPS e FID quasi uguali, MANIQA +0,03-0,04 e CLIPIQA +0,03-0,04 (sopra FreqOrtho), NIQE peggiore su RealSR. Come per il W4A8, le metriche senza riferimento salgono mentre FID e NIQE no: da controllare a occhio la trama a righe. Best e last differiscono meno di 0,01 sulla validazione: entrambi in tabella, la scelta di quale mostrare è manuale."
       ],
       "params": [
        [
@@ -7401,7 +7406,7 @@
        ],
        [
         "training",
-        "no (test)"
+        "30 000 passi"
        ]
       ],
       "diagram": {
@@ -7466,6 +7471,21 @@
         ]
        ],
        "labels": []
+      },
+      "when": "25 dic",
+      "models": [
+       "binary_mix_hr_w4a4r_last30k",
+       "binary_mix_hr_w4a4r_best26k"
+      ],
+      "compare": {
+       "label": "W4A4 contro W4A8",
+       "models": [
+        "freqortho",
+        "binary_mix_hr_w8a8",
+        "binary_mix_hr_w4a8_30k",
+        "binary_mix_hr_w4a4r_last30k",
+        "binary_mix_hr_w4a4r_best26k"
+       ]
       }
      },
      {
