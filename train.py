@@ -28,6 +28,12 @@ applied to the student only: the student encodes and decodes with the quantized 
 copy, so the MSE compares the output latents z - pred of the two and the validation compares the whole student with
 the full-precision model; it is copied into the saved checkpoints, for test.py.
 
+--lambda_feat (roadmap: binary-featloss, idea of BinaryDM and BiDM): distillation of the intermediate features too.
+The outputs of the four down blocks, the mid block and the four up blocks of the student UNet are compared with those
+of the full-precision UNet: squared error divided by the mean square of the full-precision feature (each block counts
+the same, whatever its scale), averaged over the nine blocks. With a quantized VAE each UNet works on the latents of
+its own VAE, as for the MSE.
+
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
 batch 1 with 2 accumulated batches per step fits a 24 GB GPU.
@@ -42,6 +48,7 @@ Usage (from the repository root, one-step environment, one GPU; on the cluster: 
 """
 
 import argparse
+import contextlib
 import copy
 import json
 import math
@@ -62,9 +69,9 @@ from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["base", "mode", "keep_fp", "keep_layers", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
-              "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit"]
+              "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit", "lambda_feat"]
 # settings added after some runs started: a config.json without them had the default
-LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho", "keep_layers": None}
+LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho", "keep_layers": None, "lambda_feat": 0.0}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -91,6 +98,8 @@ def parse_args(argv=None):
     p.add_argument("--lambda_mse", type=float, default=1.0, help="MSE between the UNet outputs of student and teacher.")
     p.add_argument("--lambda_lpips", type=float, default=0.0,
                    help="LPIPS between the decoded images of student and teacher (decodes in training: more memory).")
+    p.add_argument("--lambda_feat", type=float, default=0.0,
+                   help="Distance between the block outputs of the student and full-precision UNets (binary-featloss).")
     p.add_argument("--lpips_crop", type=int, default=0,
                    help="LPIPS on a random square of this many latent pixels (x8 image pixels), decoded alone; 0: whole image.")
     p.add_argument("--val_count", type=int, default=64, help="Last stems of the data, held out for validation.")
@@ -202,6 +211,34 @@ def decode(model, z, pred, vae=None):
     vae = vae or model.vae
     return vae.decode(denoised(model, z, pred) / vae.config.scaling_factor).sample.clamp(-1, 1)
 
+class FeatureTap:
+    """Outputs of the down blocks (their hidden state), the mid block and the up blocks of a UNet, kept while recording."""
+
+    def __init__(self, unet):
+        self.on, self.feats = False, []
+        for m in [*unet.down_blocks, unet.mid_block, *unet.up_blocks]:
+            m.register_forward_hook(self.hook)
+
+    def hook(self, module, inputs, output):
+        if self.on:
+            self.feats.append(output[0] if isinstance(output, tuple) else output)
+
+    @contextlib.contextmanager
+    def record(self):
+        self.feats, self.on = [], True
+        try:
+            yield self.feats
+        finally:
+            self.on = False
+
+def feature_loss(student, teacher):
+    """Mean over the blocks of the squared error divided by the mean square of the full-precision feature."""
+
+    if len(student) != len(teacher) or not student:
+        raise RuntimeError(f"{len(student)} student and {len(teacher)} teacher features")
+    terms = [F.mse_loss(s.float(), t.float()) / t.float().pow(2).mean().clamp_min(1e-8) for s, t in zip(student, teacher)]
+    return torch.stack(terms).mean()
+
 def random_crop(size, *latents):
     """The same random size x size square of each latent; all of them when size is 0 or not smaller."""
     h, w = latents[0].shape[-2:]
@@ -210,17 +247,27 @@ def random_crop(size, *latents):
     i, j = torch.randint(h - size + 1, ()).item(), torch.randint(w - size + 1, ()).item()
     return tuple(t[..., i:i + size, j:j + size] for t in latents)
 
-def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None):
+def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, taps=None):
+    """taps (with --lambda_feat): FeatureTap of the student UNet and of the full-precision one (the same object when
+    the teacher is the student with its original weights)."""
+
+    tap_s, tap_t = taps or (None, None)
     with torch.autocast("cuda", dtype=torch.float16):
         z = encode(model, lq, teacher)
         zt = teacher_latents(z, lq, vae_fp)
-        target = teacher_pred(model, teacher, zt, prompt)
-        pred = unet_pred(model, z.requires_grad_(True), prompt)
+        with tap_t.record() if tap_t else contextlib.nullcontext() as feats_t:
+            target = teacher_pred(model, teacher, zt, prompt)
+        with tap_s.record() if tap_s else contextlib.nullcontext() as feats_s:
+            pred = unet_pred(model, z.requires_grad_(True), prompt)
         if vae_fp is None and not hasattr(model, "denoise"):   # FreqOrtho-SR, same latents: the outputs differ by pred
             mse = F.mse_loss(pred.float(), target.float())
         else:   # different latents, or OSEDiff (output = x0 prediction): compare the output latents
             mse = F.mse_loss(denoised(model, z, pred).float(), denoised(model, zt, target).float())
         total, parts = args.lambda_mse * mse, {"mse": mse.item()}
+        if tap_s:
+            feat = feature_loss(feats_s, feats_t)
+            total = total + args.lambda_feat * feat
+            parts["feat"] = feat.item()
         if args.lambda_lpips > 0:
             zc, pc, ztc, tc = random_crop(args.lpips_crop, z, pred, zt, target)
             x = decode(model, zc, pc).float()
@@ -367,6 +414,10 @@ def main(argv=None):
             p.requires_grad_(True)
         params = params + loras
     weights, params = params, params + ranges
+    taps = None
+    if args.lambda_feat > 0:
+        tap = FeatureTap(model.unet)
+        taps = (tap, FeatureTap(teacher.unet) if teacher else tap)
     print(f"Mode {args.mode}: {sum(p.numel() for p in params) / 1e6:.2f}M trainable parameters", flush=True)
     unet_total = sum(p.numel() for p in model.unet.parameters())
     optimizer = torch.optim.Adam(params, lr=args.lr, betas=(0.9, 0.99), foreach=False)
@@ -405,7 +456,7 @@ def main(argv=None):
             group["lr"] = args.lr * min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else args.lr
         optimizer.zero_grad(set_to_none=True)
         for _ in range(args.grad_accum):
-            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp)
+            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp, taps)
             scaler.scale(loss / args.grad_accum).backward()
             for k, v in parts.items():
                 sums[k] = sums.get(k, 0.0) + v / args.grad_accum

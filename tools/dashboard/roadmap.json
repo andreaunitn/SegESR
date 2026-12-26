@@ -7657,20 +7657,30 @@
        "Costo: basso, una loss in più nel training attuale.",
        "Test: training del W4A8 per 10 000 passi con la loss in più, confronto con il W4A8 a 10 000 passi (LPIPS verso FP 0,116) e controllo visivo delle righe.",
        "Probabilità: medie. Da chiedere prima di partire.",
-       "Divisione 25 dic: da provare prima sulla W4A4 (artefatti più visibili: testo spezzato, chiazze), poi sulla W8A8."
+       "Divisione 25 dic: da provare prima sulla W4A4 (artefatti più visibili: testo spezzato, chiazze), poi sulla W8A8.",
+       "Codice pronto (26 dic): train.py --lambda_feat. Uscite dei 4 blocchi down, del blocco centrale e dei 4 blocchi up della UNet studente contro quelle della UNet FP: errore quadratico diviso per il quadrato medio della feature FP (ogni blocco pesa uguale), media sui 9 blocchi. Test della repo: 134 passati.",
+       "Test (fissato prima): W4A4 (mix_hr_w4a4r) ripartita da capo con la stessa ricetta (MSE + LPIPS 1, crop 32) più --lambda_feat 1, 10 000 passi (circa 17-18 ore). La validazione a un singolo passo è rumorosa (la W4A4 senza featloss: 0,131 a 6k, 0,143 a 8k, 0,120 a 10k), quindi si confronta la media di LPIPS verso FP ai passi 6k, 8k e 10k: senza featloss 0,131. Superato se scende di almeno 0,005 (≤ 0,126) e se il FID su RealSR del checkpoint a 10k non peggiora di più di 1 rispetto al checkpoint a 10k senza featloss (da valutare anche quello). Poi controllo visivo di testo spezzato e chiazze. Se passa: porting sulla W8A8. Probabilità: circa 35%."
       ],
       "params": [
        [
-        "loss",
-        "MSE + LPIPS + feature"
+        "base",
+        "mix_hr_w4a4r"
        ],
        [
-        "proiezione",
-        "basso rango o patch"
+        "lambda_feat",
+        "1"
        ],
        [
-        "training",
-        "sì"
+        "blocchi",
+        "9"
+       ],
+       [
+        "passi",
+        "10k"
+       ],
+       [
+        "soglia_LPIPS_fp",
+        "0,126"
        ]
       ],
       "diagram": {
@@ -7763,7 +7773,8 @@
         ]
        ],
        "labels": []
-      }
+      },
+      "updated": "2026-12-26"
      },
      {
       "id": "binary-auto",
