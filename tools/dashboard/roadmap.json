@@ -6904,7 +6904,8 @@
        "DRealSR: il nostro W8A8 batte PassionSR U_W8A8 su tutto tranne la SSIM (LPIPS 0,282 contro 0,297, FID 141 contro 144, MANIQA 0,437 contro 0,420).",
        "DIV2K (PSNR / LPIPS / DISTS / FID / MUSIQ / MANIQA): PassionSR U_W8A8 24,20 / 0,321 / 0,213 / 31,9 / 62,3 / 0,376; UV_W8A8 24,17 / 0,322 / 0,216 / 32,0 / 61,2 / 0,370; U_W6A6 22,98 / 0,440 / 0,292 / 72,2 / 44,2 / 0,219; UV_W6A6 23,53 / 0,456 / 0,305 / 76,8 / 38,4 / 0,170. Nostro W8A8: 24,75 / 0,294 / 0,210 / 32,7 / 66,5 / 0,411. Perdiamo di poco su SSIM (0,621 contro 0,622) e FID (32,7 contro 31,9).",
        "Perdita rispetto al proprio modello a precisione piena (RealSR): PassionSR W8A8 FID +9, MUSIQ −2,8, MANIQA −0,035; noi FID +16, MUSIQ −1,4, MANIQA −0,025. Simili, ma con compressione molto maggiore. Modelli di partenza diversi: per chiudere il punto serve binary-osediff. Su DIV2K il FID peggiora di più per noi: +9,1 (23,6 → 32,7) contro +4,1 (27,8 → 31,9).",
-       "I tempi per immagine di PassionSR non contano: la quantizzazione è simulata, come nel codice ufficiale."
+       "I tempi per immagine di PassionSR non contano: la quantizzazione è simulata, come nel codice ufficiale.",
+       "Da allargare (deciso il 26 dic, punto 6 della lista): oltre a QArtSR (solo numeri dell'articolo) e BiMaCoSR (su SinSR, nodo binary-sinsr), i modelli compressi in altro modo a pari memoria, il confronto che un revisore chiederà (perché binarizzare invece di potare?). AdcSR (CVPR 2025, OSEDiff potato del 74%): codice e pesi pubblici (github.com/Guaishou74851/AdcSR, pesi su Hugging Face Guaishou74851/AdcSR). TinySR (CVPR 2026 Findings, TSD-SR potato dell'83%): codice di inferenza e pesi pubblici da aprile 2026 (github.com/Microtreei/TinySR); parte da TSD-SR (SD3), quindi modello di partenza diverso. Verifica del 26 dic. BI-DiffSR (binario, più passi): solo citato."
       ],
       "params": [
        [
@@ -6951,7 +6952,39 @@
        "parent": "binary-lowbit",
        "role": "Batte PassionSR W8A8 con una UNet 3,3 volte più piccola (base diversa)",
        "kind": "compare"
-      }
+      },
+      "children": [
+       {
+        "id": "binary-sinsr",
+        "title": "Generalità su un'altra architettura: SinSR, confronto con BiMaCoSR",
+        "status": "planned",
+        "summary": "Da fare alla fine (deciso il 26 dic). FreqOrtho e OSEDiff sono entrambi SD 2.1 con la stessa UNet: per dire che il metodo è generale serve un'architettura diversa. SinSR (ResShift, blocchi Swin, 119M) è già sul cluster ed è il modello che BiMaCoSR (ICML 2025) binarizza: confronto diretto sulla loro base.",
+        "detail": [
+         "Test economico senza training (circa 1 ora di GPU): prova a 1 bit per gruppo, scelta automatica dei blocchi tenuti, LPIPS verso FP al passo 0. Poi, se va bene, training (circa 1 giorno) e benchmark contro BiMaCoSR.",
+         "Da adattare: i nomi dei blocchi di SinSR non sono quelli di diffusers (gruppi per risoluzione).",
+         "Attenzione al confronto: noi teniamo alcuni blocchi a 8 bit, quindi più memoria di BiMaCoSR; confrontare a pari memoria o dirlo chiaramente.",
+         "Probabilità stimate: circa 70% che il test economico dia una scelta sensata, circa 45% di battere BiMaCoSR dopo il training.",
+         "Alternative scartate per ora: PiSA-SR o S3Diff (stessa UNet SD 2.1, prova debole); TSD-SR su SD3 (DiT, prova forte ma giorni di lavoro e 2B parametri).",
+         "BiMaCoSR (verifica del 26 dic): codice di test e pesi pubblici (github.com/Kai-Liu001/BiMaCoSR, notizia del 10 luglio 2025 \"pipeline e checkpoint rilasciati\", pesi su Google Drive); si può misurare col nostro protocollo."
+        ],
+        "params": [
+         [
+          "modello",
+          "SinSR"
+         ],
+         [
+          "parametri_M",
+          "119"
+         ],
+         [
+          "confronto",
+          "BiMaCoSR"
+         ]
+        ],
+        "updated": "2026-12-26"
+       }
+      ],
+      "updated": "2026-12-26"
      },
      {
       "id": "binary-osediff",
