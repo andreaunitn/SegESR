@@ -63,14 +63,16 @@ def test_summary_projection_adds_up():
         "unet.a": {"stage": "unet", "role": "binary", "ctx_s": 1.0},
         "unet.b": {"stage": "unet", "role": "kept", "ctx_s": 0.5},
         "unet.c": {"stage": "unet", "role": "other", "ctx_s": 0.2},
-        "vae.decoder.x": {"stage": "vae_dec", "role": "vae", "ctx_s": 4.0}}}
+        "vae.decoder.x": {"stage": "vae_dec", "role": "vae", "ctx_s": 4.0},
+        "vae.encoder.y": {"stage": "vae_enc", "role": "vae", "ctx_s": 1.5}}}
     lay = {"layers": [
         {"names": ["unet.a"], "role": "binary", "fp32": 0.9, "int8": 0.4, "i8": 0.5, "w1u": 0.3, "w1lut": 0.2, "w1": 0.2},
         {"names": ["unet.b"], "role": "kept", "fp32": 0.5, "int8": 0.2},
-        {"names": ["vae.decoder.x"], "role": "vae", "fp32": 4.0, "int8": 2.0}]}
+        {"names": ["vae.decoder.x", "vae.encoder.y"], "role": "vae", "fp32": 4.0, "int8": 1.0}]}
     s = cs.summarize(pipe, lay)
     assert s["unet_int8"] == pytest.approx(3.0 - 1.5 + 0.6)
     assert s["unet_ours"] == pytest.approx(3.0 - 1.5 + 0.4)
-    assert s["vae_int8"]["vae_dec"] == pytest.approx(3.0)
+    assert s["vae_int8"]["vae_dec"] == pytest.approx(5.0 - 4.0 + 1.0)
+    assert s["vae_int8"]["vae_enc"] == pytest.approx(2.0 - 1.5 + 1.0)
     assert s["ratio"] == pytest.approx(2.0) and s["ratio_own"] == pytest.approx(2.5)
-    assert s["total_ours"] == pytest.approx(0.1 + 1.9 + 2.0 + 3.0)
+    assert s["total_ours"] == pytest.approx(0.1 + 1.9 + 1.5 + 2.0)

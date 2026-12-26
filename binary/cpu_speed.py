@@ -323,11 +323,12 @@ def summarize(pipe, lay):
         ctx[k] = ctx.get(k, 0.0) + l["ctx_s"]
     iso = {}
     for r in lay["layers"]:
-        stage = pipe["layers"][r["names"][0]]["stage"]
-        for kind in ("fp32", "int8", "i8", "w1u", "w1lut", "w1", "im2col"):
-            if kind in r:
-                k = (stage, r["role"], kind)
-                iso[k] = iso.get(k, 0.0) + r[kind] * len(r["names"])
+        for name in r["names"]:   # layers of the same shape can sit in different stages (VAE encoder and decoder)
+            stage = pipe["layers"][name]["stage"]
+            for kind in ("fp32", "int8", "i8", "w1u", "w1lut", "w1", "im2col"):
+                if kind in r:
+                    k = (stage, r["role"], kind)
+                    iso[k] = iso.get(k, 0.0) + r[kind]
     st = pipe["stages_s"]
     g = lambda *k: iso.get(k, 0.0)
     replaced = ctx.get(("unet", "binary"), 0.0) + ctx.get(("unet", "kept"), 0.0)
