@@ -115,3 +115,16 @@ def test_greedy_sees_interactions_that_the_sum_misses():
 def test_greedy_stops_when_nothing_lowers_the_error():
     path = ap.greedy_path(["a", "b"], {"a": 1, "b": 1}, lambda kept: 1.0, budget=10, log=lambda m: None)
     assert path == [{"unit": None, "kept_params": 0, "mse": 1.0}]
+
+def test_report_reads_the_lpips_greedy(tmp_path, capsys):
+    def config(lpips):
+        return {"kept_params_m": 1.0, "kept_layers": 1, "lpips_fp": lpips, "psnr_fp": 30.0, "predicted_mse": 1.0,
+                "calib_mse": 1.0}
+    for base, d in zip(ap.BASES, (-0.03, 0.0)):
+        configs = {"mix_hr": config(0.3), "groups_100": config(0.3),
+                   **{f"greedy_{round(f * 100)}": config(0.3 + d) for f in ap.FRACTIONS}}
+        (tmp_path / f"check_greedy_lpips_{base}.json").write_text(
+            json.dumps({"b0_params": 1e6, "groups_100_kept": ["down0"], "configs": configs}))
+    ap.main(["report", "--out", str(tmp_path)])
+    out = capsys.readouterr().out
+    assert "greedy plan, LPIPS criterion" in out and "rule: PASSED" in out

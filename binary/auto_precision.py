@@ -30,6 +30,10 @@ greedy  (second test, after the additive plan failed its rule on FreqOrtho) the 
         latent MSE on the probe images is measured, and the unit with the largest decrease per parameter is kept;
         until no unit fits (or none decreases the error). The plans at p% of B0 are the prefixes of this path. Checked
         as the first test (greedy_<p>, with mix_hr and groups_100 chosen exactly).
+greedy --criterion lpips   (third test, after the greedy on the latent MSE failed: on FreqOrtho it reached a lower
+        latent MSE than mix_hr with a much worse LPIPS, so the criterion does not follow the perceptual quality) the
+        same greedy with, as the measure, the LPIPS of the decoded images against the decoded full-precision output on
+        the probe images (the metric of the check, on other images). Outputs with the suffix _lpips.
 
 Rules, fixed before the results (report), d = LPIPS against FP of auto_100 minus that of mix_hr, per base:
   passed       d <= -GAIN on at least one base and d <= TOL on the other: train the automatic plan at B0 (30 000 steps,
@@ -42,14 +46,19 @@ Rules, fixed before the results (report), d = LPIPS against FP of auto_100 minus
   Result (26 Dec, job 1077396): failed (FreqOrtho d = +0.170, OSEDiff -0.009). The greedy test has the same rules with
   greedy_100 in place of auto_100 (passed: train greedy_100; reproduces: no training; failed: the direction stops at the
   group level, where the probe already ranks the groups of mix_hr first on both bases).
+  Result (26 Dec, job 1077399): failed (greedy_100 0.397 / 0.416 against mix_hr 0.266 / 0.343); the exact group plan
+  keeps the four groups of mix_hr on both bases. The LPIPS greedy has the same rules again (passed: train its plan at
+  B0; reproduces or failed: the direction stops at the group level for good).
 
 Usage (from the repository root, one-step environment; on the cluster: cluster/binary/auto_precision.sh):
   python binary/auto_precision.py run --base freqortho --out preset/train_output/binary_auto
   python binary/auto_precision.py plan --base freqortho --fraction 0.75 --out preset/train_output/binary_auto
   python binary/auto_precision.py greedy --base freqortho --out preset/train_output/binary_auto
+  python binary/auto_precision.py greedy --base freqortho --criterion lpips --out preset/train_output/binary_auto
   python binary/auto_precision.py report --out preset/train_output/binary_auto
 Outputs in <out>/: probe_<base>.json, check_<base>.json, plan_<base>_auto_<p>.json; greedy_<base>.json (the path),
-check_greedy_<base>.json, plan_<base>_greedy_<p>.json.
+check_greedy_<base>.json, plan_<base>_greedy_<p>.json; with --criterion lpips greedy_lpips_<base>.json,
+check_greedy_lpips_<base>.json, plan_<base>_greedy_lpips_<p>.json.
 """
 
 import argparse
@@ -129,7 +138,8 @@ def unit_of(name):
 def greedy_path(units, sizes, measure, budget, log=print):
     """Units kept one at a time: the one whose return to full precision lowers measure(kept) the most per parameter,
     among those that still fit in `budget`; stops when none fits or none lowers it. Returns the path
-    [{unit, kept_params, mse}], starting with the whole set at 1 bit (unit None)."""
+    [{unit, kept_params, mse}] (mse: the value of the measure, whatever it is), starting with the whole set at 1 bit
+    (unit None)."""
 
     kept, used = [], 0
     current = measure(kept)
@@ -145,7 +155,7 @@ def greedy_path(units, sizes, measure, budget, log=print):
         used += sizes[best]
         current = trials[best]
         path.append({"unit": best, "kept_params": used, "mse": current, "tried": len(trials)})
-        log(f"greedy step {len(kept)}: {best} ({sizes[best] / 1e6:.1f}M, kept {used / 1e6:.1f}M), mse {current:.3e}")
+        log(f"greedy step {len(kept)}: {best} ({sizes[best] / 1e6:.1f}M, kept {used / 1e6:.1f}M), measure {current:.4e}")
     return path
 
 def path_prefix(path, budget):
@@ -221,6 +231,7 @@ class Bench:
         self.val = train.PairedSet(args.data_dir, stems[-args.val_count:])
         set_binary(self.layers, lambda n: False)
         self.batches = []   # (frequency features, latents, full-precision output latents)
+        self.images = []    # full-precision output images, for image_lpips
         for i in range(0, len(calib), BATCH):
             lq = torch.stack([calib[j]["lq"] for j in range(i, min(i + BATCH, len(calib)))]).cuda()
             with torch.autocast("cuda", dtype=torch.float16):
@@ -228,8 +239,32 @@ class Bench:
                 model.set_freq_features_for_lora(features)
                 z = train.vae_latents(model.vae, lq)
                 ref = denoised(model, z, train.unet_pred(model, z, self.prompt)).float()
+                self.images.append(self.decode(ref))
             self.batches.append((features, z, ref))
         clear_gate_records(model.unet)
+
+    def decode(self, x):
+        vae = self.model.vae
+        return vae.decode((x / vae.config.scaling_factor).to(vae.dtype)).sample.clamp(-1, 1).float()
+
+    @torch.no_grad()
+    def image_lpips(self, select):
+        """LPIPS of the decoded output against the decoded full-precision output on the probe images, the selected
+        layers at 1 bit (the metric of validate()'s lpips_fp)."""
+
+        import lpips
+        if not hasattr(self, "net_lpips"):
+            self.net_lpips = lpips.LPIPS(net="alex").cuda().eval()
+        set_binary(self.layers, select)
+        total, k = 0.0, 0
+        for (features, z, _), ref in zip(self.batches, self.images):
+            self.model.set_freq_features_for_lora(features)
+            with torch.autocast("cuda", dtype=torch.float16):
+                x = self.decode(denoised(self.model, z, self.train.unet_pred(self.model, z, self.prompt)))
+            total += self.net_lpips(x, ref).sum().item()
+            k += len(z)
+        clear_gate_records(self.model.unet)
+        return total / k
 
     @torch.no_grad()
     def latent_mse(self, select):
@@ -320,7 +355,8 @@ def greedy(args):
     for n in probe["layers"]:
         units.setdefault(unit_of(n), []).append(n)
     sizes = {u: sum(probe["layers"][n]["params"] for n in ns) for u, ns in units.items()}
-    path_file = out / f"greedy_{args.base}.json"
+    suffix = "" if args.criterion == "mse" else f"_{args.criterion}"
+    path_file = out / f"greedy{suffix}_{args.base}.json"
     if path_file.exists():
         path = json.loads(path_file.read_text())["path"]
         print(f"greedy path read from {path_file}", flush=True)
@@ -328,9 +364,10 @@ def greedy(args):
         start = time.time()
         def measure(kept):
             keep = {n for u in kept for n in units[u]}
-            return bench.latent_mse(lambda n: n not in keep)
+            return metric(lambda n: n not in keep)
+        metric = bench.latent_mse if args.criterion == "mse" else bench.image_lpips
         path = greedy_path(list(units), sizes, measure, b0, log=lambda m: print(f"{m} ({time.time() - start:.0f} s)", flush=True))
-        path_file.write_text(json.dumps({"base": args.base, "b0_params": b0, "units": len(units),
+        path_file.write_text(json.dumps({"base": args.base, "criterion": args.criterion, "b0_params": b0, "units": len(units),
                                          "seconds": time.time() - start, "path": path}, indent=1) + "\n")
     configs = {"mix_hr": [n for n in probe["layers"] if position_group(n) in MIX_HR_KEEP]}
     groups = plan_groups(probe, b0)
@@ -338,10 +375,10 @@ def greedy(args):
     for f in FRACTIONS:
         name = f"greedy_{round(f * 100)}"
         configs[name] = [n for u in path_prefix(path, f * b0) for n in units[u]]
-        write_plan(out / f"plan_{args.base}_{name}.json", args.base, configs[name], f * b0, probe,
-                   f"greedy plan (units measured in context) at {f:.0%} of the parameters mix_hr keeps")
+        write_plan(out / f"plan_{args.base}_greedy{suffix}_{round(f * 100)}.json", args.base, configs[name], f * b0, probe,
+                   f"greedy plan (units measured in context, {args.criterion}) at {f:.0%} of the parameters mix_hr keeps")
     results = {"base": args.base, "b0_params": b0, "groups_100_kept": groups, "configs": check_configs(bench, probe, configs)}
-    (out / f"check_greedy_{args.base}.json").write_text(json.dumps(results, indent=1) + "\n")
+    (out / f"check_greedy{suffix}_{args.base}.json").write_text(json.dumps(results, indent=1) + "\n")
 
 def plan(args):
     out = Path(args.out)
@@ -354,7 +391,8 @@ def plan(args):
 
 def report(args):
     out = Path(args.out)
-    for kind, prefix, rule_config in (("additive plan", "check_", "auto"), ("greedy plan", "check_greedy_", "greedy")):
+    for kind, prefix, rule_config in (("additive plan", "check_", "auto"), ("greedy plan", "check_greedy_", "greedy"),
+                                      ("greedy plan, LPIPS criterion", "check_greedy_lpips_", "greedy")):
         checks = {b: json.loads((out / f"{prefix}{b}.json").read_text()) for b in BASES if (out / f"{prefix}{b}.json").exists()}
         if checks:
             print(f"######## {kind}")
@@ -386,7 +424,7 @@ def report_checks(checks, rule_config):
     elif max(abs(x) for x in d) < GAIN:
         print("rule: REPRODUCES (the method finds the hand-picked choice; no training)")
     else:
-        print("rule: FAILED (the probe damages do not add up; next: a greedy plan measured as it goes)")
+        print("rule: FAILED (next step: see the rules in the docstring)")
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -398,6 +436,8 @@ def main(argv=None):
     pl.add_argument("--budget_m", type=float, default=None, help="Budget in millions of kept parameters (overrides --fraction).")
     pl.add_argument("--plan", default=None, help="Plan file to write (default: <out>/plan_<base>_auto_<p>.json).")
     gr = sub.add_parser("greedy")
+    gr.add_argument("--criterion", choices=("mse", "lpips"), default="mse",
+                    help="Measure of the greedy on the probe images: latent MSE or LPIPS of the decoded images.")
     rep = sub.add_parser("report")
     for s in (r, gr):
         s.add_argument("--base", choices=BASES, required=True)
