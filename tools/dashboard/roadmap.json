@@ -7702,7 +7702,7 @@
       "id": "binary-auto",
       "title": "Precisione mista automatica e generale",
       "status": "mixed",
-      "summary": "Parziale (26 dic): a livello di blocchi la scelta automatica ritrova esattamente mix_hr su FreqOrtho e su OSEDiff (prova senza training di pochi minuti più scelta esatta sotto il budget), quindi la precisione mista non è più una scelta a mano. Per singolo layer o per unità invece non funziona: la scelta additiva (FreqOrtho 0,436 contro 0,266) e la greedy misurata passo per passo (0,397 contro 0,266; OSEDiff 0,416 contro 0,343) sono peggio di mix_hr al passo 0. Causa probabile: il criterio, l'errore sulle latenti, non segue la LPIPS (la greedy ha meno errore sulle latenti di mix_hr ma LPIPS molto peggiore).",
+      "summary": "Parziale (26 dic): a livello di blocchi la scelta automatica ritrova esattamente mix_hr su FreqOrtho e su OSEDiff (prova senza training di pochi minuti più scelta esatta sotto il budget), quindi la precisione mista non è più una scelta a mano. Per singolo layer o per unità invece non funziona: la scelta additiva (FreqOrtho 0,436 contro 0,266) e la greedy misurata passo per passo (0,397 contro 0,266; OSEDiff 0,416 contro 0,343) sono peggio di mix_hr al passo 0. Anche con la LPIPS come criterio la greedy resta peggio (0,392 contro 0,266; OSEDiff 0,420 contro 0,343): non è il criterio, è la scelta un'unità alla volta. La direzione si ferma al livello dei blocchi.",
       "detail": [
        "Già esistente: MixDQ (ECCV 2024, sensibilità per layer, text-to-image a pochi passi), BitsFusion (SD 1.5 a 1,99 bit, MSE per layer pesata sui parametri), LSGQuant (ICML 2026, sensibilità per layer, one-step VSR, più bit). Novità possibili: diagnosi senza training che predice il danno dopo il training (nei nostri dati: stessi 4 blocchi peggiori), criterio sulla texture invece della MSE, generalità su 3+ modelli.",
        "Rischio: se il pattern è uguale in tutti i modelli il metodo si riduce alla regola fissa 'alta risoluzione in fp16'.",
@@ -7723,7 +7723,8 @@
        "Secondo test (job 1077399, 39 minuti, codice af2ccf7), LPIPS verso FP al passo 0, FreqOrtho / OSEDiff: mix_hr 0,266 / 0,343; groups_100 (scelta esatta per gruppi) 0,266 / 0,343, cioè proprio i gruppi down0, down1, up2, up3 di mix_hr; greedy_100 0,397 / 0,416 (92,8M / 116,4M parametri tenuti); greedy_25 0,395 / 0,436. d = +0,132 / +0,073: regola FALLITO.",
        "La greedy si ferma presto (9 passi su entrambe le basi): dopo nessuna unità abbassa più l'errore sulle latenti. Su FreqOrtho arriva a un errore sulle latenti più basso di mix_hr (0,261 contro 0,269) con 47M parametri in meno, ma la LPIPS è molto peggiore (0,397 contro 0,266): l'errore sulle latenti non è il criterio giusto per scegliere i layer.",
        "Esito: la direzione si ferma al livello dei blocchi, come deciso prima del test. Per il paper: la scelta dei blocchi ad alta precisione è automatica e la stessa su due basi.",
-       "Terzo test, codice pronto (26 dic): binary/auto_precision.py greedy --criterion lpips, la stessa greedy con un altro criterio: la LPIPS delle immagini decodificate rispetto all'uscita FP decodificata, sulle 16 immagini della prova (la metrica del controllo, su immagini diverse). Stesse regole: superato, training del piano greedy al budget B0 (da chiedere); riproduce o fallito, la direzione si ferma al livello dei blocchi per sempre. Durata stimata 1-2 ore per le due basi. Probabilità: circa 30% superato, 25% riproduce, 45% fallito. Test della repo: 112 passati."
+       "Terzo test, codice pronto (26 dic): binary/auto_precision.py greedy --criterion lpips, la stessa greedy con un altro criterio: la LPIPS delle immagini decodificate rispetto all'uscita FP decodificata, sulle 16 immagini della prova (la metrica del controllo, su immagini diverse). Stesse regole: superato, training del piano greedy al budget B0 (da chiedere); riproduce o fallito, la direzione si ferma al livello dei blocchi per sempre. Durata stimata 1-2 ore per le due basi. Probabilità: circa 30% superato, 25% riproduce, 45% fallito. Test della repo: 112 passati.",
+       "Terzo test (job 1077407, 81 minuti, codice d7669f2), LPIPS verso FP al passo 0, FreqOrtho / OSEDiff: mix_hr 0,266 / 0,343; groups_100 di nuovo uguale a mix_hr; greedy_100 con criterio LPIPS 0,392 / 0,420 (113,2M / 118,7M parametri tenuti); greedy_25 0,398 / 0,436. d = +0,126 / +0,077: regola FALLITO. La greedy si ferma dopo 12 / 10 unità: riportare a più bit una sola unità aiuta poco finché le vicine restano a 1 bit, quindi la scelta un'unità alla volta si blocca molto sopra mix_hr con qualunque criterio. Esito: la direzione si ferma al livello dei blocchi, dove la scelta automatica ritrova mix_hr su entrambe le basi."
       ],
       "params": [
        [
@@ -7832,7 +7833,8 @@
        "partial": true,
        "role": "La scelta dei blocchi tenuti a più bit (mix_hr) si ottiene in automatico, la stessa su FreqOrtho e OSEDiff",
        "why": "per singolo layer o per unità la scelta automatica è peggio di mix_hr"
-      }
+      },
+      "updated": "2026-12-26"
      },
      {
       "id": "binary-speed",

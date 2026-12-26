@@ -49,6 +49,9 @@ Rules, fixed before the results (report), d = LPIPS against FP of auto_100 minus
   Result (26 Dec, job 1077399): failed (greedy_100 0.397 / 0.416 against mix_hr 0.266 / 0.343); the exact group plan
   keeps the four groups of mix_hr on both bases. The LPIPS greedy has the same rules again (passed: train its plan at
   B0; reproduces or failed: the direction stops at the group level for good).
+  Result (26 Dec, job 1077407): failed (greedy_100 0.392 / 0.420 against mix_hr 0.266 / 0.343). The greedy stops
+  after 10-12 units on both bases: one unit back in full precision helps little while its neighbours stay at 1 bit.
+  The direction stops at the group level.
 
 Usage (from the repository root, one-step environment; on the cluster: cluster/binary/auto_precision.sh):
   python binary/auto_precision.py run --base freqortho --out preset/train_output/binary_auto
