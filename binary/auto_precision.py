@@ -24,6 +24,13 @@ for
 with the latent MSE on the probe images predicted by the sum of the probe damages and the measured one (additivity).
 Run for FreqOrtho-SR and OSEDiff.
 
+greedy  (second test, after the additive plan failed its rule on FreqOrtho) the plan measured as it goes: units of the
+        UNet (a ResNet block, an attention block, a down/upsampler: unit_of), starting from the whole UNet at 1 bit; at
+        each step every unit that still fits in B0 is put back in full precision on top of those already kept, the
+        latent MSE on the probe images is measured, and the unit with the largest decrease per parameter is kept;
+        until no unit fits (or none decreases the error). The plans at p% of B0 are the prefixes of this path. Checked
+        as the first test (greedy_<p>, with mix_hr and groups_100 chosen exactly).
+
 Rules, fixed before the results (report), d = LPIPS against FP of auto_100 minus that of mix_hr, per base:
   passed       d <= -GAIN on at least one base and d <= TOL on the other: train the automatic plan at B0 (30 000 steps,
                as mix_hr) on the base with the larger gain;
@@ -32,12 +39,17 @@ Rules, fixed before the results (report), d = LPIPS against FP of auto_100 minus
   failed       otherwise: the probe damages do not add up; next step a greedy plan that measures the damage as it goes.
   Also printed: the smallest p whose auto_<p> is within TOL of mix_hr (memory saving at the same step-0 quality) and the
   rank correlation between predicted and measured latent MSE.
+  Result (26 Dec, job 1077396): failed (FreqOrtho d = +0.170, OSEDiff -0.009). The greedy test has the same rules with
+  greedy_100 in place of auto_100 (passed: train greedy_100; reproduces: no training; failed: the direction stops at the
+  group level, where the probe already ranks the groups of mix_hr first on both bases).
 
 Usage (from the repository root, one-step environment; on the cluster: cluster/binary/auto_precision.sh):
   python binary/auto_precision.py run --base freqortho --out preset/train_output/binary_auto
   python binary/auto_precision.py plan --base freqortho --fraction 0.75 --out preset/train_output/binary_auto
+  python binary/auto_precision.py greedy --base freqortho --out preset/train_output/binary_auto
   python binary/auto_precision.py report --out preset/train_output/binary_auto
-Outputs in <out>/: probe_<base>.json, check_<base>.json, plan_<base>_auto_<p>.json.
+Outputs in <out>/: probe_<base>.json, check_<base>.json, plan_<base>_auto_<p>.json; greedy_<base>.json (the path),
+check_greedy_<base>.json, plan_<base>_greedy_<p>.json.
 """
 
 import argparse
@@ -95,12 +107,51 @@ def plan_layers(probe, budget):
     return [names[i] for i in knapsack(sizes, values, budget)]
 
 def plan_groups(probe, budget):
-    """Position groups to keep under `budget`, from the group damages of the probe."""
+    """Position groups to keep under `budget`, from the group damages of the probe: exact over every subset (9 groups;
+    the rounding of knapsack() made the four groups of mix_hr miss their own budget in the first test)."""
 
     groups = list(probe["groups"])
-    sizes = [probe["groups"][g]["params"] for g in groups]
-    values = [max(probe["groups"][g]["mse"], 0.0) for g in groups]
-    return [groups[i] for i in knapsack(sizes, values, budget)]
+    best, best_value = [], -1.0
+    for mask in range(1 << len(groups)):
+        chosen = [g for i, g in enumerate(groups) if mask >> i & 1]
+        if sum(probe["groups"][g]["params"] for g in chosen) <= budget:
+            value = sum(max(probe["groups"][g]["mse"], 0.0) for g in chosen)
+            if value > best_value:
+                best, best_value = chosen, value
+    return best
+
+def unit_of(name):
+    """The block a layer belongs to: down_blocks.<i>.<resnets|attentions|downsamplers>.<j>, mid_block.<kind>.<j>, ..."""
+
+    parts = name.split(".")
+    return ".".join(parts[:3] if parts[0] == "mid_block" else parts[:4])
+
+def greedy_path(units, sizes, measure, budget, log=print):
+    """Units kept one at a time: the one whose return to full precision lowers measure(kept) the most per parameter,
+    among those that still fit in `budget`; stops when none fits or none lowers it. Returns the path
+    [{unit, kept_params, mse}], starting with the whole set at 1 bit (unit None)."""
+
+    kept, used = [], 0
+    current = measure(kept)
+    path = [{"unit": None, "kept_params": 0, "mse": current}]
+    while True:
+        trials = {u: measure(kept + [u]) for u in units if u not in kept and used + sizes[u] <= budget}
+        if not trials:
+            break
+        best = max(trials, key=lambda u: (current - trials[u]) / sizes[u])
+        if trials[best] >= current:
+            break
+        kept.append(best)
+        used += sizes[best]
+        current = trials[best]
+        path.append({"unit": best, "kept_params": used, "mse": current, "tried": len(trials)})
+        log(f"greedy step {len(kept)}: {best} ({sizes[best] / 1e6:.1f}M, kept {used / 1e6:.1f}M), mse {current:.3e}")
+    return path
+
+def path_prefix(path, budget):
+    """Units of the longest prefix of a greedy path within `budget`."""
+
+    return [p["unit"] for p in path[1:] if p["kept_params"] <= budget]
 
 def random_layers(probe, budget, seed=0):
     names = list(probe["layers"])
@@ -246,14 +297,51 @@ def run(args):
     groups = plan_groups(probe, b0)
     configs["groups_100"] = [n for n in probe["layers"] if position_group(n) in groups]
     configs["random_100"] = random_layers(probe, b0)
-    results = {"base": args.base, "b0_params": b0, "groups_100_kept": groups, "configs": {}}
+    results = {"base": args.base, "b0_params": b0, "groups_100_kept": groups,
+               "configs": check_configs(bench, probe, configs)}
+    (out / f"check_{args.base}.json").write_text(json.dumps(results, indent=1) + "\n")
+
+def check_configs(bench, probe, configs):
+    out = {}
     for name, keep in configs.items():
         kept = sum(probe["layers"][n]["params"] for n in keep)
         r = {"kept_params_m": kept / 1e6, "kept_layers": len(keep), "predicted_mse": predicted_mse(probe, keep),
              "calib_mse": bench.latent_mse(lambda n, keep=set(keep): n not in keep), **bench.validate(keep)}
-        results["configs"][name] = r
+        out[name] = r
         print(name, json.dumps(r), flush=True)
-    (out / f"check_{args.base}.json").write_text(json.dumps(results, indent=1) + "\n")
+    return out
+
+def greedy(args):
+    out = Path(args.out)
+    probe = json.loads((out / f"probe_{args.base}.json").read_text())
+    bench = Bench(args)
+    b0 = probe["mix_hr_params"]
+    units = {}
+    for n in probe["layers"]:
+        units.setdefault(unit_of(n), []).append(n)
+    sizes = {u: sum(probe["layers"][n]["params"] for n in ns) for u, ns in units.items()}
+    path_file = out / f"greedy_{args.base}.json"
+    if path_file.exists():
+        path = json.loads(path_file.read_text())["path"]
+        print(f"greedy path read from {path_file}", flush=True)
+    else:
+        start = time.time()
+        def measure(kept):
+            keep = {n for u in kept for n in units[u]}
+            return bench.latent_mse(lambda n: n not in keep)
+        path = greedy_path(list(units), sizes, measure, b0, log=lambda m: print(f"{m} ({time.time() - start:.0f} s)", flush=True))
+        path_file.write_text(json.dumps({"base": args.base, "b0_params": b0, "units": len(units),
+                                         "seconds": time.time() - start, "path": path}, indent=1) + "\n")
+    configs = {"mix_hr": [n for n in probe["layers"] if position_group(n) in MIX_HR_KEEP]}
+    groups = plan_groups(probe, b0)
+    configs["groups_100"] = [n for n in probe["layers"] if position_group(n) in groups]
+    for f in FRACTIONS:
+        name = f"greedy_{round(f * 100)}"
+        configs[name] = [n for u in path_prefix(path, f * b0) for n in units[u]]
+        write_plan(out / f"plan_{args.base}_{name}.json", args.base, configs[name], f * b0, probe,
+                   f"greedy plan (units measured in context) at {f:.0%} of the parameters mix_hr keeps")
+    results = {"base": args.base, "b0_params": b0, "groups_100_kept": groups, "configs": check_configs(bench, probe, configs)}
+    (out / f"check_greedy_{args.base}.json").write_text(json.dumps(results, indent=1) + "\n")
 
 def plan(args):
     out = Path(args.out)
@@ -266,9 +354,13 @@ def plan(args):
 
 def report(args):
     out = Path(args.out)
-    checks = {b: json.loads((out / f"check_{b}.json").read_text()) for b in BASES if (out / f"check_{b}.json").exists()}
-    if not checks:
-        raise SystemExit(f"no check_<base>.json in {out}")
+    for kind, prefix, rule_config in (("additive plan", "check_", "auto"), ("greedy plan", "check_greedy_", "greedy")):
+        checks = {b: json.loads((out / f"{prefix}{b}.json").read_text()) for b in BASES if (out / f"{prefix}{b}.json").exists()}
+        if checks:
+            print(f"######## {kind}")
+            report_checks(checks, rule_config)
+
+def report_checks(checks, rule_config):
     deltas = {}
     for base, c in checks.items():
         r = c["configs"]
@@ -280,17 +372,17 @@ def report(args):
         names = list(r)
         print(f"additivity: rank correlation predicted / measured latent MSE {spearman([r[n]['predicted_mse'] for n in names], [r[n]['calib_mse'] for n in names]):.2f}")
         ref = r["mix_hr"]["lpips_fp"]
-        ok = [f for f in FRACTIONS if r[budget_name(f)]["lpips_fp"] <= ref + TOL]
+        ok = [f for f in FRACTIONS if r[f"{rule_config}_{round(f * 100)}"]["lpips_fp"] <= ref + TOL]
         print(f"memory: smallest budget within {TOL} of mix_hr: {f'{min(ok):.0%} of B0' if ok else 'none'}")
-        deltas[base] = r["auto_100"]["lpips_fp"] - ref
-        print(f"d = auto_100 - mix_hr = {deltas[base]:+.4f}")
+        deltas[base] = r[f"{rule_config}_100"]["lpips_fp"] - ref
+        print(f"d = {rule_config}_100 - mix_hr = {deltas[base]:+.4f}")
     if len(deltas) < 2:
         print("rule: needs both bases")
         return
     d = list(deltas.values())
     if min(d) <= -GAIN and max(d) <= TOL:
         best = min(deltas, key=deltas.get)
-        print(f"rule: PASSED (train the automatic plan at B0 on {best})")
+        print(f"rule: PASSED (train the {rule_config} plan at B0 on {best})")
     elif max(abs(x) for x in d) < GAIN:
         print("rule: REPRODUCES (the method finds the hand-picked choice; no training)")
     else:
@@ -300,21 +392,23 @@ def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     r = sub.add_parser("run")
-    r.add_argument("--base", choices=BASES, required=True)
-    r.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
-    r.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
-    r.add_argument("--val_count", type=int, default=64)
-    r.add_argument("--calib_count", type=int, default=CALIB_COUNT)
     pl = sub.add_parser("plan")
     pl.add_argument("--base", choices=BASES, required=True)
     pl.add_argument("--fraction", type=float, default=1.0, help="Budget as a fraction of the parameters mix_hr keeps.")
     pl.add_argument("--budget_m", type=float, default=None, help="Budget in millions of kept parameters (overrides --fraction).")
     pl.add_argument("--plan", default=None, help="Plan file to write (default: <out>/plan_<base>_auto_<p>.json).")
+    gr = sub.add_parser("greedy")
     rep = sub.add_parser("report")
-    for s in (r, pl, rep):
+    for s in (r, gr):
+        s.add_argument("--base", choices=BASES, required=True)
+        s.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
+        s.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
+        s.add_argument("--val_count", type=int, default=64)
+        s.add_argument("--calib_count", type=int, default=CALIB_COUNT)
+    for s in (r, pl, gr, rep):
         s.add_argument("--out", required=True)
     args = p.parse_args(argv)
-    {"run": run, "plan": plan, "report": report}[args.cmd](args)
+    {"run": run, "plan": plan, "greedy": greedy, "report": report}[args.cmd](args)
 
 if __name__ == "__main__":
     main()

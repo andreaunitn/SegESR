@@ -84,3 +84,34 @@ def test_train_args_and_resume_of_old_configs(tmp_path):
 def test_spearman():
     assert ap.spearman([1, 2, 3], [10, 20, 30]) == pytest.approx(1.0)
     assert ap.spearman([1, 2, 3], [3, 2, 1]) == pytest.approx(-1.0)
+
+
+def test_unit_of_names_the_block_of_a_layer():
+    assert ap.unit_of("down_blocks.0.attentions.1.transformer_blocks.0.attn1.to_q") == "down_blocks.0.attentions.1"
+    assert ap.unit_of("up_blocks.2.upsamplers.0.conv") == "up_blocks.2.upsamplers.0"
+    assert ap.unit_of("mid_block.resnets.1.conv2.base_layer") == "mid_block.resnets.1"
+
+
+def test_plan_groups_is_exact_where_rounding_failed():
+    # the four groups fill the budget to the parameter: rounded to 50 000 they missed it in the first test
+    groups = {"a": (10_800_001, 4.0), "b": (37_400_001, 3.0), "c": (19_300_001, 3.0), "d": (72_299_997, 2.0),
+              "e": (62_300_000, 0.1)}
+    p = {"groups": {g: {"params": s, "mse": v} for g, (s, v) in groups.items()}}
+    assert sorted(ap.plan_groups(p, 139_800_000)) == ["a", "b", "c", "d"]
+
+
+def test_greedy_sees_interactions_that_the_sum_misses():
+    # a and b only help together (each alone does nothing); c helps alone a little
+    sizes = {"a": 1, "b": 1, "c": 2}
+    def measure(kept):
+        k = set(kept)
+        return 10.0 - (6.0 if {"a", "b"} <= k else 0.0) - (0.8 if "c" in k else 0.0) - (0.5 if k & {"a", "b"} else 0.0)
+    path = ap.greedy_path(list(sizes), sizes, measure, budget=2, log=lambda m: None)
+    assert [p["unit"] for p in path] == [None, "a", "b"]
+    assert path[-1]["mse"] == pytest.approx(3.5) and path[-1]["kept_params"] == 2
+    assert ap.path_prefix(path, 1) == ["a"] and ap.path_prefix(path, 0) == []
+
+
+def test_greedy_stops_when_nothing_lowers_the_error():
+    path = ap.greedy_path(["a", "b"], {"a": 1, "b": 1}, lambda kept: 1.0, budget=10, log=lambda m: None)
+    assert path == [{"unit": None, "kept_params": 0, "mse": 1.0}]

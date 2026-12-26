@@ -5,12 +5,13 @@
 #SBATCH --gpus=1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
-#SBATCH --time=03:00:00
+#SBATCH --time=05:00:00
 #SBATCH --output=slurm_logs/%x_%j.log
 #
 # Cheap test of the automatic mixed precision, without training (roadmap: binary-auto; binary/auto_precision.py):
 # probe of every layer at 1 bit, plans under budgets relative to mix_hr, and their step-0 quality on the validation
-# images, for FreqOrtho-SR and OSEDiff; then the report with the rules.
+# images, for FreqOrtho-SR and OSEDiff; then the greedy plan measured in context (second test, reuses the probe) and
+# the report with the rules of both.
 # Settings: OUT, results folder (default preset/train_output/binary_auto).
 #
 # Usage (from the repository root):
@@ -26,5 +27,6 @@ echo "Automatic precision, code $(git rev-parse --short HEAD), node $(hostname),
 mkdir -p "$OUT"
 for base in freqortho osediff; do
     [ -f "$OUT/check_$base.json" ] || in_onestep python binary/auto_precision.py run --base "$base" --out "$OUT"
+    [ -f "$OUT/check_greedy_$base.json" ] || in_onestep python binary/auto_precision.py greedy --base "$base" --out "$OUT"
 done
 in_onestep python binary/auto_precision.py report --out "$OUT" | tee "$OUT/report.txt"
