@@ -32,6 +32,9 @@ Result (26 Dec, job 1077447, AMD EPYC 7301, AVX2 without VNNI): PASSED. On the 1
 is 2.38x faster than PyTorch INT8 at 16 threads (0.197 against 0.468 s) and 2.89x at 1 thread; the unpacked W1A8 is as
 fast as INT8. Whole pipeline only 1.02-1.03x against INT8 everywhere: the VAE is 75% of the time at 1 thread, and on
 this CPU PyTorch INT8 is hardly faster than fp32 (the kept high-resolution layers: 10.4 against 10.6 s at 1 thread).
+Measured end to end (job 1077509, same CPU): UNet ours 4.34 s against INT8 everywhere 4.67 and fp32 5.18 at 16
+threads (1.08x INT8, 1.19x fp32), 26.2 against 32.8 and 30.6 s at 1 thread (1.25x INT8, 1.17x fp32); pipeline
+1.01x INT8 at 16 threads, 1.05x at 1 thread (VAE fp32 ~70% of the time). W1A8 check: max relative error 4.7e-5.
 
 Usage (from the repository root, one-step environment; on the cluster: cluster/binary/cpu_speed.sh):
   python binary/cpu_speed.py pipeline --threads 16 --out preset/train_output/binary_speed
