@@ -14,6 +14,7 @@ in `cluster/`.
 | 3. train the low-bit checkpoint | `train.py --lowbit <checkpoint>` | `cluster/binary/make_lowbit.sh` (`TRAIN=`) or `cluster/onestep_train.sh` | `preset/train_output/binary/<run>_<config>/` |
 | 4. benchmarks (RealSR, DRealSR, DIV2K, RealLR200) | `test.py --checkpoint ...` | `cluster/onestep_baselines.sh` (`MODELS=`) | `metrics/<dataset>/results_<model>.json`, table: `data_tools/results_table.py` |
 | size and operations | `data_tools/efficiency.py` | called by `make_lowbit.sh` | `metrics/Efficienza/results_<model>.json` |
+| real speed on CPU: fp32 pipeline, layers in fp32 / INT8 / our W1A8 kernels (`binary/cpu_kernels.cpp`) | `binary/cpu_speed.py` | `cluster/binary/cpu_speed.sh` | `preset/train_output/binary_speed/report.txt` |
 
 ## Modules
 

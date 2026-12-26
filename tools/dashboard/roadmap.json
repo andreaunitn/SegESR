@@ -7849,7 +7849,9 @@
        "Se il test passa: kernel per CPU e VAE leggera (distillata o potata). La VAE è la parte che conta di più e può costare qualità. Per la sola memoria si può provare prima la VAE a 8 bit.",
        "GPU, in alternativa: kernel Triton che legge i segni impacchettati durante la moltiplicazione, o calcoli interi con le attivazioni a 8 bit. Vale lo stesso limite della VAE.",
        "Rischi: giorni di lavoro e accelerazione incerta. Il confronto con QArtSR (binary-compare) viene prima.",
-       "Riferimento (22 dic): TRecQ-DM (arXiv 2612.23758) riporta per modelli di diffusione per SR a W4A4 accelerazioni INT4 reali del denoiser di 2,9-4,5 volte e compressione di 6,2-6,5 volte."
+       "Riferimento (22 dic): TRecQ-DM (arXiv 2612.23758) riporta per modelli di diffusione per SR a W4A4 accelerazioni INT4 reali del denoiser di 2,9-4,5 volte e compressione di 6,2-6,5 volte.",
+       "Test economico, codice pronto (26 dic): binary/cpu_speed.py e binary/cpu_kernels.cpp, sul cluster (nodo CPU). (a) Tempi reali fp32 di FreqOrtho su CPU per un'immagine 512×512, per stadio (feature di frequenza, encoder VAE, UNet, decoder VAE), e tempo di ogni Conv2d e Linear nel contesto. (b) Ogni layer diverso da solo: fp32 e INT8 di PyTorch (fbgemm, il riferimento ottimizzato); sui layer a 1 bit di mix_hr anche i nostri kernel AVX2: INT8 con la stessa organizzazione (riferimento a pari sforzo), W1A8 con i segni spacchettati, W1A8 a tabelle (16 somme per ogni 4 attivazioni, una lettura sostituisce 4 prodotti, come T-MAC e bitnet.cpp). I tre kernel devono dare gli stessi interi su ogni layer. A 16 thread (un socket) e a 1 thread. Proiezioni: UNet e pipeline con INT8 ovunque e con il nostro W8A8 (layer tenuti in INT8, layer a 1 bit col kernel W1A8 più veloce).",
+       "Regola fissata prima: sui layer a 1 bit, a 16 thread, somma dei tempi INT8 di PyTorch / somma dei tempi W1A8 ≥ 1,5: superato, vale la pena scrivere il kernel completo; altrimenti fallito (l'1 bit fa risparmiare memoria, non tempo). Prova veloce sul login node (4 thread, rumorosa): il nostro INT8 va come quello di PyTorch (47 contro 49 ms su una conv 1280×1280 3×3 a 16×16), il W1A8 a tabelle circa 2,8 volte più veloce dell'INT8 (17 ms). Probabilità di superare: circa 60% (prima della prova veloce: 25%). Resta il limite della VAE, che sul login node pesa circa 2/3 del tempo fp32."
       ],
       "params": [
        [
@@ -7868,7 +7870,8 @@
         "soglia_contro_int8",
         "1.5"
        ]
-      ]
+      ],
+      "updated": "2026-12-26"
      },
      {
       "id": "binary-prog",
