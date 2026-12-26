@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-14",
+ "updated": "2026-12-26",
  "root": {
   "id": "segesr",
   "title": "SegESR verso ICCV 2027",
@@ -3785,6 +3785,10 @@
         ]
        ],
        "labels": []
+      },
+      "model": {
+       "parent": "model",
+       "role": "Dove sta il danno: i blocchi ad alta risoluzione (16% dei pesi) fanno quasi tutto il crollo a 1 bit"
       }
      },
      {
@@ -5167,6 +5171,12 @@
         ]
        ],
        "labels": []
+      },
+      "model": {
+       "parent": "model",
+       "role": "Pesi della UNet a 1 bit (α·sign(W)), segni allenati per distillazione da FreqOrtho",
+       "partial": true,
+       "why": "da sola perde la texture (RealSR MUSIQ 56,6 contro 69,0, FID 180 contro 111)"
       }
      },
      {
@@ -5669,6 +5679,12 @@
         ]
        ],
        "labels": []
+      },
+      "model": {
+       "parent": "binary-w1",
+       "role": "+ LPIPS su ritagli 32×32 nella distillazione",
+       "partial": true,
+       "why": "migliora tutte le metriche percettive ma resta lontana da FreqOrtho (FID 168)"
       }
      },
      {
@@ -6175,6 +6191,10 @@
         ]
        ],
        "labels": []
+      },
+      "model": {
+       "parent": "binary-w1-lpips",
+       "role": "+ blocchi ad alta risoluzione in fp16 (mix_hr): UNet 404 MB, quasi pari a FreqOrtho"
       }
      },
      {
@@ -6323,6 +6343,10 @@
         ]
        ],
        "labels": []
+      },
+      "model": {
+       "parent": "binary-mix",
+       "role": "+ attivazioni a 8 bit nei layer a 1 bit, con la sola calibrazione"
       }
      },
      {
@@ -6846,6 +6870,10 @@
         "binary_mix_hr_w4a4r_last30k",
         "binary_mix_hr_w4a4r_best26k"
        ]
+      },
+      "model": {
+       "parent": "binary-act",
+       "role": "+ blocchi ad alta risoluzione a 8 bit (W8A8): UNet 264 MB, la versione principale"
       }
      },
      {
@@ -6911,6 +6939,10 @@
         "passionsr_u_w8a8",
         "passionsr_u_w6a6"
        ]
+      },
+      "model": {
+       "parent": "binary-lowbit",
+       "role": "Batte PassionSR W8A8 con una UNet 3,3 volte più piccola (base diversa)"
       }
      },
      {
@@ -7086,6 +7118,12 @@
         "binary_osediff_mix_hr",
         "binary_osediff_mix_hr_w8a8"
        ]
+      },
+      "model": {
+       "parent": "binary-lowbit",
+       "role": "La stessa ricetta su OSEDiff: pari a PassionSR con 3,3 volte meno memoria",
+       "partial": true,
+       "why": "FID peggiore di PassionSR (RealSR 148 contro 143, DRealSR 155 contro 144)"
       }
      },
      {
@@ -7181,6 +7219,10 @@
         ]
        ],
        "labels": []
+      },
+      "model": {
+       "parent": "binary-lowbit",
+       "role": "VAE a 8 bit: encoder gratis, decoder al limite della soglia (VAE da 167 a 84 MB)"
       }
      },
      {
@@ -7520,6 +7562,12 @@
         "binary_mix_hr_w4a4r_last30k",
         "binary_mix_hr_w4a4r_best26k"
        ]
+      },
+      "model": {
+       "parent": "binary-lowbit",
+       "role": "Punto spinto W4A4 (194 MB): rotazione dei canali per le attivazioni a 4 bit",
+       "partial": true,
+       "why": "pari al W4A8 ma sotto il W8A8 in FID, con artefatti visibili"
       }
      },
      {
@@ -8254,5 +8302,56 @@
     }
    }
   ]
+ },
+ "model": {
+  "id": "model",
+  "title": "FreqOrtho-SR a pochi bit",
+  "status": "running",
+  "when": "26 dic",
+  "summary": "Il nostro modello oggi: FreqOrtho-SR (SR one-step su SD 2.1) con la UNet a 1 bit, i blocchi ad alta risoluzione a 8 bit e le attivazioni a 8 bit (W8A8). UNet 264 MB contro 1760 di FreqOrtho, senza perdita di fedeltà (RealSR LPIPS 0,259 contro 0,255) e con FID 127 contro 111. Batte PassionSR W8A8 (UNet circa 870 MB) su quasi tutte le metriche; sulla stessa base OSEDiff lo pareggia con 3,3 volte meno memoria, FID peggiore.",
+  "detail": [
+   "Ricetta: pesi α·sign(W) con STE, distillazione da FreqOrtho FP (MSE sulle latenti + LPIPS su ritagli 32×32), 30 000 passi; poi i blocchi ad alta risoluzione (down0, down1, up2, up3) e le attivazioni a 8 bit senza training (binary/make_lowbit.py).",
+   "Pezzi in ordine: pesi a 1 bit allenati (W1) → LPIPS → precisione mista per risoluzione (mix_hr) → attivazioni a 8 bit → blocchi ad alta risoluzione a 8 bit (W8A8, versione principale). Varianti: VAE a 8 bit, W4A4 con rotazione (punto spinto), la stessa ricetta su OSEDiff.",
+   "Difetto aperto: FID circa +14 rispetto al modello pieno, su FreqOrtho e su OSEDiff. Prossimi: precisione automatica (binary-auto), velocità reale (binary-speed), perdite sulla distribuzione (binary-dmloss, binary-featloss)."
+  ],
+  "params": [
+   [
+    "base",
+    "FreqOrtho-SR (SD 2.1, un passo)"
+   ],
+   [
+    "bit_pesi",
+    "1"
+   ],
+   [
+    "bit_pesi_alta_risoluzione",
+    "8"
+   ],
+   [
+    "bit_attivazioni",
+    "8"
+   ],
+   [
+    "memoria_unet_mb",
+    "264 (FreqOrtho 1760)"
+   ],
+   [
+    "vae",
+    "fp16"
+   ]
+  ],
+  "models": [
+   "binary_mix_hr_w8a8"
+  ],
+  "diagram": "binary-lowbit",
+  "compare": {
+   "label": "Il nostro modello",
+   "models": [
+    "freqortho",
+    "binary_mix_hr_w8a8",
+    "passionsr_u_w8a8",
+    "passionsr_uv_w8a8"
+   ]
+  }
  }
 }

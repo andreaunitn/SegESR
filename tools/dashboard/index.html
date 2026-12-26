@@ -123,9 +123,9 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 }
 /* Roadmap: a left-to-right tree of the directions tried. Children hang from the top of their parent:
    each child has a stub at its title row, siblings share a vertical spine, and the parent joins it from its toggle. */
-#roadmap { --rm-line: #c3cad3; --rm-gap: 30px; --rm-stub: 18px; --rm-a: 20px; --rm-y: calc(var(--rm-a) + 4px);
+.rm-sec { --rm-line: #c3cad3; --rm-gap: 30px; --rm-stub: 18px; --rm-a: 20px; --rm-y: calc(var(--rm-a) + 4px);
   --rm-card: color-mix(in srgb, var(--panel) 95%, var(--text)); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) #roadmap { --rm-line: #3b434d; --rm-card: color-mix(in srgb, var(--panel) 90%, #8fa3c0); } }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .rm-sec { --rm-line: #3b434d; --rm-card: color-mix(in srgb, var(--panel) 90%, #8fa3c0); } }
 .rm-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 22px; margin-bottom: 6px; }
 .rm-head h2 { margin: 0; }
 .rm-tools { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -168,6 +168,11 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 /* inline-block: not struck through in the failed nodes */
 .rm-model { display: inline-block; max-width: 100%; font-weight: 450; font-size: 13px; color: var(--muted); overflow-wrap: anywhere; }
 .rm-when { grid-column: 2; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* Model tree: what each component adds to the model, and the partial results */
+.rm-role { grid-column: 2; font-size: 13.5px; font-weight: 550; line-height: 1.35; color: var(--accent); margin-top: 2px; }
+.rm-partial { display: inline-block; margin-left: 6px; padding: 0 6px; font-size: 12px; font-weight: 500; line-height: 18px;
+  border: 1px solid var(--rm-line); border-radius: 9px; color: var(--muted); vertical-align: 1px; }
+.rm-intro { width: 100%; margin: 0; font-size: 14px; color: var(--muted); max-width: 80ch; }
 .rm-sum { grid-column: 2; font-size: 13.5px; line-height: 1.4; color: var(--muted); margin-top: 2px;
   display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .rm-node.failed .rm-title { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
@@ -279,18 +284,22 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 <header>
   <h1>SegESR Monitor</h1>
   <nav>
-    <a href="#roadmap">Roadmap</a><a href="#jobs">Job</a><a href="#training">Training</a><a href="#testing">Testing</a><a href="#eval">Valutazioni</a>
+    <a href="#model">Modello</a><a href="#roadmap">Roadmap</a><a href="#jobs">Job</a><a href="#training">Training</a><a href="#testing">Testing</a><a href="#eval">Valutazioni</a>
     <a href="#errors">Errori</a><a href="#disk">Spazio</a><a href="#history">Storico</a>
   </nav>
   <span id="updated">in attesa dei dati…</span>
 </header>
 <main>
   <div id="banner"></div>
-  <section id="roadmap" aria-label="Roadmap"><div class="rm-head"><h2>Roadmap</h2><div class="rm-tools">
-      <button type="button" data-rm-all="open">Espandi tutto</button><button type="button" data-rm-all="close">Comprimi tutto</button>
+  <section id="model" class="rm-sec" aria-label="Il nostro modello"><div class="rm-head"><h2>Il nostro modello</h2><div class="rm-tools">
+      <button type="button" data-rm-all="open" data-rm-tree="model">Espandi tutto</button><button type="button" data-rm-all="close" data-rm-tree="model">Comprimi tutto</button></div>
+      <div class="rm-legend"></div><p class="rm-intro">Solo le direzioni che hanno funzionato, anche in parte, nell'ordine in cui compongono il modello: ogni ramo aggiunge un pezzo a quello da cui parte. Le schede sono le stesse della roadmap.</p><span class="rm-updated"></span></div>
+    <div class="rm-scroll"></div><div class="rm-detail" data-rm-panel="model" aria-live="polite"></div></section>
+  <section id="roadmap" class="rm-sec" aria-label="Roadmap"><div class="rm-head"><h2>Roadmap</h2><div class="rm-tools">
+      <button type="button" data-rm-all="open" data-rm-tree="main">Espandi tutto</button><button type="button" data-rm-all="close" data-rm-tree="main">Comprimi tutto</button>
       <button type="button" data-rm-hide aria-pressed="false">Nascondi chiusi</button></div>
       <div class="rm-legend"></div><span class="rm-updated"></span></div>
-    <div class="rm-scroll"></div><div class="rm-detail" aria-live="polite"></div></section>
+    <div class="rm-scroll"></div><div class="rm-detail" data-rm-panel="main" aria-live="polite"></div></section>
   <section id="jobs"><h2>Job attivi e in coda <span class="count"></span></h2><div class="body scroll"></div></section>
   <section id="training"><h2>Training</h2><div class="body"></div></section>
   <section id="testing"><h2>Testing</h2><div class="body"></div></section>
@@ -540,10 +549,10 @@ function defaultModels(models, mtimes) {
 // deltas), in roadmap order, with the models that have results
 let evalPresets = [];
 function presetsOf(models) {
-  const out = [];
-  if (roadmap) rmWalk(roadmap.root, n => {
+  const out = [], add = n => {
     if (n.compare) out.push({ id: n.id, label: n.compare.label, models: n.compare.models.filter(m => models.includes(m)) });
-  });
+  };
+  if (roadmap) { if (roadmap.model) add(roadmap.model); rmWalk(roadmap.root, add); }
   return out.filter(p => p.models.length);
 }
 
@@ -689,16 +698,22 @@ const RM_ORDER = ["failed", "passed", "mixed", "done", "running", "planned"];
 // Order of the segments in a progress bar: closed outcomes first, then what is running; to do is the empty track
 const RM_BAR = ["passed", "done", "mixed", "failed", "running"];
 let roadmap = null, roadmapText = "";
-let rmSelected = store.get("roadmapSelected", null);
+// Two trees share the nodes of roadmap.json: "main" (every direction) and "model" (only what worked, as the model is
+// composed: nodes with "model": {parent, role, partial}, under roadmap.model). Selection and open branches are per tree.
+const RM_TREES = { main: { sel: "roadmapSelected", prefix: "" }, model: { sel: "modelSelected", prefix: "m:" } };
+const rmSel = { main: store.get("roadmapSelected", null), model: store.get("modelSelected", null) };
 const rmOpen = store.get("roadmapOpen", {});
 let rmHideClosed = store.get("roadmapHideClosed", false);
-const rmIndex = {};
+const rmIndex = {}, rmModelIndex = {}, rmByKey = {};
+let rmModelRoot = null;
+const rmKey = (n, tree) => RM_TREES[tree].prefix + n.id;
 
 const rmWalk = (n, f, depth = 0) => { f(n, depth); (n.children || []).forEach(c => rmWalk(c, f, depth + 1)); };
 const rmLive = n => n.status === "running" || n.status === "planned" || (n.children || []).some(rmLive);
 // Branches are open when something in them is still alive, unless the user opened or closed them
-const rmIsOpen = n => n.id in rmOpen ? rmOpen[n.id] : rmLive(n);
-const rmKids = n => (n.children || []).filter(c => !rmHideClosed || rmLive(c));
+// The model tree starts all open: it is short and meant to be read at a glance
+const rmIsOpen = (n, key = n.id) => key in rmOpen ? rmOpen[key] : key.startsWith(RM_TREES.model.prefix) || rmLive(n);
+const rmKids = (n, tree) => (n.children || []).filter(c => tree !== "main" || !rmHideClosed || rmLive(c));
 const RM_ICON = {
   failed: '<svg viewBox="0 0 20 20"><path d="M5.5 5.5l9 9M14.5 5.5l-9 9"/></svg>',
   passed: '<svg viewBox="0 0 20 20"><circle cx="10" cy="10" r="9"/><path d="M6 10.4l2.7 2.7 5.3-5.8"/></svg>',
@@ -711,17 +726,17 @@ const rmDot = s => `<span class="rm-dot ${esc(s)}" aria-hidden="true">${RM_ICON[
 
 // In a branch that is still alive, the closed directions (failed, passed, concluded) fold into one item,
 // so only what is running or still to do stays in view; the item opens them in place
-function rmChildren(n, kids) {
-  const closed = kids.filter(c => !rmLive(c));
-  if (!closed.length || closed.length === kids.length) return kids.map(rmNode).join("");
-  const key = `${n.id}:closed`, shown = rmOpen[key] === true;
+function rmChildren(n, kids, tree) {
+  const closed = kids.filter(c => !rmLive(c)), node = c => rmNode(c, tree);
+  if (!closed.length || closed.length === kids.length) return kids.map(node).join("");
+  const key = `${rmKey(n, tree)}:closed`, shown = rmOpen[key] === true;
   const t = {};
   closed.forEach(c => { t[c.status] = (t[c.status] || 0) + 1; });
   const tally = RM_ORDER.filter(st => t[st]).map(st => `<span class="rm-tally">${rmDot(st)}${t[st]}</span>`).join("");
   const label = `${closed.length} ${closed.length === 1 ? "direzione chiusa" : "direzioni chiuse"}`;
   const fold = `<li class="rm-fold"><button class="rm-fold-btn" data-rm-fold="${esc(key)}" aria-expanded="${shown}"
     aria-label="${shown ? "Nascondi" : "Mostra"} ${label}"><b>${shown ? "−" : "+"}</b>${shown ? "Nascondi " + label : label}${shown ? "" : tally}</button></li>`;
-  return fold + (shown ? kids : kids.filter(rmLive)).map(rmNode).join("");
+  return fold + (shown ? kids : kids.filter(rmLive)).map(node).join("");
 }
 
 // The leaves of a branch, by outcome
@@ -754,22 +769,25 @@ function rmModels(n) {
   return ` <span class="rm-model" title="${esc(names.join(", "))}">(${esc(short)})</span>`;
 }
 
-function rmNode(n) {
-  const kids = rmKids(n);
-  const open = kids.length > 0 && rmIsOpen(n);
+function rmNode(n, tree = "main") {
+  const kids = rmKids(n, tree), key = rmKey(n, tree);
+  rmByKey[key] = n;
+  const open = kids.length > 0 && rmIsOpen(n, key);
   const live = rmLive(n);
-  const toggle = kids.length ? `<button class="rm-toggle" data-rm-toggle="${esc(n.id)}" aria-expanded="${open}"
+  const role = tree === "model" && n.model ? n.model : null;
+  const toggle = kids.length ? `<button class="rm-toggle" data-rm-toggle="${esc(key)}" aria-expanded="${open}"
       aria-label="${open ? "Chiudi" : "Apri"} il ramo ${esc(n.title)}">${open ? "−" : "+" + rmDescendants(n)}</button>` : "";
   const label = RM[n.status] ? RM[n.status][1] : n.status;
   return `<li class="${live ? "live" : ""}">
-    <div class="rm-node ${esc(n.status)}${rmSelected === n.id ? " sel" : ""}">
-      <button class="rm-card" data-rm="${esc(n.id)}" aria-label="${esc(n.title)}: ${esc(label)}">
-        ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}${rmModels(n)}</span>
+    <div class="rm-node ${esc(n.status)}${rmSel[tree] === n.id ? " sel" : ""}">
+      <button class="rm-card" data-rm="${esc(n.id)}" data-rm-tree="${tree}" aria-label="${esc(n.title)}: ${esc(label)}${role && role.partial ? ", parziale" : ""}">
+        ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}${rmModels(n)}${role && role.partial ? `<span class="rm-partial">parziale</span>` : ""}</span>
         ${n.when ? `<span class="rm-when">${esc(n.when)}</span>` : ""}
+        ${role && role.role ? `<span class="rm-role">${esc(role.role)}</span>` : ""}
         <span class="rm-sum">${esc(n.summary || "")}</span>${rmProgress(n)}
       </button>${toggle}
     </div>
-    ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}">${rmChildren(n, kids)}</ul>` : ""}
+    ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}">${rmChildren(n, kids, tree)}</ul>` : ""}
   </li>`;
 }
 
@@ -814,7 +832,7 @@ function dgNode(n) {
   const tr = dgTrain(n), tx = tr !== null && g.w < 130 && !["enc", "dec"].includes(n.k) ? cx - 6 : cx, iy = n.k === "dec" ? g.y + 4 : n.k === "enc" ? g.y + i + 1 : g.y + 5;
   const icon = tr === null ? "" : `<image href="${DG_IMG[tr ? "fire" : "snow"]}" x="${g.x + g.w - 17}" y="${iy}" width="12" height="13"/>`;
   const zoom = n.zoom ? `<g class="zi"><circle cx="${g.x + 12}" cy="${g.y + g.h - 12}" r="4.2"/><path d="M${g.x + 15},${g.y + g.h - 9} l3.6,3.6"/></g>` : "";
-  const open = n.zoom && dgZoom && dgZoom.id === n.id && dgZoom.node === rmSelected;
+  const open = n.zoom && dgZoom && dgZoom.id === n.id && dgZoom.node === dgCurrent;
   const attrs = n.zoom ? ` zoomable${open ? " open" : ""}" data-dg-zoom="${esc(n.id)}" tabindex="0" role="button" aria-expanded="${!!open}" aria-label="${open ? "Chiudi" : "Mostra"} l'interno di ${esc(n.t.replace("\n", " "))}` : "";
   return `<g class="dg-n ${esc(n.k)}${attrs}">${shape}${icon}${zoom}
     ${lines.map((l, j) => `<text class="t" x="${tx}" y="${y0 + 17 * j}" text-anchor="middle">${esc(l)}</text>`).join("")}
@@ -854,52 +872,82 @@ function rmDiagram(d) {
 }
 
 // A diagram node with "zoom" (a diagram in the same format) opens it below the diagram when clicked
-let dgZoom = null;   // {node: roadmap node id, id: diagram node id}
-function rmDiagramWithZoom(n) {
+let dgZoom = null;     // {node: "<tree>:<roadmap node id>", id: diagram node id}
+let dgCurrent = null;  // the "<tree>:<node id>" whose diagram is being drawn
+function rmDiagramWithZoom(n, tree) {
+  dgCurrent = `${tree}:${n.id}`;
   const main = rmDiagram(n.diagram);
   if (!main) return "";
   const d = typeof n.diagram === "string" ? rmIndex[n.diagram] && rmIndex[n.diagram].diagram : n.diagram;
-  const z = dgZoom && dgZoom.node === n.id && d.nodes.find(x => x.id === dgZoom.id && x.zoom);
+  const z = dgZoom && dgZoom.node === dgCurrent && d.nodes.find(x => x.id === dgZoom.id && x.zoom);
   if (!z) return main;
   return `<div class="rm-dgcol">${main}<div class="dg-zoom"><div class="dg-zoom-head"><b>Dentro: ${esc(z.t.replace("\n", " "))}</b>
     <span class="muted">${esc(z.zoom.caption || "")}</span><button data-dg-close>Chiudi</button></div>${rmDiagram(z.zoom)}</div></div>`;
 }
 
-function rmDetail(n) {
+function rmDetail(n, tree = "main") {
   if (!n) return `<p class="muted">Seleziona un nodo per leggerne l'esito.</p>`;
   const label = RM[n.status] ? RM[n.status][1] : n.status;
-  const kids = n.children || [];
-  return `<div class="rm-text"><h3>${rmDot(n.status)}${esc(n.title)} <span class="rm-status ${esc(n.status)}">${esc(label)}</span></h3>
+  const kids = n.children || [], role = n.model || null;
+  return `<div class="rm-text"><h3>${rmDot(n.status)}${esc(n.title)} <span class="rm-status ${esc(n.status)}">${esc(label)}</span>${role && role.partial ? `<span class="rm-partial">parziale</span>` : ""}</h3>
     <div class="meta">${[n.when, kids.length ? `${kids.length} ${kids.length === 1 ? "ramo" : "rami"}` : ""].filter(Boolean).map(esc).join(", ")}</div>
+    ${role && role.role ? `<p><b>Nel modello:</b> ${esc(role.role)}${role.partial && role.why ? `. Parziale: ${esc(role.why)}` : ""}</p>` : ""}
     <p>${esc(n.summary || "")}</p>
     ${(n.detail || []).length ? `<ul>${n.detail.map(d => `<li>${esc(d)}</li>`).join("")}</ul>` : ""}
     ${(n.models || []).length ? `<p>Nella tabella dei risultati: ${n.models.map(m => `<code>${esc(m)}</code>`).join(", ")}</p>` : ""}
     ${(n.params || []).length ? `<h4>Iperparametri</h4><ul class="rm-params">${n.params.map(([k, v]) => `<li><span>${esc(k)}:</span> ${esc(v)}</li>`).join("")}</ul>` : ""}
-    ${n.ref ? `<p class="muted">Riferimento: <code>${esc(n.ref)}</code></p>` : ""}</div>${rmDiagramWithZoom(n)}`;
+    ${n.ref ? `<p class="muted">Riferimento: <code>${esc(n.ref)}</code></p>` : ""}</div>${rmDiagramWithZoom(n, tree)}`;
 }
 
-function renderRoadmap() {
-  const sec = document.getElementById("roadmap");
-  if (!roadmap) return;
-  Object.keys(rmIndex).forEach(k => delete rmIndex[k]);
+// The model tree: copies of the nodes with "model" (children: the nodes whose model.parent is theirs; a missing parent
+// means roadmap.model, the root), in roadmap order
+function rmBuildModel() {
+  Object.keys(rmModelIndex).forEach(k => delete rmModelIndex[k]);
+  const m = roadmap.model;
+  if (!m) return null;
+  const root = { ...m, children: [] }, picked = [];
+  rmModelIndex[root.id] = root;
+  rmWalk(roadmap.root, n => { if (n.model && n.id !== root.id) { rmModelIndex[n.id] = { ...n, children: [] }; picked.push(n); } });
+  picked.forEach(n => {
+    let p = rmModelIndex[n.model.parent];
+    for (let q = p; q && q !== root; q = q.model && rmModelIndex[q.model.parent]) if (q.id === n.id) { p = null; break; }   // no cycles
+    (p || root).children.push(rmModelIndex[n.id]);
+  });
+  return root;
+}
+
+function renderTree(sec, root, tree, index) {
   const counts = {};
-  rmWalk(roadmap.root, n => { rmIndex[n.id] = n; counts[n.status] = (counts[n.status] || 0) + 1; });
-  if (!rmIndex[rmSelected]) rmSelected = null;
+  rmWalk(root, n => { counts[n.status] = (counts[n.status] || 0) + 1; });
+  if (!index[rmSel[tree]]) rmSel[tree] = tree === "model" ? root.id : null;
   setHTML(sec.querySelector(".rm-legend"), RM_ORDER.filter(s => counts[s])
     .map(s => `<span>${rmDot(s)}<b>${counts[s]}</b> ${counts[s] === 1 ? RM[s][1].toLowerCase() : RM[s][2]}</span>`).join(""));
   sec.querySelector(".rm-updated").textContent = roadmap.updated
     ? `aggiornata il ${new Date(roadmap.updated).toLocaleDateString("it-IT", { day: "numeric", month: "long" })}` : "";
-  sec.querySelector("[data-rm-hide]").setAttribute("aria-pressed", String(rmHideClosed));
-  const treeChanged = setHTML(sec.querySelector(".rm-scroll"), `<ul class="rm-tree">${rmNode(roadmap.root)}</ul>`);
+  sec.querySelector("[data-rm-hide]")?.setAttribute("aria-pressed", String(rmHideClosed));
+  const treeChanged = setHTML(sec.querySelector(".rm-scroll"), `<ul class="rm-tree">${rmNode(root, tree)}</ul>`);
   const det = sec.querySelector(".rm-detail");
-  setHTML(det, rmDetail(rmIndex[rmSelected]));
+  setHTML(det, rmDetail(index[rmSel[tree]], tree));
   det.classList.toggle("has-dg", !!det.querySelector(".rm-diagram"));
-  if (treeChanged) rmSpines();
+  return treeChanged;
+}
+
+function renderRoadmap() {
+  if (!roadmap) return;
+  Object.keys(rmIndex).forEach(k => delete rmIndex[k]);
+  rmWalk(roadmap.root, n => { rmIndex[n.id] = n; });
+  rmModelRoot = rmBuildModel();
+  if (rmModelRoot && !rmIndex[rmModelRoot.id]) rmIndex[rmModelRoot.id] = rmModelRoot;   // its diagram can be reused by id
+  const model = document.getElementById("model");
+  model.hidden = !rmModelRoot;
+  let changed = renderTree(document.getElementById("roadmap"), roadmap.root, "main", rmIndex);
+  if (rmModelRoot) changed = renderTree(model, rmModelRoot, "model", rmModelIndex) || changed;
+  if (changed) rmSpines();
 }
 
 // The live spine runs from the parent down to its last live child
 function rmSpines() {
-  document.querySelectorAll("#roadmap ul.live").forEach(ul => {
+  document.querySelectorAll(".rm-sec ul.live").forEach(ul => {
     const tops = [...ul.children].filter(li => li.classList.contains("live")).map(li => li.offsetTop);
     ul.style.setProperty("--lh", `${Math.max(0, ...tops)}px`);
   });
@@ -911,7 +959,7 @@ async function loadRoadmap() {
     const text = await (await fetch("/roadmap.json", { cache: "no-store" })).text();
     if (text === roadmapText) return;
     roadmap = JSON.parse(text); roadmapText = text;
-    if (!rmSelected) { rmWalk(roadmap.root, n => { if (!rmSelected && n.status === "running" && !(n.children || []).length) rmSelected = n.id; }); }
+    if (!rmSel.main) { rmWalk(roadmap.root, n => { if (!rmSel.main && n.status === "running" && !(n.children || []).length) rmSel.main = n.id; }); }
     renderRoadmap();
     if (data && data.status) renderEval(data.status.evaluations);   // the presets come from the roadmap
   } catch (e) {
@@ -925,8 +973,9 @@ document.addEventListener("click", e => {
   const all = e.target.closest("[data-rm-all]");
   if (all && roadmap) {
     // Collapse all keeps the first level in view
-    const open = all.dataset.rmAll === "open";
-    rmWalk(roadmap.root, n => { if ((n.children || []).length) { rmOpen[n.id] = open || n === roadmap.root; rmOpen[`${n.id}:closed`] = open; } });
+    const open = all.dataset.rmAll === "open", tree = all.dataset.rmTree || "main";
+    const root = tree === "model" ? rmModelRoot : roadmap.root;
+    if (root) rmWalk(root, n => { if ((n.children || []).length) { const key = rmKey(n, tree); rmOpen[key] = open || n === root; rmOpen[`${key}:closed`] = open; } });
     store.set("roadmapOpen", rmOpen);
     renderRoadmap();
   } else if (e.target.closest("[data-rm-fold]")) {
@@ -938,23 +987,26 @@ document.addEventListener("click", e => {
     rmHideClosed = !rmHideClosed; store.set("roadmapHideClosed", rmHideClosed);
     renderRoadmap();
   } else if (toggle) {
-    const n = rmIndex[toggle.dataset.rmToggle];
-    rmOpen[n.id] = !rmIsOpen(n); store.set("roadmapOpen", rmOpen);
+    const key = toggle.dataset.rmToggle, n = rmByKey[key];
+    if (!n) return;
+    rmOpen[key] = !rmIsOpen(n, key); store.set("roadmapOpen", rmOpen);
     renderRoadmap();
-    document.querySelector(`[data-rm-toggle="${CSS.escape(n.id)}"]`)?.focus();
+    document.querySelector(`[data-rm-toggle="${CSS.escape(key)}"]`)?.focus();
   } else if (e.target.closest("[data-dg-zoom]")) {
     const id = e.target.closest("[data-dg-zoom]").dataset.dgZoom;
-    dgZoom = dgZoom && dgZoom.node === rmSelected && dgZoom.id === id ? null : { node: rmSelected, id };
+    const tree = e.target.closest("[data-rm-panel]")?.dataset.rmPanel || "main", node = `${tree}:${rmSel[tree]}`;
+    dgZoom = dgZoom && dgZoom.node === node && dgZoom.id === id ? null : { node, id };
     renderRoadmap();
-    document.querySelector(`[data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
+    document.querySelector(`[data-rm-panel="${tree}"] [data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
   } else if (e.target.closest("[data-dg-close]")) {
-    const id = dgZoom && dgZoom.id;
+    const id = dgZoom && dgZoom.id, tree = dgZoom && dgZoom.node.split(":")[0];
     dgZoom = null; renderRoadmap();
-    if (id) document.querySelector(`[data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
+    if (id) document.querySelector(`[data-rm-panel="${tree}"] [data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
   } else if (card) {
-    rmSelected = card.dataset.rm; store.set("roadmapSelected", rmSelected); dgZoom = null;
+    const tree = card.dataset.rmTree || "main";
+    rmSel[tree] = card.dataset.rm; store.set(RM_TREES[tree].sel, rmSel[tree]); dgZoom = null;
     renderRoadmap();
-    document.querySelector(`[data-rm="${CSS.escape(rmSelected)}"]`)?.focus();
+    document.querySelector(`[data-rm="${CSS.escape(rmSel[tree])}"][data-rm-tree="${tree}"]`)?.focus();
   }
 });
 document.addEventListener("keydown", e => {
