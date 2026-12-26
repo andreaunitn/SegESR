@@ -154,6 +154,8 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 /* The live part of a spine, from the parent down to the last live child (its length is set by rmSpines) */
 .rm-tree ul.live::after { content: ""; position: absolute; left: calc(var(--rm-gap) - 0.25px); top: var(--rm-y); height: var(--lh, 0);
   border-left: 2px solid var(--accent); }
+/* Model tree: the chain of the model in use, read from the left, is drawn with a thick line */
+.rm-tree ul > li.chain::after, .rm-tree ul.chain::before { border-top: 4px solid var(--accent); margin-top: -1.25px; }
 .rm-node { position: relative; flex: none; }
 /* A box per node: the left edge carries the status color */
 .rm-card { display: grid; grid-template-columns: 20px 1fr; column-gap: 9px; align-items: start; width: 268px; text-align: left;
@@ -170,10 +172,6 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .rm-when { grid-column: 2; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
 /* Model tree: what each component adds to the model, and the partial results */
 .rm-role { grid-column: 2; font-size: 13.5px; font-weight: 550; line-height: 1.35; color: var(--accent); margin-top: 2px; }
-/* The chain of the model in use is highlighted; the side branches say what they are (analysis, variant, comparison) */
-.rm-node.chain > .rm-card { border-color: var(--accent); border-left-color: var(--st, var(--accent));
-  background: color-mix(in srgb, var(--accent) 7%, var(--rm-card)); }
-.rm-partial.inuse { color: var(--accent); border-color: var(--accent); font-weight: 600; }
 .rm-partial { display: inline-block; margin-left: 6px; padding: 0 6px; font-size: 12px; font-weight: 500; line-height: 18px;
   border: 1px solid var(--rm-line); border-radius: 9px; color: var(--muted); vertical-align: 1px; }
 .rm-intro { width: 100%; margin: 0; font-size: 14px; color: var(--muted); max-width: 80ch; }
@@ -297,7 +295,7 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
   <div id="banner"></div>
   <section id="model" class="rm-sec" aria-label="Il nostro modello"><div class="rm-head"><h2>Il nostro modello</h2><div class="rm-tools">
       <button type="button" data-rm-all="open" data-rm-tree="model">Espandi tutto</button><button type="button" data-rm-all="close" data-rm-tree="model">Comprimi tutto</button></div>
-      <div class="rm-legend"></div><p class="rm-intro">Solo le direzioni che hanno funzionato, anche in parte. La linea evidenziata, da sinistra a destra, è il modello in uso: si parte da FreqOrtho-SR pieno e ogni passo aggiunge un pezzo. I rami laterali sono analisi, varianti e confronti, non parte del modello in uso. Le schede sono le stesse della roadmap.</p><span class="rm-updated"></span></div>
+      <div class="rm-legend"></div><p class="rm-intro">Solo le direzioni che hanno funzionato, anche in parte. La linea spessa, da sinistra a destra, è il modello in uso: si parte da FreqOrtho-SR pieno e ogni passo aggiunge un pezzo. I rami con la linea sottile non fanno parte del modello in uso. Le schede sono le stesse della roadmap.</p><span class="rm-updated"></span></div>
     <div class="rm-scroll"></div><div class="rm-detail" data-rm-panel="model" aria-live="polite"></div></section>
   <section id="roadmap" class="rm-sec" aria-label="Roadmap"><div class="rm-head"><h2>Roadmap</h2><div class="rm-tools">
       <button type="button" data-rm-all="open" data-rm-tree="main">Espandi tutto</button><button type="button" data-rm-all="close" data-rm-tree="main">Comprimi tutto</button>
@@ -773,13 +771,10 @@ function rmModels(n) {
   return ` <span class="rm-model" title="${esc(names.join(", "))}">(${esc(short)})</span>`;
 }
 
-// Tags of a node in the model tree: its kind off the chain, "modello in uso", partial results
-const RM_KIND = { analysis: "analisi", variant: "variante", compare: "confronto" };
-function rmTags(role) {
-  if (!role) return [];
-  return [role.current && ["inuse", "modello in uso"], RM_KIND[role.kind] && ["", RM_KIND[role.kind]], role.partial && ["", "parziale"]].filter(Boolean);
-}
+// Model tree: partial results get a tag; the chain of the model in use (model.kind "chain") a thick line
+const rmTags = role => role && role.partial ? [["", "parziale"]] : [];
 const rmTagHTML = role => rmTags(role).map(([c, t]) => `<span class="rm-partial${c ? " " + c : ""}">${t}</span>`).join("");
+const rmChain = (n, tree) => tree === "model" && !!n.model && n.model.kind === "chain";
 
 function rmNode(n, tree = "main") {
   const kids = rmKids(n, tree), key = rmKey(n, tree);
@@ -790,8 +785,8 @@ function rmNode(n, tree = "main") {
   const toggle = kids.length ? `<button class="rm-toggle" data-rm-toggle="${esc(key)}" aria-expanded="${open}"
       aria-label="${open ? "Chiudi" : "Apri"} il ramo ${esc(n.title)}">${open ? "−" : "+" + rmDescendants(n)}</button>` : "";
   const label = RM[n.status] ? RM[n.status][1] : n.status;
-  return `<li class="${live ? "live" : ""}">
-    <div class="rm-node ${esc(n.status)}${rmSel[tree] === n.id ? " sel" : ""}${tree === "model" && (n === rmModelRoot || (role && role.kind === "chain")) ? " chain" : ""}">
+  return `<li class="${live ? "live" : ""}${rmChain(n, tree) ? " chain" : ""}">
+    <div class="rm-node ${esc(n.status)}${rmSel[tree] === n.id ? " sel" : ""}">
       <button class="rm-card" data-rm="${esc(n.id)}" data-rm-tree="${tree}" aria-label="${esc(n.title)}: ${esc(label)}${rmTags(role).map(t => ", " + t[1]).join("")}">
         ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}${rmModels(n)}${rmTagHTML(role)}</span>
         ${n.when ? `<span class="rm-when">${esc(n.when)}</span>` : ""}
@@ -799,7 +794,7 @@ function rmNode(n, tree = "main") {
         <span class="rm-sum">${esc(n.summary || "")}</span>${rmProgress(n)}
       </button>${toggle}
     </div>
-    ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}">${rmChildren(n, kids, tree)}</ul>` : ""}
+    ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}${kids.some(c => rmChain(c, tree)) ? " chain" : ""}">${rmChildren(n, kids, tree)}</ul>` : ""}
   </li>`;
 }
 
