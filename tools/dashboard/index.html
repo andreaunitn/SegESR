@@ -791,7 +791,7 @@ function rmNode(n, tree = "main") {
         ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}${rmModels(n)}${rmTagHTML(role)}</span>
         ${n.when ? `<span class="rm-when">${esc(n.when)}</span>` : ""}
         ${role && role.role ? `<span class="rm-role">${esc(role.role)}</span>` : ""}
-        <span class="rm-sum">${esc(n.summary || "")}</span>${rmProgress(n)}
+        ${tree === "model" ? "" : `<span class="rm-sum">${esc(n.summary || "")}</span>`}${rmProgress(n)}
       </button>${toggle}
     </div>
     ${open ? `<ul class="${kids.some(rmLive) ? "live" : ""}${kids.some(c => rmChain(c, tree)) ? " chain" : ""}">${rmChildren(n, kids, tree)}</ul>` : ""}
