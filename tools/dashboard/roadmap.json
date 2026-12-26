@@ -7839,8 +7839,8 @@
      {
       "id": "binary-speed",
       "title": "Velocità reale su CPU (e GPU)",
-      "status": "planned",
-      "summary": "Da fare (deciso il 20 dic): misurare tempo e memoria reali del modello compresso, prima su CPU (idea dell'utente, 20 dic: SR con Stable Diffusion senza GPU). Finora la quantizzazione è simulata. Attenzione: l'81% delle operazioni è nella VAE, quindi per accelerare davvero serve anche una VAE leggera.",
+      "status": "passed",
+      "summary": "Superato (26 dic), con un limite. Sui layer a 1 bit il nostro kernel CPU W1A8 a tabelle è 2,4 volte più veloce dell'INT8 di PyTorch a 16 thread (2,9 volte a 1 thread), su un'immagine 512×512. Ma la pipeline intera guadagna solo il 2-3% sull'INT8 ovunque: la VAE è circa il 75% del tempo, e su questa CPU (senza istruzioni VNNI) l'INT8 di PyTorch è appena più veloce dell'fp32. Per un guadagno visibile servono una VAE leggera e un kernel a tabelle anche per i layer tenuti a 8 bit.",
       "detail": [
        "Conteggio delle operazioni per un'immagine 512×512 (20 dic): VAE 1816 GMAC (encoder 558, decoder 1257), 81%; UNet 413 GMAC, 19%: blocchi ad alta risoluzione 209, layer a 1 bit 130, prodotti dell'attenzione 63, LoRA 11. Anche con la UNet a costo zero il totale scende solo di circa 1,2 volte. Sono operazioni, non tempi misurati.",
        "Memoria del modello intero: la VAE in fp16 aggiunge circa 167 MB, quindi si passa da circa 1930 a 370 MB (5 volte meno) con la UNet da 202 MB.",
@@ -7851,27 +7851,44 @@
        "Rischi: giorni di lavoro e accelerazione incerta. Il confronto con QArtSR (binary-compare) viene prima.",
        "Riferimento (22 dic): TRecQ-DM (arXiv 2612.23758) riporta per modelli di diffusione per SR a W4A4 accelerazioni INT4 reali del denoiser di 2,9-4,5 volte e compressione di 6,2-6,5 volte.",
        "Test economico, codice pronto (26 dic): binary/cpu_speed.py e binary/cpu_kernels.cpp, sul cluster (nodo CPU). (a) Tempi reali fp32 di FreqOrtho su CPU per un'immagine 512×512, per stadio (feature di frequenza, encoder VAE, UNet, decoder VAE), e tempo di ogni Conv2d e Linear nel contesto. (b) Ogni layer diverso da solo: fp32 e INT8 di PyTorch (fbgemm, il riferimento ottimizzato); sui layer a 1 bit di mix_hr anche i nostri kernel AVX2: INT8 con la stessa organizzazione (riferimento a pari sforzo), W1A8 con i segni spacchettati, W1A8 a tabelle (16 somme per ogni 4 attivazioni, una lettura sostituisce 4 prodotti, come T-MAC e bitnet.cpp). I tre kernel devono dare gli stessi interi su ogni layer. A 16 thread (un socket) e a 1 thread. Proiezioni: UNet e pipeline con INT8 ovunque e con il nostro W8A8 (layer tenuti in INT8, layer a 1 bit col kernel W1A8 più veloce).",
-       "Regola fissata prima: sui layer a 1 bit, a 16 thread, somma dei tempi INT8 di PyTorch / somma dei tempi W1A8 ≥ 1,5: superato, vale la pena scrivere il kernel completo; altrimenti fallito (l'1 bit fa risparmiare memoria, non tempo). Prova veloce sul login node (4 thread, rumorosa): il nostro INT8 va come quello di PyTorch (47 contro 49 ms su una conv 1280×1280 3×3 a 16×16), il W1A8 a tabelle circa 2,8 volte più veloce dell'INT8 (17 ms). Probabilità di superare: circa 60% (prima della prova veloce: 25%). Resta il limite della VAE, che sul login node pesa circa 2/3 del tempo fp32."
+       "Regola fissata prima: sui layer a 1 bit, a 16 thread, somma dei tempi INT8 di PyTorch / somma dei tempi W1A8 ≥ 1,5: superato, vale la pena scrivere il kernel completo; altrimenti fallito (l'1 bit fa risparmiare memoria, non tempo). Prova veloce sul login node (4 thread, rumorosa): il nostro INT8 va come quello di PyTorch (47 contro 49 ms su una conv 1280×1280 3×3 a 16×16), il W1A8 a tabelle circa 2,8 volte più veloce dell'INT8 (17 ms). Probabilità di superare: circa 60% (prima della prova veloce: 25%). Resta il limite della VAE, che sul login node pesa circa 2/3 del tempo fp32.",
+       "Risultati (job 1077447, 22 minuti, codice ac14d07, nodo intero, AMD EPYC 7301 a 16 core per socket, AVX2 senza VNNI), immagine 512×512, secondi. 16 thread: pipeline fp32 15,8 (UNet 5,5, encoder VAE 3,4, decoder VAE 6,9). Layer a 1 bit: fp32 1,22, INT8 PyTorch 0,468, nostro INT8 0,447, W1A8 spacchettato 0,476, W1A8 a tabelle 0,197 (2,38 volte l'INT8). UNet: fp32 5,48, INT8 ovunque 4,71, nostra W1A8 + INT8 4,44. Pipeline: fp32 15,8, INT8 ovunque 13,3, nostra 13,0 (1,02 volte l'INT8, 1,22 volte l'fp32). 1 thread: pipeline fp32 126,5 (UNet 29,9, VAE 96,6). Layer a 1 bit: fp32 7,66, INT8 6,38, W1A8 a tabelle 2,21 (2,89 volte). Layer tenuti di mix_hr: fp32 10,6, INT8 10,4. Pipeline: INT8 ovunque 123,8, nostra 119,6 (1,03 volte). Regola: SUPERATO (2,38 ≥ 1,5).",
+       "Lettura: (1) il metodo a tabelle funziona davvero sui pesi a 1 bit, e il W1A8 spacchettato no (va come l'INT8: risparmia solo lettura di pesi, non conti); (2) su questa CPU l'INT8 di PyTorch quasi non accelera, quindi i layer tenuti ad alta risoluzione (10,6 s a 1 thread) sono ora il costo maggiore della UNet; (3) la VAE domina. Prossimi passi possibili (da chiedere): VAE leggera (per esempio un decoder piccolo distillato, tipo TAESD), kernel a tabelle per i pesi a 4 o 8 bit dei layer tenuti (piani di bit, come T-MAC), kernel dentro il modello per un tempo misurato end-to-end invece che proiettato."
       ],
       "params": [
        [
-        "bit_pesi",
-        "1"
+        "cpu",
+        "EPYC 7301"
        ],
        [
-        "bit_attivazioni",
-        "8"
+        "thread",
+        "16 e 1"
+       ],
+       [
+        "immagine",
+        "512"
+       ],
+       [
+        "W1A8_su_INT8",
+        "2,38x"
+       ],
+       [
+        "pipeline_su_INT8",
+        "1,02x"
        ],
        [
         "quota_vae_percento",
-        "81"
-       ],
-       [
-        "soglia_contro_int8",
-        "1.5"
+        "75"
        ]
       ],
-      "updated": "2026-12-26"
+      "updated": "2026-12-26",
+      "model": {
+       "parent": "binary-lowbit",
+       "kind": "analysis",
+       "partial": true,
+       "role": "Kernel CPU W1A8 a tabelle per i layer a 1 bit: 2,4 volte più veloci dell'INT8",
+       "why": "la pipeline intera guadagna solo il 2-3%, perché la VAE è il 75% del tempo"
+      }
      },
      {
       "id": "binary-prog",

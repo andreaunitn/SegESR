@@ -23,6 +23,10 @@ Rule, fixed before the results: on the 1-bit layers, at the largest thread count
 of PyTorch / sum of the W1A8 times (faster kernel per layer) >= 1.5: PASSED, a full kernel is worth writing (the VAE
 stays the main cost, see the report); otherwise FAILED: on this CPU the 1-bit weights save memory, not time.
 Also printed: the same ratio at 1 thread and against our INT8 kernel (same engineering effort).
+Result (26 Dec, job 1077447, AMD EPYC 7301, AVX2 without VNNI): PASSED. On the 1-bit layers W1A8 with lookup tables
+is 2.38x faster than PyTorch INT8 at 16 threads (0.197 against 0.468 s) and 2.89x at 1 thread; the unpacked W1A8 is as
+fast as INT8. Whole pipeline only 1.02-1.03x against INT8 everywhere: the VAE is 75% of the time at 1 thread, and on
+this CPU PyTorch INT8 is hardly faster than fp32 (the kept high-resolution layers: 10.4 against 10.6 s at 1 thread).
 
 Usage (from the repository root, one-step environment; on the cluster: cluster/binary/cpu_speed.sh):
   python binary/cpu_speed.py pipeline --threads 16 --out preset/train_output/binary_speed
