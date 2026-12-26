@@ -6981,7 +6981,41 @@
           "BiMaCoSR"
          ]
         ],
-        "updated": "2026-12-26"
+        "updated": "2026-12-26",
+        "children": [
+         {
+          "id": "binary-multistep",
+          "title": "Ablation: un passo contro più passi (ResShift contro SinSR)",
+          "status": "planned",
+          "summary": "Da fare alla fine, dopo SinSR (deciso il 26 dic), solo il test senza training. Ipotesi: l'1 bit funziona bene perché il modello fa un solo passo; con più passi l'errore si accumula e le attivazioni cambiano col timestep. ResShift (15 passi) è il modello da cui SinSR (1 passo) è distillato: stessa architettura e stessa VAE, cambia solo il numero di passi.",
+          "detail": [
+           "Test senza training (circa 1 ora di GPU): gli stessi blocchi a 1 bit su ResShift, errore verso il modello pieno dopo 1, 5, 10 e 15 passi, accanto a SinSR a 1 passo. Training breve (distillazione su tutti i timestep) solo se il test è interessante, da chiedere.",
+           "Utile in entrambi i casi: se l'errore si accumula rafforza il messaggio 'il regime a un passo è quello giusto per l'1 bit'; se non si accumula il metodo è più generale.",
+           "Pesi: la VAE di SinSR (autoencoder_vq_f4) è già sul cluster; i pesi di ResShift sono pubblici, da scaricare.",
+           "Alternativa scartata: SeeSR (50 passi, SD 2.1), più vicina ai nostri modelli ma pesante (ControlNet, 50 passi per valutazione) e coi pesi non più sul cluster.",
+           "Probabilità stimata di un risultato netto (errore a 15 passi molto più alto che a 1): circa 70%. Priorità bassa: ablation da paper completo."
+          ],
+          "params": [
+           [
+            "modello",
+            "ResShift"
+           ],
+           [
+            "passi",
+            "15"
+           ],
+           [
+            "confronto",
+            "SinSR 1 passo"
+           ],
+           [
+            "passi_training",
+            "0"
+           ]
+          ],
+          "updated": "2026-12-26"
+         }
+        ]
        }
       ],
       "updated": "2026-12-26"
