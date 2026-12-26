@@ -76,3 +76,24 @@ def test_summary_projection_adds_up():
     assert s["vae_int8"]["vae_enc"] == pytest.approx(2.0 - 1.5 + 1.0)
     assert s["ratio"] == pytest.approx(2.0) and s["ratio_own"] == pytest.approx(2.5)
     assert s["total_ours"] == pytest.approx(0.1 + 1.9 + 1.5 + 2.0)
+
+@avx2
+@pytest.mark.parametrize("layer, shape", [(torch.nn.Conv2d(64, 96, 3, 1, 1), (1, 64, 9, 7)),
+                                          (torch.nn.Conv2d(64, 64, 3, 2, 1), (1, 64, 8, 8)),
+                                          (torch.nn.Conv2d(96, 64, 1), (1, 96, 5, 5)),
+                                          (torch.nn.Linear(80, 48), (2, 7, 80))])
+def test_w1a8_layer_matches_fp32_on_the_quantized_input(layer, shape):
+    torch.manual_seed(0)
+    x = torch.randn(shape) * 2 + 0.3
+    m = cs.W1A8(layer)
+    m.check = []
+    y = m(x)
+    assert y.shape == layer(x).shape and m.check[0] < 1e-5
+
+def test_int8_layer_is_close_to_fp32():
+    torch.backends.quantized.engine = "x86" if "x86" in torch.backends.quantized.supported_engines else "fbgemm"
+    torch.manual_seed(0)
+    for layer, x in ((torch.nn.Conv2d(32, 48, 3, 1, 1), torch.randn(1, 32, 8, 8)), (torch.nn.Linear(64, 32), torch.randn(3, 5, 64))):
+        ref = layer(x).detach()
+        y = cs.Int8(layer, (ref.min().item(), ref.max().item()))(x)
+        assert y.shape == ref.shape and ((y - ref).norm() / ref.norm()).item() < 0.05

@@ -13,6 +13,11 @@ layers    (b) each distinct layer alone: fp32 (PyTorch), INT8 of PyTorch (fbgemm
           reference); for the 1-bit layers also the kernels of binary/cpu_kernels.cpp: our INT8 with the same tiling,
           W1A8 with unpacked signs (w1u) and W1A8 with lookup tables (w1lut). The three kernels must give the same
           integers on the same signs (checked on every layer). Convolutions: im2col + product, im2col included.
+e2e       (c) the whole model timed with the layers really replaced (no projection): fp32; INT8 everywhere
+          (binarizable layers in PyTorch INT8); ours (1-bit layers with the W1A8 lookup-table kernel, kept layers in
+          PyTorch INT8), VAE in fp32 as in the W8A8 model. Inputs quantized per tensor at each layer (dynamic, timed).
+          Check: W1A8 against the same layer in fp32 on the dequantized input (relative error, must stay below 1e-4:
+          the integer product is exact, the fp32 reference rounds).
 report    times per stage and per role, UNet and pipeline projected for INT8 everywhere and for our W8A8 model (kept
           layers INT8, 1-bit layers with the faster W1A8 kernel), and the rule.
           Projection: the measured fp32 time minus the in-context fp32 time of the replaced layers plus their time
@@ -31,8 +36,9 @@ this CPU PyTorch INT8 is hardly faster than fp32 (the kept high-resolution layer
 Usage (from the repository root, one-step environment; on the cluster: cluster/binary/cpu_speed.sh):
   python binary/cpu_speed.py pipeline --threads 16 --out preset/train_output/binary_speed
   python binary/cpu_speed.py layers --threads 16 --out preset/train_output/binary_speed
+  python binary/cpu_speed.py e2e --threads 16 --out preset/train_output/binary_speed
   python binary/cpu_speed.py report --out preset/train_output/binary_speed
-Outputs in <out>/: pipeline_<threads>.json, layers_<threads>.json.
+Outputs in <out>/: pipeline_<threads>.json, layers_<threads>.json, e2e_<threads>.json.
 """
 
 import argparse
@@ -155,20 +161,22 @@ def spec_of(m, x):
     return {"kind": "linear", "cin": m.in_features, "cout": m.out_features, "m": x.numel() // x.shape[-1],
             "bias": m.bias is not None}
 
-def pipeline(args):
-    import train
+def load_model(sd_path):
+    """FreqOrtho-SR on the CPU in fp32, with the empty prompt encoded."""
 
-    out = Path(args.out)
-    out.mkdir(parents=True, exist_ok=True)
-    torch.set_num_threads(args.threads)
     torch.manual_seed(0)
     with cpu_only():
-        model = build_model("freqortho", DEFAULT_WEIGHTS["freqortho"], args.sd_path)
+        model = build_model("freqortho", DEFAULT_WEIGHTS["freqortho"], sd_path)
     with torch.no_grad():
         prompt = model.encode_prompt([""]).float()
     model.text_encoder = None
     model.unet.eval()
-    lq = torch.rand(1, 3, SIZE, SIZE) * 2 - 1
+    return model, prompt
+
+def runner(model, prompt, lq):
+    """One timed pass of the whole model: frequency features, VAE encoder, UNet, VAE decoder (seconds per stage)."""
+
+    import train
     sf = model.vae.config.scaling_factor
 
     @torch.no_grad()
@@ -184,10 +192,20 @@ def pipeline(args):
         pred = train.unet_pred(model, z, prompt)
         t["unet"] = time.perf_counter() - s
         s = time.perf_counter()
-        model.vae.decode(denoised(model, z, pred) / sf).sample
+        run.image = model.vae.decode(denoised(model, z, pred) / sf).sample
         t["vae_dec"] = time.perf_counter() - s
         clear_gate_records(model.unet)
+        run.pred = pred
         return t
+    return run
+
+def pipeline(args):
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(args.threads)
+    model, prompt = load_model(args.sd_path)
+    lq = torch.rand(1, 3, SIZE, SIZE) * 2 - 1
+    run = runner(model, prompt, lq)
 
     run()   # warm-up
     times = [run() for _ in range(args.reps)]
@@ -316,6 +334,152 @@ def layers(args):
                                                                 "engine": torch.backends.quantized.engine,
                                                                 "layers": results}, indent=1) + "\n")
 
+# ---------------------------------------------------------------- end to end
+
+def act_quant(x, qmax=255):
+    """Scale and zero point of an 8-bit per-tensor quantization of x from its min and max (0 always representable)."""
+
+    lo, hi = torch.aminmax(x)
+    lo, hi = min(lo.item(), 0.0), max(hi.item(), 0.0)
+    scale = max((hi - lo) / qmax, 1e-8)
+    return scale, int(min(max(round(-lo / scale), 0), qmax))
+
+class W1A8(nn.Module):
+    """A 1-bit layer computed with the lookup-table kernel: weights alpha * sign(w) per output channel, inputs
+    quantized to 8 bits per tensor from their min and max (dynamic, measured in the time); output in fp32.
+    check: a list that receives the relative error against the same computation in fp32 (dequantized input)."""
+
+    def __init__(self, m):
+        super().__init__()
+        w = m.weight.detach().float()
+        self.conv = isinstance(m, nn.Conv2d)
+        if self.conv:
+            assert m.groups == 1 and m.dilation == (1, 1) and m.kernel_size[0] == m.kernel_size[1]
+            self.k, self.stride, self.pad = m.kernel_size[0], m.stride[0], m.padding[0]
+            wm = w.permute(0, 2, 3, 1).reshape(w.shape[0], -1)   # the column order of im2col: (ky, kx, c)
+        else:
+            wm = w
+        self.n, self.kdim = wm.shape
+        self.np_, self.kp = roundup(self.n, PAD32), roundup(self.kdim, PAD32)
+        s = torch.ones(self.np_, self.kp, dtype=torch.int8)   # padding: +1 against zero inputs
+        s[:self.n, :self.kdim] = torch.where(wm >= 0, 1, -1).to(torch.int8)
+        self.idx = pack_idx(s)
+        self.rowsum = s[:self.n, :self.kdim].sum(1).float()
+        self.alpha = wm.abs().mean(1)
+        self.bias = None if m.bias is None else m.bias.detach().float()
+        self.weight_ref = (self.alpha[:, None] * torch.where(w.reshape(self.n, -1) >= 0, 1.0, -1.0)).view_as(w)
+        self.check = None
+
+    def forward(self, x):
+        K = kernels()
+        scale, zp = act_quant(x)
+        if self.conv:
+            assert x.shape[0] == 1
+            h, w = x.shape[-2:]
+            q = torch.quantize_per_tensor(x[0].permute(1, 2, 0).contiguous(), scale, zp, torch.quint8).int_repr()
+            if self.k == 1 and self.stride == 1 and self.kdim == self.kp:
+                A, ho, wo = q.view(h * w, -1), h, w
+            else:
+                A = K.im2col_u8(q, self.k, self.stride, self.pad, zp)
+                ho, wo = (h + 2 * self.pad - self.k) // self.stride + 1, (w + 2 * self.pad - self.k) // self.stride + 1
+        else:
+            shape = x.shape
+            A = torch.quantize_per_tensor(x.reshape(-1, shape[-1]).contiguous(), scale, zp, torch.quint8).int_repr()
+            if self.kdim != self.kp:
+                A = torch.nn.functional.pad(A, (0, self.kp - self.kdim))
+        c = K.gemm_w1lut(A, self.idx, self.np_)[:, :self.n]
+        y = (c.float() - zp * self.rowsum) * (scale * self.alpha)
+        if self.bias is not None:
+            y += self.bias
+        y = y.view(1, ho, wo, self.n).permute(0, 3, 1, 2).contiguous() if self.conv else y.view(*shape[:-1], self.n)
+        if self.check is not None:
+            xd = torch.quantize_per_tensor(x, scale, zp, torch.quint8).dequantize()
+            ref = (torch.nn.functional.conv2d(xd, self.weight_ref, self.bias, self.stride, self.pad) if self.conv
+                   else torch.nn.functional.linear(xd, self.weight_ref, self.bias))
+            self.check.append(((y - ref).norm() / ref.norm().clamp_min(1e-12)).item())
+        return y
+
+class Int8(nn.Module):
+    """A layer in INT8 with the PyTorch quantized engine: per-channel weights, inputs quantized per tensor from their
+    min and max on 7 bits (the reduced range PyTorch uses on CPUs without VNNI), output range calibrated once."""
+
+    def __init__(self, m, out_range):
+        super().__init__()
+        import torch.ao.nn.quantized as nnq
+        w = m.weight.detach().float()
+        self.conv = isinstance(m, nn.Conv2d)
+        if self.conv:
+            self.q = nnq.Conv2d(m.in_channels, m.out_channels, m.kernel_size, m.stride, m.padding, bias=m.bias is not None)
+        else:
+            self.q = nnq.Linear(m.in_features, m.out_features, bias_=m.bias is not None)
+        qw = torch.quantize_per_channel(w, w.abs().amax(dim=tuple(range(1, w.dim()))) / 127 + 1e-8,
+                                        torch.zeros(w.shape[0], dtype=torch.long), 0, torch.qint8)
+        self.q.set_weight_bias(qw, None if m.bias is None else m.bias.detach().float())
+        lo, hi = min(out_range[0], 0.0), max(out_range[1], 0.0)
+        self.q.scale = max((hi - lo) / 255, 1e-8)
+        self.q.zero_point = int(min(max(round(-lo / self.q.scale), 0), 255))
+
+    def forward(self, x):
+        scale, zp = act_quant(x, 127)
+        if self.conv:
+            xq = torch.quantize_per_tensor(x.contiguous(memory_format=torch.channels_last), scale, zp, torch.quint8)
+            return self.q(xq).dequantize().contiguous()
+        shape = x.shape
+        y = self.q(torch.quantize_per_tensor(x.reshape(-1, shape[-1]).contiguous(), scale, zp, torch.quint8))
+        return y.dequantize().view(*shape[:-1], -1)
+
+def e2e(args):
+    """(c) The whole model timed with the layers replaced: fp32; INT8 everywhere (binarizable layers in PyTorch INT8);
+    ours (1-bit layers of mix_hr with the W1A8 lookup-table kernel, kept layers in PyTorch INT8). VAE and the other
+    layers in fp32 in all three (the W8A8 model keeps the VAE in full precision). Weights: those of FreqOrtho-SR,
+    binarized where ours computes at 1 bit (the time does not depend on the values)."""
+
+    import train
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    torch.set_num_threads(args.threads)
+    torch.backends.quantized.engine = "x86" if "x86" in torch.backends.quantized.supported_engines else "fbgemm"
+    model, prompt = load_model(args.sd_path)
+    stem = train.stems(args.data_dir)[-1]   # a validation image of train.py, real activation ranges
+    lq = train.PairedSet(args.data_dir, [stem])[0]["lq"][None]
+    run = runner(model, prompt, lq)
+    layers = dict(binarizable(model.unet))
+    ranges, handles = {}, []
+    for name, m in layers.items():
+        def hook(mod, inp, outp, name=name):
+            lo, hi = torch.aminmax(outp)
+            ranges[name] = (lo.item(), hi.item())
+        handles.append(m.register_forward_hook(hook))
+    run()
+    for h in handles:
+        h.remove()
+    keep = {n for n in layers if position_group(n) in MIX_HR_KEEP}
+    int8 = {n: Int8(m, ranges[n]) for n, m in layers.items()}
+    w1 = {n: W1A8(m) for n, m in layers.items() if n not in keep}
+    configs = {"fp32": {n: None for n in layers}, "int8": int8,
+               "ours": {n: int8[n] if n in keep else w1[n] for n in layers}}
+    result = {"threads": args.threads, "size": SIZE, "image": stem, "reps": args.reps, "layers_1bit": len(w1),
+              "layers_int8_kept": len(keep), "configs": {}}
+    for name, modules in configs.items():
+        for n, m in modules.items():   # the forward of the layer, the module stays (the LoRA wrappers read it)
+            if m is None:
+                layers[n].__dict__.pop("forward", None)
+            else:
+                layers[n].forward = m.forward
+        run()   # warm-up
+        times = [run() for _ in range(args.reps)]
+        stages = {k: statistics.median(t[k] for t in times) for k in times[0]}
+        result["configs"][name] = {"stages_s": stages, "all_runs_s": times, "total_s": sum(stages.values()),
+                                   "finite": bool(torch.isfinite(run.image).all())}
+        print(f"{name}: " + ", ".join(f"{k} {v:.3f} s" for k, v in stages.items()), flush=True)
+    errors = []
+    for m in w1.values():
+        m.check = errors
+    run()
+    result["w1_check"] = {"layers": len(errors), "max_rel_err": max(errors), "mean_rel_err": sum(errors) / len(errors)}
+    print(f"W1A8 against fp32 on the same quantized input: max relative error {max(errors):.2e} over {len(errors)} calls")
+    (out / f"e2e_{args.threads}.json").write_text(json.dumps(result, indent=1) + "\n")
+
 # ---------------------------------------------------------------- report
 
 def summarize(pipe, lay):
@@ -372,22 +536,37 @@ def report(args):
         ratio = s["ratio"]
     print(f"rule (at {threads[-1]} threads): INT8 / W1A8 on the 1-bit layers {ratio:.2f}x -> "
           + ("PASSED (a full kernel is worth writing)" if ratio >= 1.5 else "FAILED (the 1-bit weights save memory, not time)"))
+    for f in sorted(out.glob("e2e_*.json"), key=lambda f: int(f.stem.split("_")[1])):
+        e = json.loads(f.read_text())
+        c = e["configs"]
+        print(f"======== measured end to end, {e['threads']} threads ({e['layers_1bit']} 1-bit layers W1A8, "
+              f"{e['layers_int8_kept']} kept layers INT8; W1A8 check: max relative error {e['w1_check']['max_rel_err']:.1e})")
+        print(f"{'config':6s} " + " ".join(f"{k:>9s}" for k in c["fp32"]["stages_s"]) + f" {'total':>9s}")
+        for name, x in c.items():
+            print(f"{name:6s} " + " ".join(f"{v:9.3f}" for v in x["stages_s"].values()) + f" {x['total_s']:9.3f}"
+                  + ("" if x["finite"] else "  (non-finite output)"))
+        u = {k: c[k]["stages_s"]["unet"] for k in c}
+        print(f"UNet: ours {u['fp32'] / u['ours']:.2f}x fp32, {u['int8'] / u['ours']:.2f}x INT8; pipeline: ours "
+              f"{c['fp32']['total_s'] / c['ours']['total_s']:.2f}x fp32, {c['int8']['total_s'] / c['ours']['total_s']:.2f}x INT8")
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
     pi = sub.add_parser("pipeline")
     la = sub.add_parser("layers")
+    ee = sub.add_parser("e2e")
     rep = sub.add_parser("report")
-    for s in (pi, la):
+    for s in (pi, la, ee):
         s.add_argument("--threads", type=int, required=True)
-    pi.add_argument("--reps", type=int, default=3)
-    pi.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
+    for s in (pi, ee):
+        s.add_argument("--reps", type=int, default=3)
+        s.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
+    ee.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
     la.add_argument("--specs", default=None, help="pipeline_<t>.json with the layers (default: the newest in --out).")
-    for s in (pi, la, rep):
+    for s in (pi, la, ee, rep):
         s.add_argument("--out", default="preset/train_output/binary_speed")
     args = p.parse_args(argv)
-    {"pipeline": pipeline, "layers": layers, "report": report}[args.cmd](args)
+    {"pipeline": pipeline, "layers": layers, "e2e": e2e, "report": report}[args.cmd](args)
 
 if __name__ == "__main__":
     main()
