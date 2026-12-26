@@ -85,13 +85,14 @@ def binarizable(unet):
         out.append((name, m))
     return out
 
-def selector(binary=None, keep_fp=()):
-    """A layer is binarized if it is in one of the groups `binary` (None: all) and in none of `keep_fp`."""
+def selector(binary=None, keep_fp=(), keep_layers=()):
+    """A layer is binarized if it is in one of the groups `binary` (None: all), in none of `keep_fp` and not one of the
+    layer names `keep_layers` (a plan of binary/auto_precision.py)."""
 
-    keep_fp = set(keep_fp)
+    keep_fp, keep_layers = set(keep_fp), set(keep_layers)
     def select(name):
         groups = {position_group(name), type_group(name)}
-        return (binary is None or bool(groups & set(binary))) and not groups & keep_fp
+        return (binary is None or bool(groups & set(binary))) and not groups & keep_fp and name not in keep_layers
     return select
 
 def group_sizes(unet):

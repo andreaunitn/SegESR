@@ -7,7 +7,9 @@ not the UNet outputs, so that its weight against the LPIPS is that of FreqOrtho-
 
 The UNet of FreqOrtho-SR is binarized (segesr/binary.py: alpha * sign(W) per output channel, weights only; every Linear
 and Conv2d except conv_in, conv_out and the time embedding, minus the groups of --keep_fp); the LoRAs of FreqOrtho-SR,
-the biases, the VAE and the text encoder stay in full precision. The binarized layers keep full-precision shadow weights,
+the biases, the VAE and the text encoder stay in full precision. --keep_layers <plan> (roadmap: binary-auto) keeps in full
+precision the layers a plan of binary/auto_precision.py names, chosen automatically under a memory budget, in place of
+or besides the groups of --keep_fp. The binarized layers keep full-precision shadow weights,
 initialized from FreqOrtho-SR and trained with the straight-through estimator by distillation from the full-precision
 model (the same network with its original weights): MSE between the UNet outputs (--lambda_mse) and, optionally, LPIPS
 between the decoded images (--lambda_lpips), on the bicubic LR inputs of the LSDIR training set, with the empty prompt
@@ -54,15 +56,15 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision.transforms import functional as TF
 
-from segesr.binary import (BASES, DEFAULT_WEIGHTS, GROUPS, Switch, binarize_layers, build_model, checkpoint_modules,
+from segesr.binary import (BASES, DEFAULT_WEIGHTS, GROUPS, Switch, binarizable, binarize_layers, build_model, checkpoint_modules,
                            clear_gate_records, decoder_blocks, denoised, group_sizes, lora_parameters, pack, selector)
 from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 
 # Arguments that must not change when a run is resumed
-FIXED_ARGS = ["base", "mode", "keep_fp", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
+FIXED_ARGS = ["base", "mode", "keep_fp", "keep_layers", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
               "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit"]
 # settings added after some runs started: a config.json without them had the default
-LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho"}
+LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho", "keep_layers": None}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -73,6 +75,8 @@ def parse_args(argv=None):
     p.add_argument("--keep_fp", nargs="*", default=[], choices=GROUPS,
                    help="Groups of layers kept in full precision (position: down0..down3, mid, up0..up3; type: res, "
                         "attn1, attn2, ff).")
+    p.add_argument("--keep_layers", default=None,
+                   help="Plan file of binary/auto_precision.py: the layers it names stay in full precision.")
     p.add_argument("--lowbit", default=None,
                    help="Low-bit checkpoint of binary/make_lowbit.py to start from; its layers replace --keep_fp.")
     p.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
@@ -102,12 +106,20 @@ def parse_args(argv=None):
     p.add_argument("--num_workers", type=int, default=4)
     p.add_argument("--seed", type=int, default=123)
     args = p.parse_args(argv)
-    if args.lowbit and (args.keep_fp or args.mode != "weights"):
-        p.error("--lowbit goes with --mode weights and without --keep_fp: the layers are those of the checkpoint")
+    if args.lowbit and (args.keep_fp or args.keep_layers or args.mode != "weights"):
+        p.error("--lowbit goes with --mode weights and without --keep_fp / --keep_layers: the layers are those of the checkpoint")
     if args.base != "freqortho" and args.mode != "weights":
         p.error("--mode calib trains the LoRAs of FreqOrtho-SR: --base freqortho only")
     args.init_weights = args.init_weights or DEFAULT_WEIGHTS[args.base]
     return args
+
+def load_plan(path, base):
+    """Layer names of a plan of binary/auto_precision.py, checked against the base and the UNet."""
+
+    plan = json.loads(Path(path).read_text())
+    if plan.get("base", base) != base:
+        raise SystemExit(f"{path} is a plan for {plan['base']}, not for --base {base}")
+    return plan["keep"]
 
 # ---------------------------------------------------------------- data
 
@@ -338,7 +350,11 @@ def main(argv=None):
             load_lowbit(model.vae, vae)
             print(f"VAE of the student: {len(vae['weights'])} layers at 8 bits", flush=True)
     else:
-        params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp), fixed_signs=calib)
+        keep_layers = load_plan(args.keep_layers, args.base) if args.keep_layers else []
+        params, names = binarize_layers(model.unet, selector(keep_fp=args.keep_fp, keep_layers=keep_layers), fixed_signs=calib)
+        unknown = set(keep_layers) - {n for n, _ in binarizable(model.unet)}
+        if unknown:
+            raise SystemExit(f"{args.keep_layers}: {len(unknown)} layers not in the UNet, e.g. {sorted(unknown)[:3]}")
     if args.lambda_lpips > 0:
         # the decoded image needs gradients for LPIPS: without recomputation the 512px decoder does not fit
         checkpoint_modules(decoder_blocks(model.vae))
@@ -360,7 +376,7 @@ def main(argv=None):
     train_set = PairedSet(args.data_dir, all_stems[:-args.val_count], flip=True)
     val_set = PairedSet(args.data_dir, all_stems[-args.val_count:])
     print(f"{len(names)} binary layers, {n_bin / 1e6:.1f}M of {sizes['all'] / 1e6:.1f}M binarizable weights "
-          f"({unet_total / 1e6:.1f}M UNet parameters with the LoRAs); kept in full precision: {args.keep_fp or 'none'}; "
+          f"({unet_total / 1e6:.1f}M UNet parameters with the LoRAs); kept in full precision: {args.keep_fp or 'none'}{f' + {len(keep_layers)} layers of {args.keep_layers}' if args.keep_layers else ''}; "
           f"{len(train_set)} training images, {len(val_set)} validation images", flush=True)
 
     state_path = out / "state.pt"

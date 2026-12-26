@@ -8,7 +8,8 @@ in `cluster/`.
 
 | step | code | cluster | output |
 |---|---|---|---|
-| 1. train the 1-bit UNet (fp16 groups with `--keep_fp`, e.g. mix_hr) | `train.py` | `cluster/onestep_train.sh` | `preset/train_output/binary/<run>/` |
+| 0. choose the layers kept at more bits automatically, under a memory budget (probe, plan, cheap test) | `binary/auto_precision.py` | `cluster/binary/auto_precision.sh` | `preset/train_output/binary_auto/plan_<base>_auto_<p>.json` |
+| 1. train the 1-bit UNet (fp16 groups with `--keep_fp`, e.g. mix_hr, or the layers of a plan with `--keep_layers`) | `train.py` | `cluster/onestep_train.sh` | `preset/train_output/binary/<run>/` |
 | 2. low-bit checkpoint of a run, no training (8/4-bit kept blocks, quantized inputs, rotation, VAE) | `binary/make_lowbit.py` | `cluster/binary/make_lowbit.sh` | `preset/train_output/binary_lowbit/<run>[_rot]/binary_<config>.pt` |
 | 3. train the low-bit checkpoint | `train.py --lowbit <checkpoint>` | `cluster/binary/make_lowbit.sh` (`TRAIN=`) or `cluster/onestep_train.sh` | `preset/train_output/binary/<run>_<config>/` |
 | 4. benchmarks (RealSR, DRealSR, DIV2K, RealLR200) | `test.py --checkpoint ...` | `cluster/onestep_baselines.sh` (`MODELS=`) | `metrics/<dataset>/results_<model>.json`, table: `data_tools/results_table.py` |

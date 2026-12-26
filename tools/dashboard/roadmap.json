@@ -7701,28 +7701,41 @@
      {
       "id": "binary-auto",
       "title": "Precisione mista automatica e generale",
-      "status": "planned",
-      "summary": "Da fare (deciso il 20 dic): trasformare la diagnosi per gruppi in un metodo plug-and-play per UNet one-step: prova a 1 bit senza training per ogni gruppo (minuti), scelta dei gruppi da tenere in fp16 sotto un budget di memoria, poi training come la variante 3 con LPIPS. Da mostrare su più modelli (FreqOrtho, OSEDiff, PiSA-SR).",
+      "status": "running",
+      "summary": "Avviato il 26 dic (codice pronto, test economico da lanciare): il metodo sceglie da solo quali layer della UNet tenere a più bit, invece dei quattro blocchi scelti a mano in mix_hr. Prova di ogni layer da solo a 1 bit senza training (errore sulle latenti di uscita, pochi minuti), poi scelta ottima sotto un budget di memoria (problema dello zaino), poi lo stesso training e la W8A8. Test senza training su FreqOrtho e OSEDiff: al budget di mix_hr la scelta automatica deve fare meglio di mix_hr al passo 0 (LPIPS verso FP almeno 0,02 in meno su una base).",
       "detail": [
        "Già esistente: MixDQ (ECCV 2024, sensibilità per layer, text-to-image a pochi passi), BitsFusion (SD 1.5 a 1,99 bit, MSE per layer pesata sui parametri), LSGQuant (ICML 2026, sensibilità per layer, one-step VSR, più bit). Novità possibili: diagnosi senza training che predice il danno dopo il training (nei nostri dati: stessi 4 blocchi peggiori), criterio sulla texture invece della MSE, generalità su 3+ modelli.",
        "Rischio: se il pattern è uguale in tutti i modelli il metodo si riduce alla regola fissa 'alta risoluzione in fp16'.",
        "Test economico proposto: (a) sui dati della diagnosi, il criterio MSE di BitsFusion ordina i gruppi come i criteri sulla texture? (b) prova a 1 bit senza training per gruppo su OSEDiff e PiSA-SR. Probabilità stimate: workshop 50-60%, conferenza principale 25-30%. Dipende dall'esito della variante 5.",
        "Perché serve: oggi i bit di ogni blocco vengono dai nostri test su FreqOrtho, e un revisore può dire che è solo una buona configurazione. Dopo binary-lowbit la scelta è tra 1, 4 e 8 bit, non più solo tra 1 bit e fp16.",
        "Legame con binary-speed (proposta): il metodo sceglie i bit sotto un budget di memoria o di tempo misurato, e include anche la VAE. Da verificare la novità: la quantizzazione guidata dall'hardware esiste già (HAQ, CVPR 2019).",
-       "Lavori precedenti da citare e usare come baseline (22 dic): BitsFusion (bit per layer dalla sensibilità), Q-DiT4SR (bit per layer senza dati, rate-distortion), QuantFace (programmazione intera su errore e metriche percettive), HAQ. Differenziarsi: scelta a 1 bit con budget di memoria e tempo che include il VAE."
+       "Lavori precedenti da citare e usare come baseline (22 dic): BitsFusion (bit per layer dalla sensibilità), Q-DiT4SR (bit per layer senza dati, rate-distortion), QuantFace (programmazione intera su errore e metriche percettive), HAQ. Differenziarsi: scelta a 1 bit con budget di memoria e tempo che include il VAE.",
+       "Codice (26 dic): binary/auto_precision.py (probe: danno di ogni layer da solo a 1 bit, MSE delle latenti di uscita rispetto a FP su 16 immagini di training; plan: zaino esatto per programmazione dinamica sotto un budget di parametri tenuti; run: probe, piani e test; report: regole), train.py --keep_layers <piano> (i layer del piano restano in fp16, poi make_lowbit li porta a 8 bit come i blocchi di mix_hr), cluster/binary/auto_precision.sh. Test della repo: 107 passati.",
+       "Ipotesi: (1) i danni dei singoli layer si sommano abbastanza da guidare la scelta; (2) scegliere per layer invece che per blocco protegge meglio, allo stesso budget (dentro i blocchi ad alta risoluzione non tutti i layer contano, fuori qualcuno sì); (3) la scelta vale anche su OSEDiff, dove mix_hr parte peggio (0,343 contro 0,266).",
+       "Test economico, circa 1 ora per le due basi, sulle 64 immagini di validazione: LPIPS verso FP al passo 0 di mix_hr, della scelta automatica al 100, 75, 50 e 25% del budget di mix_hr (B0, circa 140M parametri), della scelta automatica per blocchi al 100% (controllo sulla granularità) e di layer a caso al 100% (pavimento); in più la correlazione fra errore previsto e misurato (additività).",
+       "Regole fissate prima: d = auto_100 - mix_hr per base. Superato se d ≤ -0,02 su una base e d ≤ +0,005 sull'altra: training della scelta automatica al budget B0 (30 000 passi) sulla base con il guadagno maggiore, da chiedere. Riproduce se |d| < 0,02 su entrambe: il metodo ritrova da solo la scelta fatta a mano (utile per il paper come metodo automatico), niente training. Fallito altrimenti: i danni non si sommano, prossimo passo una scelta greedy misurata passo per passo. Stampato anche il budget più piccolo che resta entro 0,005 da mix_hr (risparmio di memoria).",
+       "Probabilità: circa 45% superato, 40% riproduce, 15% fallito. Che un guadagno al passo 0 diventi FID migliore dopo il training: circa 30%."
       ],
       "params": [
        [
-        "modelli",
-        "3"
+        "basi",
+        "2"
        ],
        [
-        "gruppi",
-        "13"
+        "layer",
+        "tutti i binarizzabili"
        ],
        [
-        "immagini",
-        "193"
+        "immagini_probe",
+        "16"
+       ],
+       [
+        "immagini_val",
+        "64"
+       ],
+       [
+        "budget",
+        "100, 75, 50, 25% di mix_hr"
        ],
        [
         "passi",
@@ -7798,7 +7811,8 @@
         ]
        ],
        "labels": []
-      }
+      },
+      "when": "26 dic"
      },
      {
       "id": "binary-speed",
