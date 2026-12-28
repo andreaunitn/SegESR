@@ -227,6 +227,7 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
   .rm-legend { margin-left: 0; }
 }
 .rm-detail { border-top: 1px solid var(--border); padding-top: 12px; max-width: 80ch; }
+.rm-detail[hidden] { display: none; }
 .rm-detail h3 { font-family: "Source Serif 4", Georgia, serif; font-size: 21px; font-weight: 600; margin: 0 0 2px; display: flex; align-items: center; gap: 10px; }
 .rm-detail .meta { color: var(--muted); font-size: 14px; margin-bottom: 6px; }
 .rm-detail p { margin: 4px 0; font-size: 15.5px; }
@@ -275,6 +276,9 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .dg-zoom-head button { font: inherit; font-size: 13px; color: var(--muted); background: none; border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
 .dg-zoom-head button:hover { color: var(--text); }
 .dg-legend i.oracle { border: 1.3px dashed #9aa3ad; } .dg-legend i.loss { height: 0; border: 0; border-top: 1.5px dashed var(--muted); border-radius: 0; }
+.rm-hide-detail { margin-left: auto; font: inherit; font-size: 13px; font-weight: 400; color: var(--muted); background: none;
+  border: 1px solid var(--border); border-radius: 6px; padding: 2px 10px; cursor: pointer; }
+.rm-hide-detail:hover { color: var(--text); }
 .rm-detail code { font-size: 13.5px; background: var(--bar); padding: 1px 5px; border-radius: 4px; }
 .rm-status { white-space: nowrap; font-size: 13px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; }
 .rm-status.failed { color: var(--fail); } .rm-status.passed { color: var(--run); } .rm-status.running { color: var(--pend); }
@@ -705,6 +709,8 @@ const RM_TREES = { main: { sel: "roadmapSelected", prefix: "" }, model: { sel: "
 const rmSel = { main: store.get("roadmapSelected", null), model: store.get("modelSelected", null) };
 const rmOpen = store.get("roadmapOpen", {});
 let rmHideClosed = store.get("roadmapHideClosed", false);
+// Detail panel hidden per tree (Nascondi, or a second click on the selected card); a click on a card shows it again
+const rmHid = { main: false, model: false, ...store.get("roadmapDetailHidden", {}) };
 const rmIndex = {}, rmModelIndex = {}, rmByKey = {};
 let rmModelRoot = null;
 const rmKey = (n, tree) => RM_TREES[tree].prefix + n.id;
@@ -785,8 +791,8 @@ function rmNode(n, tree = "main") {
       aria-label="${open ? "Chiudi" : "Apri"} il ramo ${esc(n.title)}">${open ? "−" : "+" + rmDescendants(n)}</button>` : "";
   const label = RM[n.status] ? RM[n.status][1] : n.status;
   return `<li class="${live ? "live" : ""}${rmChain(n, tree) ? " chain" : ""}">
-    <div class="rm-node ${esc(n.status)}${rmSel[tree] === n.id ? " sel" : ""}">
-      <button class="rm-card" data-rm="${esc(n.id)}" data-rm-tree="${tree}" aria-label="${esc(n.title)}: ${esc(label)}${rmTags(role).map(t => ", " + t[1]).join("")}">
+    <div class="rm-node ${esc(n.status)}${rmSel[tree] === n.id && !rmHid[tree] ? " sel" : ""}">
+      <button class="rm-card" data-rm="${esc(n.id)}" data-rm-tree="${tree}" aria-expanded="${rmSel[tree] === n.id && !rmHid[tree]}" aria-label="${esc(n.title)}: ${esc(label)}${rmTags(role).map(t => ", " + t[1]).join("")}">
         ${rmDot(n.status)}<span class="rm-title">${esc(n.title)}${rmModels(n)}${rmTagHTML(role)}</span>
         ${n.when ? `<span class="rm-when">${esc(n.when)}</span>` : ""}
         ${tree === "model" ? "" : `<span class="rm-sum">${esc(n.summary || "")}</span>`}${rmProgress(n)}
@@ -894,7 +900,7 @@ function rmDetail(n, tree = "main") {
   if (!n) return `<p class="muted">Seleziona un nodo per leggerne l'esito.</p>`;
   const label = RM[n.status] ? RM[n.status][1] : n.status;
   const kids = n.children || [], role = n.model || null;
-  return `<div class="rm-text"><h3>${rmDot(n.status)}${esc(n.title)} <span class="rm-status ${esc(n.status)}">${esc(label)}</span>${tree === "model" ? rmTagHTML(role) : ""}</h3>
+  return `<div class="rm-text"><h3>${rmDot(n.status)}${esc(n.title)} <span class="rm-status ${esc(n.status)}">${esc(label)}</span>${tree === "model" ? rmTagHTML(role) : ""}<button class="rm-hide-detail" data-rm-hide-detail="${tree}">Nascondi</button></h3>
     <div class="meta">${[n.when, kids.length ? `${kids.length} ${kids.length === 1 ? "ramo" : "rami"}` : ""].filter(Boolean).map(esc).join(", ")}</div>
     ${role && role.role ? `<p><b>Nel modello:</b> ${esc(role.role)}${role.partial && role.why ? `. Parziale: ${esc(role.why)}` : ""}</p>` : ""}
     <p>${esc(n.summary || "")}</p>
@@ -935,7 +941,8 @@ function renderTree(sec, root, tree, index) {
   sec.querySelector("[data-rm-hide]")?.setAttribute("aria-pressed", String(rmHideClosed));
   const treeChanged = setHTML(sec.querySelector(".rm-scroll"), `<ul class="rm-tree">${rmNode(root, tree)}</ul>`);
   const det = sec.querySelector(".rm-detail");
-  setHTML(det, rmDetail(index[rmSel[tree]], tree));
+  det.hidden = rmHid[tree];
+  setHTML(det, rmHid[tree] ? "" : rmDetail(index[rmSel[tree]], tree));
   det.classList.toggle("has-dg", !!det.querySelector(".rm-diagram"));
   return treeChanged;
 }
@@ -1010,8 +1017,15 @@ document.addEventListener("click", e => {
     const id = dgZoom && dgZoom.id, tree = dgZoom && dgZoom.node.split(":")[0];
     dgZoom = null; renderRoadmap();
     if (id) document.querySelector(`[data-rm-panel="${tree}"] [data-dg-zoom="${CSS.escape(id)}"]`)?.focus();
+  } else if (e.target.closest("[data-rm-hide-detail]")) {
+    const tree = e.target.closest("[data-rm-hide-detail]").dataset.rmHideDetail;
+    rmHid[tree] = true; store.set("roadmapDetailHidden", rmHid); dgZoom = null;
+    renderRoadmap();
+    document.querySelector(`[data-rm="${CSS.escape(rmSel[tree] || "")}"][data-rm-tree="${tree}"]`)?.focus();
   } else if (card) {
     const tree = card.dataset.rmTree || "main";
+    rmHid[tree] = rmSel[tree] === card.dataset.rm && !rmHid[tree];   // a second click on the open card hides the panel
+    store.set("roadmapDetailHidden", rmHid);
     rmSel[tree] = card.dataset.rm; store.set(RM_TREES[tree].sel, rmSel[tree]); dgZoom = null;
     renderRoadmap();
     document.querySelector(`[data-rm="${CSS.escape(rmSel[tree])}"][data-rm-tree="${tree}"]`)?.focus();
