@@ -8,7 +8,7 @@ import pytest
 import torch
 
 import train
-from segesr.dmloss import DistributionMatching
+from segesr.dmloss import DistributionMatching, to_device
 
 diffusers = pytest.importorskip("diffusers")
 
@@ -92,3 +92,12 @@ def test_old_runs_resume_with_the_loss_off(tmp_path):
     args.lambda_dm = 1.0
     with pytest.raises(SystemExit):
         train.check_config(tmp_path, args)
+
+
+def test_to_device_keeps_values_and_identity():
+    t = torch.randn(3, 4)
+    assert to_device(t, "cpu") is t
+    assert torch.equal(to_device(t, torch.device("cpu")), t)
+    if torch.cuda.device_count() >= 2:   # between two GPUs: through the CPU, exact
+        a = torch.randn(2, 4, 8, 8, device="cuda:0")
+        assert torch.equal(to_device(a, "cuda:1").cpu(), a.cpu())

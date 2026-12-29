@@ -15,9 +15,8 @@ towards what the real score expects and away from what the fake score has learne
 student step the fake LoRA takes one denoising step (MSE on the noise, timestep in [0, 1000)) on the same outputs.
 
 Both scores share one UNet in fp16 (the LoRA switched on or off), on their own GPU when there is a second one
-(train.py: the last visible GPU), so that the student keeps its memory. The UNet uses the classic attention of
-diffusers (softmax in fp32): with the fp16 weights of SD 2.1 the scaled-dot-product attention of PyTorch overflows
-(NaN after a few fake steps, with the default and the math kernels alike; smoke test of 29 Dec).
+(train.py: the last visible GPU), so that the student keeps its memory. Tensors move between the two GPUs through the CPU (to_device): on the cluster nodes the direct GPU-to-GPU copies
+(P2P) arrive corrupted although CUDA reports peer access (99 of 100 copies on node124, 29 Dec), which gave NaN.
 """
 
 import math
@@ -27,6 +26,17 @@ import torch.nn as nn
 import torch.nn.functional as F
 
 LORA_TARGETS = ("to_q", "to_k", "to_v", "to_out.0")
+
+
+def to_device(t, device):
+    """t on device; between two GPUs through the CPU (see the docstring: the direct copies are not reliable here)."""
+
+    device = torch.device(device)
+    if t.device == device:
+        return t
+    if t.device.type == "cuda" and device.type == "cuda":
+        t = t.cpu()
+    return t.to(device)
 
 
 class Flag:
@@ -85,9 +95,7 @@ class DistributionMatching:
     @classmethod
     def from_pretrained(cls, sd_path, device, **kw):
         from diffusers import DDPMScheduler, UNet2DConditionModel
-        from diffusers.models.attention_processor import AttnProcessor
         unet = UNet2DConditionModel.from_pretrained(sd_path, subfolder="unet", torch_dtype=torch.float16)
-        unet.set_attn_processor(AttnProcessor())   # softmax in fp32: SDPA overflows in fp16 here
         sched = DDPMScheduler.from_pretrained(sd_path, subfolder="scheduler")
         if sched.config.prediction_type != "epsilon":
             raise SystemExit(f"{sd_path}: the scores are read as noise predictions, not {sched.config.prediction_type}")
@@ -122,10 +130,10 @@ class DistributionMatching:
     def loss(self, x0, prompt):
         """Distribution-matching loss of the student outputs x0 (with gradients, on the student device)."""
 
-        x = x0.detach().to(self.device, torch.float32)
+        x = to_device(x0.detach().float(), self.device)
         self.last = x
-        g = self.gradient(x, prompt.to(self.device))
-        target = (x - g).to(x0.device)
+        g = self.gradient(x, to_device(prompt, self.device))
+        target = to_device(x - g, x0.device)
         return 0.5 * F.mse_loss(x0.float(), target)
 
     def update_fake(self, prompt):
@@ -134,7 +142,7 @@ class DistributionMatching:
         x = self.last
         t = torch.randint(0, len(self.ac), (len(x),), device=self.device)
         x_t, noise, _ = self.noised(x, t)
-        loss = F.mse_loss(self.eps(x_t, t, prompt.to(self.device), True), noise)
+        loss = F.mse_loss(self.eps(x_t, t, to_device(prompt, self.device), True), noise)
         if not torch.isfinite(loss):   # skipped; the GradScaler would skip it too, but not its forward pass
             self.skipped += 1
             return float("nan")
