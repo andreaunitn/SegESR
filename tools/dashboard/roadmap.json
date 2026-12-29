@@ -6879,8 +6879,7 @@
       "model": {
        "parent": "binary-act",
        "role": "+ blocchi ad alta risoluzione a 8 bit (W8A8): il modello in uso, UNet 264 MB",
-       "kind": "chain",
-       "current": true
+       "kind": "chain"
       }
      },
      {
@@ -7652,7 +7651,7 @@
       "id": "binary-featloss",
       "title": "Imitazione delle feature intermedie (spunto da BinaryDM, BiDM)",
       "status": "passed",
-      "summary": "Superato (27-28 dic) sulla W4A4 e sulla W8A8. W4A4 a 10k passi: LPIPS verso FP media 0,131 → 0,122, FID RealSR 135,2 → 124,1. W8A8 a 10k passi, contro lo stesso training senza featloss: 0,115 → 0,106, FID RealSR 133,3 → 123,7. Il training da solo peggiora la W8A8 non allenata (FID 127,0); con la featloss la supera di poco in FID (RealSR -3,3, DRealSR -3,5), pari in LPIPS.",
+      "summary": "Superato (27-29 dic) sulla W4A4 e sulla W8A8. W8A8 con featloss e learning rate 1e-5 (10k passi): il nuovo modello in uso. RealSR LPIPS 0,252 e FID 122,2 contro 0,259 e 127,0 della W8A8 non allenata (DRealSR 0,275 e 134,9 contro 0,282 e 141,4), LPIPS sotto FreqOrtho FP. W4A4 a 10k passi: FID RealSR 135,2 → 124,1.",
       "detail": [
        "Costo: basso, una loss in più nel training attuale.",
        "Test: training del W4A8 per 10 000 passi con la loss in più, confronto con il W4A8 a 10 000 passi (LPIPS verso FP 0,116) e controllo visivo delle righe.",
@@ -7661,7 +7660,8 @@
        "Codice pronto (26 dic): train.py --lambda_feat. Uscite dei 4 blocchi down, del blocco centrale e dei 4 blocchi up della UNet studente contro quelle della UNet FP: errore quadratico diviso per il quadrato medio della feature FP (ogni blocco pesa uguale), media sui 9 blocchi. Test della repo: 134 passati.",
        "Test (fissato prima): W4A4 (mix_hr_w4a4r) ripartita da capo con la stessa ricetta (MSE + LPIPS 1, crop 32) più --lambda_feat 1, 10 000 passi (circa 17-18 ore). La validazione a un singolo passo è rumorosa (la W4A4 senza featloss: 0,131 a 6k, 0,143 a 8k, 0,120 a 10k), quindi si confronta la media di LPIPS verso FP ai passi 6k, 8k e 10k: senza featloss 0,131. Superato se scende di almeno 0,005 (≤ 0,126) e se il FID su RealSR del checkpoint a 10k non peggiora di più di 1 rispetto al checkpoint a 10k senza featloss (da valutare anche quello). Poi controllo visivo di testo spezzato e chiazze. Se passa: porting sulla W8A8. Probabilità: circa 35%.",
        "Risultati (job 1077528, 17,7 ore, codice 44d0632; valutazioni 1077529 e 1077557). LPIPS verso FP in validazione, senza / con featloss: 6k 0,131 / 0,124, 8k 0,143 / 0,128, 10k 0,120 / 0,114 (media 0,131 / 0,122: -0,009, soglia -0,005). La featloss scende da 0,98 a 0,44. Benchmark a 10k, senza / con featloss: RealSR LPIPS 0,277 / 0,267, DISTS 0,223 / 0,216, FID 135,2 / 124,1, PSNR 26,16 / 26,32, MUSIQ 67,3 / 67,2, CLIPIQA 0,673 / 0,640; DRealSR LPIPS 0,293 / 0,288, FID 149,0 / 145,6, MUSIQ 61,9 / 62,5; DIV2K FID 38,1 / 37,4. Riferimenti RealSR: W8A8 LPIPS 0,259 FID 127,0; W4A4 a 30k senza featloss 0,287 / 138,0; PassionSR W8A8 (UV) 0,296 / 136,6; FreqOrtho 0,255 / 111,0. Regola: SUPERATO (LPIPS -0,009, FID -11,1). Unico calo: CLIPIQA (-0,03 su RealSR). Nota: la W4A4 senza featloss a 30k è peggiore di quella a 10k in LPIPS, DISTS e FID (migliora solo nelle metriche senza riferimento), come la W4A8. Controllo visivo di testo e chiazze da fare.",
-       "Porting sulla W8A8 (28 dic; job 1077558 con featloss e 1077559 di controllo senza, 15 ore ciascuno, codice fa2d90e; stessa ricetta della W4A4, 10 000 passi, ripartendo da binary_w8a8.pt non allenata). LPIPS verso FP in validazione, controllo / featloss: passo 0 0,085 / 0,085, 6k 0,114 / 0,104, 8k 0,120 / 0,117, 10k 0,112 / 0,099 (media 6k-10k 0,115 / 0,106: -0,009). Benchmark, W8A8 non allenata / controllo 10k / featloss 10k: RealSR LPIPS 0,259 / 0,274 / 0,260, DISTS 0,206 / 0,222 / 0,208, FID 127,0 / 133,3 / 123,7, PSNR 26,66 / 26,51 / 26,62, MUSIQ 67,6 / 66,8 / 66,7, MANIQA 0,428 / 0,463 / 0,450; DRealSR LPIPS 0,282 / 0,284 / 0,277, DISTS 0,216 / 0,227 / 0,217, FID 141,4 / 146,4 / 138,0, PSNR 29,53 / 29,41 / 29,38, MUSIQ 63,1 / 61,5 / 62,3. Regola: SUPERATO contro il controllo (LPIPS -0,009, FID RealSR -9,6). Lettura: il training a basso numero di bit con MSE + LPIPS allontana la W8A8 dal modello FP (0,085 → 0,11 in validazione: la W8A8 non allenata era già vicina); la featloss limita il danno e porta il FID sotto la W8A8 non allenata. Possibile prossimo passo: learning rate più basso per la W8A8. DIV2K e RealLR200 in valutazione."
+       "Porting sulla W8A8 (28 dic; job 1077558 con featloss e 1077559 di controllo senza, 15 ore ciascuno, codice fa2d90e; stessa ricetta della W4A4, 10 000 passi, ripartendo da binary_w8a8.pt non allenata). LPIPS verso FP in validazione, controllo / featloss: passo 0 0,085 / 0,085, 6k 0,114 / 0,104, 8k 0,120 / 0,117, 10k 0,112 / 0,099 (media 6k-10k 0,115 / 0,106: -0,009). Benchmark, W8A8 non allenata / controllo 10k / featloss 10k: RealSR LPIPS 0,259 / 0,274 / 0,260, DISTS 0,206 / 0,222 / 0,208, FID 127,0 / 133,3 / 123,7, PSNR 26,66 / 26,51 / 26,62, MUSIQ 67,6 / 66,8 / 66,7, MANIQA 0,428 / 0,463 / 0,450; DRealSR LPIPS 0,282 / 0,284 / 0,277, DISTS 0,216 / 0,227 / 0,217, FID 141,4 / 146,4 / 138,0, PSNR 29,53 / 29,41 / 29,38, MUSIQ 63,1 / 61,5 / 62,3. Regola: SUPERATO contro il controllo (LPIPS -0,009, FID RealSR -9,6). Lettura: il training a basso numero di bit con MSE + LPIPS allontana la W8A8 dal modello FP (0,085 → 0,11 in validazione: la W8A8 non allenata era già vicina); la featloss limita il danno e porta il FID sotto la W8A8 non allenata. Possibile prossimo passo: learning rate più basso per la W8A8. DIV2K e RealLR200 in valutazione.",
+       "Learning rate più basso per la W8A8 (29 dic; job 1077614, 15 ore, codice c9915d3; --lr 1e-5 invece di 5e-5, il resto uguale). LPIPS verso FP in validazione: 0 0,085, 2k 0,102, 4k 0,083, 6k 0,078, 8k 0,082, 10k 0,074 (PSNR verso FP da 30,9 a 31,8): con 1e-5 il training avvicina la W8A8 al modello FP invece di allontanarla. Benchmark, W8A8 non allenata / featloss lr 5e-5 / featloss lr 1e-5 / FreqOrtho FP: RealSR LPIPS 0,259 / 0,260 / 0,252 / 0,255, DISTS 0,206 / 0,208 / 0,203 / 0,196, FID 127,0 / 123,7 / 122,2 / 111,0, PSNR 26,66 / 26,62 / 26,54 / 26,39, MUSIQ 67,6 / 66,7 / 67,5 / 69,0, CLIPIQA 0,632 / 0,623 / 0,616 / 0,660; DRealSR LPIPS 0,282 / 0,277 / 0,275 / 0,279, DISTS 0,216 / 0,217 / 0,215 / 0,211, FID 141,4 / 138,0 / 134,9 / 127,0, MUSIQ 63,1 / 62,3 / 63,5 / 65,6. PassionSR W8A8 (UV): RealSR LPIPS 0,296 FID 136,6, DRealSR 0,302 / 138,8. DIV2K in valutazione. Decisione: la W8A8 con featloss e lr 1e-5 (mix_hr_w8a8_feat_lr1e5, passo 10k) diventa il modello in uso; la W4A4 andrà rifatta con lr 1e-5."
       ],
       "params": [
        [
@@ -7677,12 +7677,20 @@
         "10k"
        ],
        [
-        "W4A4_FID_RealSR",
-        "135,2 → 124,1"
+        "lr_W8A8",
+        "1e-5"
        ],
        [
         "W8A8_FID_RealSR",
-        "133,3 → 123,7 (non allenata 127,0)"
+        "127,0 → 122,2"
+       ],
+       [
+        "W8A8_LPIPS_RealSR",
+        "0,259 → 0,252"
+       ],
+       [
+        "W4A4_FID_RealSR",
+        "135,2 → 124,1"
        ]
       ],
       "diagram": {
@@ -7776,12 +7784,20 @@
        ],
        "labels": []
       },
-      "updated": "2026-12-28",
+      "updated": "2026-12-29",
       "model": {
-       "parent": "binary-rot-a4",
+       "parent": "binary-lowbit",
        "kind": "chain",
-       "role": "+ imitazione delle feature dei 9 blocchi della UNet (featloss): FID RealSR W4A4 da 135 a 124, W8A8 da 127 (non allenata) a 124"
-      }
+       "current": true,
+       "role": "+ imitazione delle feature dei 9 blocchi della UNet (featloss), learning rate 1e-5: il modello in uso, W8A8 FID RealSR da 127 a 122, LPIPS sotto FreqOrtho FP"
+      },
+      "models": [
+       "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+       "binary_mix_hr_w8a8_feat_step10k",
+       "binary_mix_hr_w8a8_t_step10k",
+       "binary_mix_hr_w4a4r_feat_step10k",
+       "binary_mix_hr_w4a4r_step10k"
+      ]
      },
      {
       "id": "binary-auto",
