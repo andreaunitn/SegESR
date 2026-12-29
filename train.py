@@ -34,6 +34,11 @@ of the full-precision UNet: squared error divided by the mean square of the full
 the same, whatever its scale), averaged over the nine blocks. With a quantized VAE each UNet works on the latents of
 its own VAE, as for the MSE.
 
+--lambda_dm (roadmap: binary-dmloss, idea of DMQuant, OSEDiff and DMD): distribution matching of the output latents
+of the step with two score models, SD 2.1 frozen and SD 2.1 with a LoRA trained on the outputs of the student
+(segesr/dmloss.py). The two scores share one UNet, on the last visible GPU (with two GPUs: the second one, so that
+the student keeps the memory of the first).
+
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
 batch 1 with 2 accumulated batches per step fits a 24 GB GPU.
@@ -69,9 +74,11 @@ from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["base", "mode", "keep_fp", "keep_layers", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
-              "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit", "lambda_feat"]
+              "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit", "lambda_feat",
+              "lambda_dm", "dm_rank", "dm_lr"]
 # settings added after some runs started: a config.json without them had the default
-LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho", "keep_layers": None, "lambda_feat": 0.0}
+LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho", "keep_layers": None, "lambda_feat": 0.0,
+              "lambda_dm": 0.0, "dm_rank": 4, "dm_lr": 1e-4}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -100,6 +107,10 @@ def parse_args(argv=None):
                    help="LPIPS between the decoded images of student and teacher (decodes in training: more memory).")
     p.add_argument("--lambda_feat", type=float, default=0.0,
                    help="Distance between the block outputs of the student and full-precision UNets (binary-featloss).")
+    p.add_argument("--lambda_dm", type=float, default=0.0,
+                   help="Distribution matching of the outputs with SD 2.1 scores (binary-dmloss, segesr/dmloss.py).")
+    p.add_argument("--dm_rank", type=int, default=4, help="Rank of the LoRA of the fake score.")
+    p.add_argument("--dm_lr", type=float, default=1e-4, help="Learning rate of the LoRA of the fake score.")
     p.add_argument("--lpips_crop", type=int, default=0,
                    help="LPIPS on a random square of this many latent pixels (x8 image pixels), decoded alone; 0: whole image.")
     p.add_argument("--val_count", type=int, default=64, help="Last stems of the data, held out for validation.")
@@ -247,9 +258,10 @@ def random_crop(size, *latents):
     i, j = torch.randint(h - size + 1, ()).item(), torch.randint(w - size + 1, ()).item()
     return tuple(t[..., i:i + size, j:j + size] for t in latents)
 
-def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, taps=None):
+def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, taps=None, dm=None):
     """taps (with --lambda_feat): FeatureTap of the student UNet and of the full-precision one (the same object when
-    the teacher is the student with its original weights)."""
+    the teacher is the student with its original weights). dm (with --lambda_dm): segesr.dmloss.DistributionMatching;
+    it keeps the outputs for its fake-score step (dm.update_fake, after the backward pass)."""
 
     tap_s, tap_t = taps or (None, None)
     with torch.autocast("cuda", dtype=torch.float16):
@@ -268,6 +280,10 @@ def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, tap
             feat = feature_loss(feats_s, feats_t)
             total = total + args.lambda_feat * feat
             parts["feat"] = feat.item()
+        if dm is not None:
+            lossdm = dm.loss(denoised(model, z, pred), prompt)
+            total = total + args.lambda_dm * lossdm
+            parts["dm"] = lossdm.item()
         if args.lambda_lpips > 0:
             zc, pc, ztc, tc = random_crop(args.lpips_crop, z, pred, zt, target)
             x = decode(model, zc, pc).float()
@@ -319,16 +335,18 @@ def save_checkpoint(out, model, names, step, lora=False, source=None, vae=None, 
     torch.save(content, f"{path}.tmp")
     os.replace(f"{path}.tmp", path)
 
-def save_state(path, params, optimizer, scaler, step):
+def save_state(path, params, optimizer, scaler, step, dm=None):
     state = {"step": step, "shadow": [p.detach().cpu() for p in params], "optimizer": optimizer.state_dict(),
              "scaler": scaler.state_dict(),
              "rng": {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state(),
                      "cuda": torch.cuda.get_rng_state()}}
+    if dm is not None:
+        state["dm"] = dm.state_dict()
     tmp = f"{path}.tmp"
     torch.save(state, tmp)
     os.replace(tmp, path)
 
-def load_state(path, params, optimizer, scaler):
+def load_state(path, params, optimizer, scaler, dm=None):
     state = torch.load(path, map_location="cpu", weights_only=False)   # our own file (it holds the RNG states)
     with torch.no_grad():
         for p, v in zip(params, state["shadow"], strict=True):
@@ -339,6 +357,8 @@ def load_state(path, params, optimizer, scaler):
     np.random.set_state(state["rng"]["numpy"])
     torch.set_rng_state(state["rng"]["torch"])
     torch.cuda.set_rng_state(state["rng"]["cuda"])
+    if dm is not None:
+        dm.load_state_dict(state["dm"])
     return state["step"]
 
 def append_json(path, record):
@@ -418,6 +438,13 @@ def main(argv=None):
     if args.lambda_feat > 0:
         tap = FeatureTap(model.unet)
         taps = (tap, FeatureTap(teacher.unet) if teacher else tap)
+    dm = None
+    if args.lambda_dm > 0:
+        from segesr.dmloss import DistributionMatching
+        dm_device = f"cuda:{torch.cuda.device_count() - 1}"
+        dm = DistributionMatching.from_pretrained(args.sd_path, dm_device, rank=args.dm_rank, lr=args.dm_lr)
+        print(f"Distribution matching: scores on {dm_device}, {sum(p.numel() for p in dm.params) / 1e6:.2f}M LoRA "
+              f"parameters of the fake score", flush=True)
     print(f"Mode {args.mode}: {sum(p.numel() for p in params) / 1e6:.2f}M trainable parameters", flush=True)
     unet_total = sum(p.numel() for p in model.unet.parameters())
     optimizer = torch.optim.Adam(params, lr=args.lr, betas=(0.9, 0.99), foreach=False)
@@ -432,7 +459,7 @@ def main(argv=None):
 
     state_path = out / "state.pt"
     if state_path.exists():
-        step = load_state(state_path, params, optimizer, scaler)
+        step = load_state(state_path, params, optimizer, scaler, dm)
         print(f"Resumed at step {step}", flush=True)
     else:
         step = 0
@@ -456,8 +483,10 @@ def main(argv=None):
             group["lr"] = args.lr * min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else args.lr
         optimizer.zero_grad(set_to_none=True)
         for _ in range(args.grad_accum):
-            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp, taps)
+            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp, taps, dm)
             scaler.scale(loss / args.grad_accum).backward()
+            if dm is not None:
+                parts["dm_fake"] = dm.update_fake(prompt)
             for k, v in parts.items():
                 sums[k] = sums.get(k, 0.0) + v / args.grad_accum
         scaler.unscale_(optimizer)
@@ -474,6 +503,8 @@ def main(argv=None):
             rec = {"step": step, **{k: v / n_sums for k, v in sums.items()}, "grad_norm": grad_norm,
                    "sec_per_step": (time.time() - t_log) / args.log_every,
                    "peak_mem_gb": torch.cuda.max_memory_allocated() / 2 ** 30}
+            if dm is not None and dm.device != torch.device("cuda:0"):
+                rec["dm_peak_mem_gb"] = torch.cuda.max_memory_allocated(dm.device) / 2 ** 30
             append_json(out / "log.jsonl", rec)
             print(json.dumps(rec), flush=True)
             sums, n_sums, t_log = {}, 0, time.time()
@@ -482,9 +513,9 @@ def main(argv=None):
             train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
             save_checkpoint(out, model, names, step, calib, source, vae, args.base)
-            save_state(state_path, params, optimizer, scaler, step)
+            save_state(state_path, params, optimizer, scaler, step, dm)
         if args.stop_after_minutes and time.time() - start_time > 60 * args.stop_after_minutes and step < args.max_steps:
-            save_state(state_path, params, optimizer, scaler, step)
+            save_state(state_path, params, optimizer, scaler, step, dm)
             print(f"Stopped for the time limit at step {step}; run the same command again to resume.", flush=True)
             return
 

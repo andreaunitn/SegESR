@@ -7311,20 +7311,34 @@
        "Costo: medio-alto. Serve un modello di score in memoria oltre a studente e insegnante (24 GB stretti: gradient checkpointing, LoRA per lo score).",
        "Test: ripartire dal W8A8 o dal W4A8 con la nuova loss per pochi passi, confrontando FID e DISTS su RealSR con le stesse metriche.",
        "Probabilità: medie, ma è la metrica che ci manca. Da chiedere prima di partire.",
-       "Divisione 25 dic: da provare prima sulla W4A4 (artefatti più visibili: testo spezzato, chiazze), poi sulla W8A8."
+       "Divisione 25 dic: da provare prima sulla W4A4 (artefatti più visibili: testo spezzato, chiazze), poi sulla W8A8.",
+       "Codice pronto (29 dic): segesr/dmloss.py e train.py --lambda_dm. Score reale: SD 2.1 congelato; score falso: lo stesso UNet con una LoRA di rango 4 sulle proiezioni dell'attenzione, allenata a ogni passo sulle uscite dello studente (lr 1e-4). Entrambi con il prompt vuoto. Gradiente sulle uscite del passo: (x0_falso - x0_reale) / media|x0 - x0_reale| (normalizzazione di DMD), timestep tra 20 e 980. I due score stanno su una seconda GPU (job da 2 GPU), lo studente tiene la prima. Test della repo: 139 passati.",
+       "Test (fissato prima): smoke test di 50 passi su 2 GPU (memoria, velocità, loss finite). Poi la W8A8 del modello in uso (featloss, lr 1e-5) più --lambda_dm 1, 10 000 passi (circa 25-30 ore, due job). Superato se il FID su RealSR scende di almeno 3 rispetto al modello in uso (122,2 → ≤ 119,2) e la LPIPS su RealSR non sale di più di 0,005 (≤ 0,257). Rischio: dettagli inventati (LPIPS e PSNR verso il GT peggiori). Probabilità: circa 30%."
       ],
       "params": [
        [
-        "loss",
-        "MSE + LPIPS + distribution matching"
+        "lambda_dm",
+        "1"
        ],
        [
-        "score",
-        "SD 2.1 + LoRA"
+        "rango_LoRA_falso",
+        "4"
        ],
        [
-        "training",
-        "sì"
+        "lr_falso",
+        "1e-4"
+       ],
+       [
+        "t",
+        "20-980"
+       ],
+       [
+        "base",
+        "W8A8 featloss lr 1e-5"
+       ],
+       [
+        "soglia_FID_RealSR",
+        "≤ 119,2"
        ]
       ],
       "diagram": {
@@ -7430,7 +7444,8 @@
         ]
        ],
        "labels": []
-      }
+      },
+      "updated": "2026-12-29"
      },
      {
       "id": "binary-sparse",
