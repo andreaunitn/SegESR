@@ -175,6 +175,13 @@
        "y": 104
       }
      ]
+    },
+    "compare": {
+     "label": "ECCV 2026",
+     "models": [
+      "seesr",
+      "segesr_eccv_bs8_checkpoint-14000"
+     ]
     }
    },
    {
@@ -905,7 +912,16 @@
        ]
       }
      }
-    ]
+    ],
+    "compare": {
+     "label": "Segmentazione su SeeSR",
+     "models": [
+      "seesr",
+      "segesr_eccv_bs8_checkpoint-14000",
+      "segesr_spatial_checkpoint-14000",
+      "segesr_hybrid_checkpoint-24000"
+     ]
+    }
    },
    {
     "id": "freqortho-sam",
@@ -1438,6 +1454,13 @@
            "x": 344,
            "y": 104
           }
+         ]
+        },
+        "compare": {
+         "label": "Guida dall'LR",
+         "models": [
+          "freqortho",
+          "freqortho_guide_lr_guide"
          ]
         }
        },
@@ -6944,7 +6967,9 @@
         "freqortho",
         "osediff",
         "passionsr_u_w8a8",
-        "passionsr_u_w6a6"
+        "passionsr_u_w6a6",
+        "passionsr_uv_w8a8",
+        "passionsr_uv_w6a6"
        ]
       },
       "model": {
@@ -7651,6 +7676,7 @@
         "freqortho",
         "binary_mix_hr_w8a8",
         "binary_mix_hr_w4a8_30k",
+        "binary_mix_hr_w4a4r",
         "binary_mix_hr_w4a4r_last30k",
         "binary_mix_hr_w4a4r_best26k"
        ]
@@ -7813,7 +7839,20 @@
        "binary_mix_hr_w8a8_t_step10k",
        "binary_mix_hr_w4a4r_feat_step10k",
        "binary_mix_hr_w4a4r_step10k"
-      ]
+      ],
+      "compare": {
+       "label": "Featloss",
+       "models": [
+        "freqortho",
+        "passionsr_uv_w8a8",
+        "binary_mix_hr_w8a8",
+        "binary_mix_hr_w8a8_t_step10k",
+        "binary_mix_hr_w8a8_feat_step10k",
+        "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+        "binary_mix_hr_w4a4r_step10k",
+        "binary_mix_hr_w4a4r_feat_step10k"
+       ]
+      }
      },
      {
       "id": "binary-auto",
@@ -8530,6 +8569,7 @@
    "label": "Il nostro modello",
    "models": [
     "freqortho",
+    "binary_mix_hr_w8a8_feat_lr1e5_step10k",
     "binary_mix_hr_w8a8",
     "passionsr_u_w8a8",
     "passionsr_uv_w8a8"
