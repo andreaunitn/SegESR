@@ -15,8 +15,12 @@ towards what the real score expects and away from what the fake score has learne
 student step the fake LoRA takes one denoising step (MSE on the noise, timestep in [0, 1000)) on the same outputs.
 
 Both scores share one UNet in fp16 (the LoRA switched on or off), on their own GPU when there is a second one
-(train.py: the last visible GPU), so that the student keeps its memory.
+(train.py: the last visible GPU), so that the student keeps its memory. The UNet uses the classic attention of
+diffusers (softmax in fp32): with the fp16 weights of SD 2.1 the scaled-dot-product attention of PyTorch overflows
+(NaN after a few fake steps, with the default and the math kernels alike; smoke test of 29 Dec).
 """
+
+import math
 
 import torch
 import torch.nn as nn
@@ -30,7 +34,8 @@ class Flag:
 
 
 class LoRALinear(nn.Module):
-    """A frozen Linear plus up(down(x)), added only while flag.on; up starts at zero (no change at the start)."""
+    """A frozen Linear plus up(down(x)), added only while flag.on; up starts at zero (no change at the start), down
+    as an nn.Linear (uniform, about 1 / sqrt(in) in scale: larger values overflow fp16 once up has moved)."""
 
     def __init__(self, base, rank, flag):
         super().__init__()
@@ -38,7 +43,7 @@ class LoRALinear(nn.Module):
         dev = base.weight.device
         self.down = nn.Linear(base.in_features, rank, bias=False, device=dev)
         self.up = nn.Linear(rank, base.out_features, bias=False, device=dev)
-        nn.init.normal_(self.down.weight, std=1.0 / rank)
+        nn.init.kaiming_uniform_(self.down.weight, a=math.sqrt(5))
         nn.init.zeros_(self.up.weight)
 
     def forward(self, x, *args, **kwargs):   # diffusers may pass a LoRA scale: not ours
@@ -75,12 +80,14 @@ class DistributionMatching:
         self.ac = alphas_cumprod.to(self.device, torch.float32)
         self.optimizer = torch.optim.Adam(self.params, lr=lr, betas=(0.9, 0.999))
         self.scaler = torch.amp.GradScaler(self.device.type, enabled=self.device.type == "cuda")
-        self.last = None
+        self.last, self.skipped = None, 0
 
     @classmethod
     def from_pretrained(cls, sd_path, device, **kw):
         from diffusers import DDPMScheduler, UNet2DConditionModel
+        from diffusers.models.attention_processor import AttnProcessor
         unet = UNet2DConditionModel.from_pretrained(sd_path, subfolder="unet", torch_dtype=torch.float16)
+        unet.set_attn_processor(AttnProcessor())   # softmax in fp32: SDPA overflows in fp16 here
         sched = DDPMScheduler.from_pretrained(sd_path, subfolder="scheduler")
         if sched.config.prediction_type != "epsilon":
             raise SystemExit(f"{sd_path}: the scores are read as noise predictions, not {sched.config.prediction_type}")
@@ -108,7 +115,9 @@ class DistributionMatching:
             x0_real = (x_t - (1 - a).sqrt() * self.eps(x_t, t, prompt, False)) / a.sqrt()
             x0_fake = (x_t - (1 - a).sqrt() * self.eps(x_t, t, prompt, True)) / a.sqrt()
         w = 1.0 / (x - x0_real).abs().mean(dim=(1, 2, 3), keepdim=True).clamp_min(1e-4)
-        return torch.nan_to_num((x0_fake - x0_real) * w)
+        g = (x0_fake - x0_real) * w
+        finite = torch.isfinite(g).flatten(1).all(1).view(-1, 1, 1, 1)   # an overflowing image gets no gradient
+        return torch.where(finite, g, torch.zeros_like(g))
 
     def loss(self, x0, prompt):
         """Distribution-matching loss of the student outputs x0 (with gradients, on the student device)."""
@@ -126,6 +135,9 @@ class DistributionMatching:
         t = torch.randint(0, len(self.ac), (len(x),), device=self.device)
         x_t, noise, _ = self.noised(x, t)
         loss = F.mse_loss(self.eps(x_t, t, prompt.to(self.device), True), noise)
+        if not torch.isfinite(loss):   # skipped; the GradScaler would skip it too, but not its forward pass
+            self.skipped += 1
+            return float("nan")
         self.optimizer.zero_grad(set_to_none=True)
         self.scaler.scale(loss).backward()
         self.scaler.unscale_(self.optimizer)

@@ -486,7 +486,9 @@ def main(argv=None):
             loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp, taps, dm)
             scaler.scale(loss / args.grad_accum).backward()
             if dm is not None:
-                parts["dm_fake"] = dm.update_fake(prompt)
+                fake = dm.update_fake(prompt)
+                if math.isfinite(fake):   # a skipped step (overflow) is counted in dm_skipped instead
+                    parts["dm_fake"] = fake
             for k, v in parts.items():
                 sums[k] = sums.get(k, 0.0) + v / args.grad_accum
         scaler.unscale_(optimizer)
@@ -505,6 +507,8 @@ def main(argv=None):
                    "peak_mem_gb": torch.cuda.max_memory_allocated() / 2 ** 30}
             if dm is not None and dm.device != torch.device("cuda:0"):
                 rec["dm_peak_mem_gb"] = torch.cuda.max_memory_allocated(dm.device) / 2 ** 30
+            if dm is not None:
+                rec["dm_skipped"] = dm.skipped
             append_json(out / "log.jsonl", rec)
             print(json.dumps(rec), flush=True)
             sums, n_sums, t_log = {}, 0, time.time()
