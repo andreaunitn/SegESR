@@ -7224,7 +7224,49 @@
        "partial": true,
        "why": "FID peggiore di PassionSR (RealSR 148 contro 143, DRealSR 155 contro 144)",
        "kind": "compare"
-      }
+      },
+      "children": [
+       {
+        "id": "binary-osediff-recipe",
+        "title": "Ricetta finale su OSEDiff (featloss, lr 1e-5)",
+        "status": "planned",
+        "when": "29 dic",
+        "summary": "Deciso il 29 dic, da fare subito dopo la dmloss. Su OSEDiff, la base che usano PassionSR e QArtSR, la W8A8 senza training pareggia PassionSR U_W8A8 con 3,3 volte meno memoria ma perde in FID (RealSR 148,5 contro 143,4). Su FreqOrtho la featloss con lr 1e-5 ha tolto 5 punti di FID su RealSR (127,0 → 122,2): la stessa ricetta su OSEDiff può chiudere quel divario. È l'esperimento che pesa di più per il paper: battere PassionSR sulla sua stessa base.",
+        "detail": [
+         "Ipotesi: il calo di FID dei pesi a 1 bit è lo stesso sulle due basi (circa +14 su RealSR), quindi anche il recupero della featloss dovrebbe trasferirsi.",
+         "Test (fissato prima): partenza da preset/train_output/binary_lowbit/osediff_mix_hr/binary_w8a8.pt, --base osediff, MSE + LPIPS 1 (crop 32), --lambda_feat 1, --lr 1e-5, 10 000 passi (più --lambda_dm 1 se la dmloss passa). Prima un controllo sul nodo di login che la featloss funzioni con --base osediff.",
+         "Superato se su RealSR FID ≤ 143,4 e LPIPS ≤ 0,286 (PassionSR U_W8A8), e su DRealSR FID ≤ 143,7. Pareggio utile se batte solo PassionSR UV_W8A8 (RealSR 0,296 / 136,6).",
+         "Costo: un training di 10 000 passi (OSEDiff 1,0 s per passo senza featloss: qualche ora) più il benchmark su RealSR, DRealSR e DIV2K.",
+         "Probabilità: circa 35-40% di battere PassionSR U_W8A8 anche in FID. Da chiedere prima di partire."
+        ],
+        "params": [
+         [
+          "base",
+          "OSEDiff (prompt vuoto di PassionSR)"
+         ],
+         [
+          "partenza",
+          "osediff_mix_hr/binary_w8a8.pt"
+         ],
+         [
+          "lambda_feat",
+          "1"
+         ],
+         [
+          "lr",
+          "1e-5"
+         ],
+         [
+          "passi",
+          "10 000"
+         ],
+         [
+          "soglia_FID_RealSR",
+          "≤ 143,4"
+         ]
+        ]
+       }
+      ]
      },
      {
       "id": "binary-vae8",
