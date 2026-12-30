@@ -7234,7 +7234,7 @@
         "summary": "Deciso il 29 dic, da fare subito dopo la dmloss. Su OSEDiff, la base che usano PassionSR e QArtSR, la W8A8 senza training pareggia PassionSR U_W8A8 con 3,3 volte meno memoria ma perde in FID (RealSR 148,5 contro 143,4). Su FreqOrtho la featloss con lr 1e-5 ha tolto 5 punti di FID su RealSR (127,0 → 122,2): la stessa ricetta su OSEDiff può chiudere quel divario. È l'esperimento che pesa di più per il paper: battere PassionSR sulla sua stessa base.",
         "detail": [
          "Ipotesi: il calo di FID dei pesi a 1 bit è lo stesso sulle due basi (circa +14 su RealSR), quindi anche il recupero della featloss dovrebbe trasferirsi.",
-         "Test (fissato prima): partenza da preset/train_output/binary_lowbit/osediff_mix_hr/binary_w8a8.pt, --base osediff, MSE + LPIPS 1 (crop 32), --lambda_feat 1, --lr 1e-5, 10 000 passi (più --lambda_dm 1 se la dmloss passa). Prima un controllo sul nodo di login che la featloss funzioni con --base osediff.",
+         "Test (fissato prima): partenza da preset/train_output/binary_lowbit/osediff_mix_hr/binary_w8a8.pt, --base osediff, MSE + LPIPS 1 (crop 32), --lambda_feat 1, --lr 1e-5, 10 000 passi. Prima un controllo sul nodo di login che la featloss funzioni con --base osediff.",
          "Superato se su RealSR FID ≤ 143,4 e LPIPS ≤ 0,286 (PassionSR U_W8A8), e su DRealSR FID ≤ 143,7. Pareggio utile se batte solo PassionSR UV_W8A8 (RealSR 0,296 / 136,6).",
          "Costo: un training di 10 000 passi (OSEDiff 1,0 s per passo senza featloss: qualche ora) più il benchmark su RealSR, DRealSR e DIV2K.",
          "Probabilità: circa 35-40% di battere PassionSR U_W8A8 anche in FID. Da chiedere prima di partire."
@@ -7371,8 +7371,8 @@
      {
       "id": "binary-dmloss",
       "title": "Loss di distribution matching (spunto da DMQuant)",
-      "status": "running",
-      "summary": "Idea (22 dic): sostituire o affiancare l'imitazione immagine per immagine del modello FP (MSE + LPIPS) con una loss sulla distribuzione, basata su un modello di score (come la VSD di OSEDiff). DMQuant (arXiv 2612.08127) mostra che la regressione degrada i generatori a pochi bit. Mira al nostro difetto principale: FID +16 rispetto a FreqOrtho, trama a righe del W4A8.",
+      "status": "failed",
+      "summary": "Non superato, di poco (30 dic). W8A8 del modello in uso (featloss, lr 1e-5) più la dmloss, 10 000 passi: FID su RealSR 122,2 → 119,6 (soglia ≤ 119,2), LPIPS 0,252 → 0,254 (entro la soglia). DRealSR FID 134,9 → 135,1, DIV2K 31,0 → 30,5: effetto piccolo, nel rumore. Costa 2 GPU e il 15% di tempo in più. Il modello in uso resta quello senza dmloss.",
       "detail": [
        "Fonte: DMQuant, generatori one-step text-to-image a W2A4 (FID COCO da 84,6 a 52,3 su PixArt-OneStep).",
        "Costo: medio-alto. Serve un modello di score in memoria oltre a studente e insegnante (24 GB stretti: gradient checkpointing, LoRA per lo score).",
@@ -7381,7 +7381,8 @@
        "Divisione 25 dic: da provare prima sulla W4A4 (artefatti più visibili: testo spezzato, chiazze), poi sulla W8A8.",
        "Codice pronto (29 dic): segesr/dmloss.py e train.py --lambda_dm. Score reale: SD 2.1 congelato; score falso: lo stesso UNet con una LoRA di rango 4 sulle proiezioni dell'attenzione, allenata a ogni passo sulle uscite dello studente (lr 1e-4). Entrambi con il prompt vuoto. Gradiente sulle uscite del passo: (x0_falso - x0_reale) / media|x0 - x0_reale| (normalizzazione di DMD), timestep tra 20 e 980. I due score stanno su una seconda GPU (job da 2 GPU), lo studente tiene la prima. Test della repo: 139 passati.",
        "Test (fissato prima): smoke test di 50 passi su 2 GPU (memoria, velocità, loss finite). Poi la W8A8 del modello in uso (featloss, lr 1e-5) più --lambda_dm 1, 10 000 passi. Superato se il FID su RealSR scende di almeno 3 rispetto al modello in uso (122,2 → ≤ 119,2) e la LPIPS su RealSR non sale di più di 0,005 (≤ 0,257). Rischio: dettagli inventati (LPIPS e PSNR verso il GT peggiori). Probabilità: circa 30%.",
-       "Smoke test (29 dic, job 1077696, codice 2c7d757, 100 passi su 2 GPU): superato dopo la correzione di un bug, le copie dirette tra due GPU dello stesso nodo corrompono i dati (99 valori su 100 sbagliati) e producevano NaN; ora i tensori passano dalla CPU. Nessun passo dello score falso saltato, 6,0 s per passo (come senza dmloss), memoria 20,0 GB sulla GPU 0 e 15,3 GB sulla GPU 1. La dmloss cresce da 0 a 0,009, la loss dello score falso resta tra 0,09 e 0,25. Run da 10k lanciato (job 1077717, codice 2c7d757, run mix_hr_w8a8_feat_lr1e5_dm, circa 17 ore in un job, valutazione automatica _step10k)."
+       "Smoke test (29 dic, job 1077696, codice 2c7d757, 100 passi su 2 GPU): superato dopo la correzione di un bug, le copie dirette tra due GPU dello stesso nodo corrompono i dati (99 valori su 100 sbagliati) e producevano NaN; ora i tensori passano dalla CPU. Nessun passo dello score falso saltato, 6,0 s per passo (come senza dmloss), memoria 20,0 GB sulla GPU 0 e 15,3 GB sulla GPU 1. La dmloss cresce da 0 a 0,009, la loss dello score falso resta tra 0,09 e 0,25. Run da 10k lanciato (job 1077717, codice 2c7d757, run mix_hr_w8a8_feat_lr1e5_dm, circa 17 ore in un job, valutazione automatica _step10k).",
+       "Risultati (job 1077717, 17,5 ore, valutazione 1077819, codice 2c7d757). Validazione, LPIPS verso FP senza / con dmloss: 2k 0,102 / 0,106, 4k 0,082 / 0,089, 6k 0,078 / 0,080, 8k 0,082 / 0,083, 10k 0,074 / 0,076. Benchmark a 10k, senza / con dmloss: RealSR LPIPS 0,252 / 0,254, DISTS 0,203 / 0,204, FID 122,2 / 119,6, PSNR 26,54 / 26,56, MUSIQ 67,5 / 67,5, MANIQA 0,436 / 0,441; DRealSR LPIPS 0,275 / 0,277, FID 134,9 / 135,1, MANIQA 0,438 / 0,442; DIV2K LPIPS 0,288 / 0,288, DISTS 0,208 / 0,207, FID 31,0 / 30,5, MANIQA 0,405 / 0,415. Riferimenti RealSR: FreqOrtho FP 0,255 / 111,0; PassionSR W8A8 (UV) 0,296 / 136,6. Regola: NON SUPERATO (FID RealSR -2,6 contro -3 richiesto; DRealSR invariato). Lettura: con lambda_dm 1 la spinta della dmloss è piccola rispetto a MSE, LPIPS e featloss (le loss di regressione restano quasi identiche al run senza); la fedeltà non peggiora, ma il FID quasi non si muove."
       ],
       "params": [
        [
@@ -7513,7 +7514,19 @@
        ],
        "labels": []
       },
-      "updated": "2026-12-29"
+      "updated": "2026-12-29",
+      "models": [
+       "binary_mix_hr_w8a8_feat_lr1e5_dm_step10k"
+      ],
+      "compare": {
+       "label": "Dmloss",
+       "models": [
+        "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+        "binary_mix_hr_w8a8_feat_lr1e5_dm_step10k",
+        "freqortho",
+        "passionsr_uv_w8a8"
+       ]
+      }
      },
      {
       "id": "binary-sparse",
