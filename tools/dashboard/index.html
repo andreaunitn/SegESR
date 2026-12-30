@@ -283,6 +283,50 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .rm-status { white-space: nowrap; font-size: 13px; font-weight: 600; padding: 1px 8px; border-radius: 10px; border: 1px solid currentColor; }
 .rm-status.failed { color: var(--fail); } .rm-status.passed { color: var(--run); } .rm-status.running { color: var(--pend); }
 .rm-status.mixed { color: var(--accent); } .rm-status.planned, .rm-status.done { color: var(--muted); }
+/* Model section: architecture of the model in use, then the chain of the pieces added, as connected blocks.
+   Colors of the paper figures: VAE purple, 8-bit orange, 1-bit blue; the chain in the green of passed results */
+.mf { display: grid; gap: 18px; padding: 4px 2px 16px; }
+.mf-row { overflow-x: auto; padding: 2px 2px 6px; }
+.mf-h { margin: 0 0 10px; font-size: 14px; font-weight: 600; color: var(--muted); }
+.mf-note { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
+.mf-arch, .mf-parts, .mf-steps { display: flex; align-items: center; gap: 32px; }
+.mf-arch > *, .mf-parts > *, .mf-steps > li { position: relative; flex: none; }
+/* Connectors: a line across the gap before every block but the first, with an arrow head */
+.mf-arch > * + *::before, .mf-parts > * + *::before, .mf-steps > li + li::before {
+  content: ""; position: absolute; right: 100%; top: 50%; width: 32px; border-top: 2px solid var(--muted); transform: translateY(-50%); }
+.mf-arch > * + *::after, .mf-parts > * + *::after, .mf-steps > li + li::after {
+  content: ""; position: absolute; right: 100%; top: 50%; transform: translateY(-50%);
+  border: 6px solid transparent; border-left: 8px solid var(--muted); border-right: 0; }
+.mf-parts { gap: 22px; }
+.mf-parts > * + *::before { width: 22px; border-top-width: 1.5px; }
+.mf-parts > * + *::after { border-width: 5px; border-left-width: 6px; border-right: 0; }
+.mf-a { --c: var(--muted); display: flex; flex-direction: column; justify-content: center; align-items: center; min-height: 58px; min-width: 112px;
+  padding: 8px 14px; text-align: center; border: 1.5px solid var(--c); border-radius: 9px;
+  background: color-mix(in srgb, var(--c) 12%, var(--panel)); }
+.mf-at { font-size: 15px; font-weight: 650; line-height: 1.25; white-space: nowrap; }
+.mf-a small { font-size: 12.5px; color: var(--muted); line-height: 1.3; white-space: nowrap; }
+.mf-a.img { min-width: 58px; border-style: dashed; background: var(--panel); }
+.mf-a.vae { --c: #9673a6; }
+.mf-a.q8 { --c: #e67e22; min-width: 124px; }
+.mf-a.q1 { --c: #5b6bb5; min-width: 124px; }
+.mf-a.unet { --c: var(--text); padding: 8px 14px 9px; gap: 7px; background: var(--panel); border-width: 2px; border-radius: 12px; }
+.mf-steps { list-style: none; margin: 0; padding: 0; gap: 26px; }
+.mf-steps > li + li::before { width: 26px; border-top: 4px solid var(--run); }
+.mf-steps > li + li::after { border-left-color: var(--run); border-width: 8px; border-left-width: 10px; border-right: 0; }
+.mf-b { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; column-gap: 4px; min-width: 112px; min-height: 58px;
+  align-content: center; padding: 8px 12px; font: inherit; color: var(--text); cursor: pointer; text-align: center;
+  border: 1.5px solid color-mix(in srgb, var(--run) 55%, var(--border)); border-radius: 10px;
+  background: color-mix(in srgb, var(--run) 7%, var(--panel)); }
+.mf-bt { font-size: 15px; font-weight: 650; line-height: 1.25; white-space: nowrap; }
+.mf-plus { font-size: 15px; font-weight: 700; color: var(--run); }
+.mf-tag { flex-basis: 100%; font-size: 12.5px; color: var(--muted); line-height: 1.3; }
+.base .mf-b { border-color: var(--border); background: var(--panel); }
+.current .mf-b { border: 2px solid var(--run); background: color-mix(in srgb, var(--run) 16%, var(--panel)); }
+.current .mf-tag { color: var(--run); font-weight: 600; }
+.mf-b:hover { border-color: var(--muted); }
+.current .mf-b:hover { border-color: var(--run); }
+.mf-b.sel { box-shadow: 0 0 0 2px var(--accent); }
+.mf-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 </style>
 </head>
 <body>
@@ -296,10 +340,8 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 </header>
 <main>
   <div id="banner"></div>
-  <section id="model" class="rm-sec" aria-label="Il nostro modello"><div class="rm-head"><h2>Il nostro modello</h2><div class="rm-tools">
-      <button type="button" data-rm-all="open" data-rm-tree="model">Espandi tutto</button><button type="button" data-rm-all="close" data-rm-tree="model">Comprimi tutto</button></div>
-      <div class="rm-legend"></div><p class="rm-intro">Solo le direzioni che hanno funzionato, anche in parte. La linea spessa, da sinistra a destra, è il modello in uso: si parte da FreqOrtho-SR pieno e ogni passo aggiunge un pezzo. I rami con la linea sottile non fanno parte del modello in uso. Le schede sono le stesse della roadmap.</p><span class="rm-updated"></span></div>
-    <div class="rm-scroll"></div><div class="rm-detail" data-rm-panel="model" aria-live="polite"></div></section>
+  <section id="model" class="rm-sec" aria-label="Il nostro modello"><div class="rm-head"><h2>Il nostro modello</h2><span class="rm-updated"></span></div>
+    <div class="mf"></div><div class="rm-detail" data-rm-panel="model" aria-live="polite"></div></section>
   <section id="roadmap" class="rm-sec" aria-label="Roadmap"><div class="rm-head"><h2>Roadmap</h2><div class="rm-tools">
       <button type="button" data-rm-all="open" data-rm-tree="main">Espandi tutto</button><button type="button" data-rm-all="close" data-rm-tree="main">Comprimi tutto</button>
       <button type="button" data-rm-hide aria-pressed="false">Nascondi chiusi</button></div>
@@ -947,6 +989,43 @@ function renderTree(sec, root, tree, index) {
   return treeChanged;
 }
 
+// Model section: the architecture of the model in use (roadmap.model.arch) and, below, the chain of the pieces added
+// to it (root, then each "chain" child), as connected blocks with the short model.label; a block opens its node
+function mfArch(arch, alt, note) {
+  if (!(arch || []).length) return "";
+  const box = b => b.parts
+    ? `<div class="mf-a unet"><span class="mf-at">${esc(b.t)}</span><div class="mf-parts">${b.parts.map(box).join("")}</div>${b.s ? `<small>${esc(b.s)}</small>` : ""}</div>`
+    : `<div class="mf-a ${esc(b.k || "")}"><span class="mf-at">${esc(b.t)}</span>${b.s ? `<small>${esc(b.s)}</small>` : ""}</div>`;
+  return `<div class="mf-row"><h3 class="mf-h">Com'è fatto</h3><div class="mf-arch" role="img" aria-label="${esc(alt || "")}">${arch.map(box).join("")}</div>${note ? `<p class="mf-note">${esc(note)}</p>` : ""}</div>`;
+}
+function mfChain(root) {
+  const steps = [root];
+  for (let n = root; ;) {
+    n = (n.children || []).find(c => c.model && c.model.kind === "chain");
+    if (!n) break;
+    steps.push(n);
+  }
+  return steps;
+}
+function renderModelFlow(sec, root) {
+  const steps = mfChain(root), ids = new Set(steps.map(n => n.id));
+  if (!ids.has(rmSel.model)) rmSel.model = steps[steps.length - 1].id;
+  sec.querySelector(".rm-updated").textContent = roadmap.updated
+    ? `aggiornata il ${new Date(roadmap.updated).toLocaleDateString("it-IT", { day: "numeric", month: "long" })}` : "";
+  const block = (n, i) => {
+    const on = rmSel.model === n.id && !rmHid.model, last = i === steps.length - 1;
+    const label = (n.model && n.model.label) || n.label || n.title;
+    return `<li class="${i === 0 ? "base" : ""}${last ? " current" : ""}"><button class="mf-b${on ? " sel" : ""}" data-rm="${esc(n.id)}" data-rm-tree="model"
+      aria-expanded="${on}" title="${esc(n.title)}">${i ? `<span class="mf-plus" aria-hidden="true">+</span>` : ""}<span class="mf-bt">${esc(label)}</span>${last ? `<span class="mf-tag">in uso</span>` : i === 0 ? `<span class="mf-tag">base</span>` : ""}</button></li>`;
+  };
+  setHTML(sec.querySelector(".mf"), mfArch(root.arch, root.arch_alt, root.arch_note)
+    + `<div class="mf-row"><h3 class="mf-h">Come ci siamo arrivati</h3><ol class="mf-steps">${steps.map(block).join("")}</ol></div>`);
+  const det = sec.querySelector(".rm-detail");
+  det.hidden = rmHid.model;
+  setHTML(det, rmHid.model ? "" : rmDetail(rmModelIndex[rmSel.model], "model"));
+  det.classList.toggle("has-dg", !!det.querySelector(".rm-diagram"));
+}
+
 function renderRoadmap() {
   if (!roadmap) return;
   Object.keys(rmIndex).forEach(k => delete rmIndex[k]);
@@ -956,7 +1035,7 @@ function renderRoadmap() {
   const model = document.getElementById("model");
   model.hidden = !rmModelRoot;
   let changed = renderTree(document.getElementById("roadmap"), roadmap.root, "main", rmIndex);
-  if (rmModelRoot) changed = renderTree(model, rmModelRoot, "model", rmModelIndex) || changed;
+  if (rmModelRoot) renderModelFlow(model, rmModelRoot);
   if (changed) rmSpines();
 }
 

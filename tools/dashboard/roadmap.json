@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-26",
+ "updated": "2026-12-30",
  "root": {
   "id": "segesr",
   "title": "SegESR verso ICCV 2027",
@@ -3808,11 +3808,6 @@
         ]
        ],
        "labels": []
-      },
-      "model": {
-       "parent": "model",
-       "role": "Dove sta il danno: i blocchi ad alta risoluzione (16% dei pesi) fanno quasi tutto il crollo a 1 bit",
-       "kind": "analysis"
       }
      },
      {
@@ -5201,7 +5196,8 @@
        "role": "Pesi della UNet a 1 bit (α·sign(W)), segni allenati per distillazione da FreqOrtho",
        "partial": true,
        "why": "da sola perde la texture (RealSR MUSIQ 56,6 contro 69,0, FID 180 contro 111)",
-       "kind": "chain"
+       "kind": "chain",
+       "label": "Pesi 1-bit"
       }
      },
      {
@@ -5710,7 +5706,8 @@
        "role": "+ LPIPS su ritagli 32×32 nella distillazione",
        "partial": true,
        "why": "migliora tutte le metriche percettive ma resta lontana da FreqOrtho (FID 168)",
-       "kind": "chain"
+       "kind": "chain",
+       "label": "Loss LPIPS"
       }
      },
      {
@@ -6221,7 +6218,8 @@
       "model": {
        "parent": "binary-w1-lpips",
        "role": "+ blocchi ad alta risoluzione in fp16 (mix_hr): UNet 404 MB, quasi pari a FreqOrtho",
-       "kind": "chain"
+       "kind": "chain",
+       "label": "Blocchi HR protetti"
       }
      },
      {
@@ -6374,7 +6372,8 @@
       "model": {
        "parent": "binary-mix",
        "role": "+ attivazioni a 8 bit nei layer a 1 bit, con la sola calibrazione",
-       "kind": "chain"
+       "kind": "chain",
+       "label": "Attivazioni 8-bit"
       }
      },
      {
@@ -6902,7 +6901,8 @@
       "model": {
        "parent": "binary-act",
        "role": "+ blocchi ad alta risoluzione a 8 bit (W8A8): il modello in uso, UNet 264 MB",
-       "kind": "chain"
+       "kind": "chain",
+       "label": "Blocchi HR 8-bit"
       }
      },
      {
@@ -6971,11 +6971,6 @@
         "passionsr_uv_w8a8",
         "passionsr_uv_w6a6"
        ]
-      },
-      "model": {
-       "parent": "binary-lowbit",
-       "role": "Batte PassionSR W8A8 con una UNet 3,3 volte più piccola (base diversa)",
-       "kind": "compare"
       },
       "children": [
        {
@@ -7218,13 +7213,6 @@
         "binary_osediff_mix_hr_w8a8"
        ]
       },
-      "model": {
-       "parent": "binary-lowbit",
-       "role": "La stessa ricetta su OSEDiff: pari a PassionSR con 3,3 volte meno memoria",
-       "partial": true,
-       "why": "FID peggiore di PassionSR (RealSR 148 contro 143, DRealSR 155 contro 144)",
-       "kind": "compare"
-      },
       "children": [
        {
         "id": "binary-osediff-recipe",
@@ -7361,11 +7349,6 @@
         ]
        ],
        "labels": []
-      },
-      "model": {
-       "parent": "binary-lowbit",
-       "role": "VAE a 8 bit: encoder gratis, decoder al limite della soglia (VAE da 167 a 84 MB); non ancora nel modello in uso",
-       "kind": "variant"
       }
      },
      {
@@ -7736,13 +7719,6 @@
         "binary_mix_hr_w4a4r_last30k",
         "binary_mix_hr_w4a4r_best26k"
        ]
-      },
-      "model": {
-       "parent": "binary-lowbit",
-       "role": "Punto spinto W4A4 (194 MB): rotazione dei canali per le attivazioni a 4 bit",
-       "partial": true,
-       "why": "pari al W4A8 ma sotto il W8A8 in FID, con artefatti visibili",
-       "kind": "variant"
       }
      },
      {
@@ -7792,7 +7768,7 @@
        ]
       ],
       "diagram": {
-       "alt": "W4A8 addestrato con MSE e LPIPS più una loss sulle feature intermedie rispetto a FreqOrtho FP",
+       "alt": "W8A8 addestrata con MSE, LPIPS e la featloss (feature dei 9 blocchi della UNet) rispetto a FreqOrtho FP",
        "nodes": [
         {
          "id": "lr",
@@ -7812,11 +7788,11 @@
         {
          "id": "unet",
          "k": "new",
-         "t": "UNet W4A8 (202 MB)",
+         "t": "UNet W8A8 (264 MB)",
          "x": 218,
          "y": 0,
          "w": 260,
-         "s": "pesi 4 e 1 bit, attivazioni 8"
+         "s": "pesi 8 e 1 bit, attivazioni 8"
         },
         {
          "id": "dec",
@@ -7846,10 +7822,10 @@
          "id": "feat",
          "k": "op",
          "t": "feature",
-         "x": 330,
+         "x": 300,
          "y": 130,
-         "w": 110,
-         "s": "basso rango / patch"
+         "w": 160,
+         "s": "9 blocchi, MSE relativa"
         }
        ],
        "edges": [
@@ -7887,7 +7863,8 @@
        "parent": "binary-lowbit",
        "kind": "chain",
        "current": true,
-       "role": "+ imitazione delle feature dei 9 blocchi della UNet (featloss), learning rate 1e-5: il modello in uso, W8A8 FID RealSR da 127 a 122, LPIPS sotto FreqOrtho FP"
+       "role": "+ imitazione delle feature dei 9 blocchi della UNet (featloss), learning rate 1e-5: il modello in uso, W8A8 FID RealSR da 127 a 122, LPIPS sotto FreqOrtho FP",
+       "label": "Featloss, lr 1e-5"
       },
       "models": [
        "binary_mix_hr_w8a8_feat_lr1e5_step10k",
@@ -8039,13 +8016,6 @@
        "labels": []
       },
       "when": "26 dic",
-      "model": {
-       "parent": "binary-mix",
-       "kind": "analysis",
-       "partial": true,
-       "role": "La scelta dei blocchi tenuti a più bit (mix_hr) si ottiene in automatico, la stessa su FreqOrtho e OSEDiff",
-       "why": "per singolo layer o per unità la scelta automatica è peggio di mix_hr"
-      },
       "updated": "2026-12-26"
      },
      {
@@ -8100,14 +8070,7 @@
         "70"
        ]
       ],
-      "updated": "2026-12-26",
-      "model": {
-       "parent": "binary-lowbit",
-       "kind": "analysis",
-       "partial": true,
-       "role": "Kernel CPU W1A8 a tabelle per i layer a 1 bit: 2,4 volte più veloci dell'INT8",
-       "why": "misurato: UNet 1,08 volte l'INT8 a 16 thread, pipeline solo 1-5% perché la VAE è il 70% del tempo"
-      }
+      "updated": "2026-12-26"
      },
      {
       "id": "binary-prog",
@@ -8594,11 +8557,11 @@
   "title": "FreqOrtho-SR pieno (punto di partenza)",
   "status": "done",
   "when": "5 dic",
-  "summary": "Il modello di partenza: FreqOrtho-SR, SR in un passo su Stable Diffusion 2.1, a precisione piena (UNet 1760 MB). RealSR: PSNR 26,39, LPIPS 0,255, FID 111, MUSIQ 69,0. Seguendo la linea evidenziata si arriva al modello in uso, il W8A8 (UNet 264 MB).",
+  "summary": "Il modello di partenza: FreqOrtho-SR, SR in un passo su Stable Diffusion 2.1, a precisione piena (UNet 1760 MB). RealSR: PSNR 26,39, LPIPS 0,255, FID 111,0, MUSIQ 69,0. Ogni blocco della catena aggiunge un pezzo; l'ultimo è il modello in uso (UNet 264 MB).",
   "detail": [
-   "Modello in uso (W8A8): pesi della UNet a 1 bit (α·sign(W), STE) allenati per distillazione da questo modello (MSE sulle latenti + LPIPS su ritagli 32×32, 30 000 passi); blocchi ad alta risoluzione (down0, down1, up2, up3) e attivazioni a 8 bit senza training (binary/make_lowbit.py); VAE in fp16. RealSR: LPIPS 0,259, FID 127, MUSIQ 67,6.",
-   "Linea del modello in uso: W1 → LPIPS → blocchi ad alta risoluzione in fp16 (mix_hr) → attivazioni a 8 bit → blocchi ad alta risoluzione a 8 bit (W8A8). Rami laterali: analisi (sensibilità per gruppi), varianti (VAE a 8 bit, W4A4 con rotazione), confronti (PassionSR, la stessa ricetta su OSEDiff).",
-   "Difetto aperto: FID circa +14 rispetto al modello pieno, su FreqOrtho e su OSEDiff. Prossimi: precisione automatica (binary-auto), velocità reale (binary-speed), perdite sulla distribuzione (binary-dmloss, binary-featloss)."
+   "Modello in uso (mix_hr_w8a8_feat_lr1e5, passo 10k): VAE in fp16; UNet con pesi a 1 bit (α·sign(W), STE) nei blocchi interni (down2, down3, mid, up0, up1) e a 8 bit nei blocchi ad alta risoluzione (down0, down1, up2, up3), attivazioni a 8 bit. Pesi a 1 bit allenati per distillazione da questo modello (MSE sulle latenti + LPIPS su ritagli 32×32, 30 000 passi), poi 8 bit senza training (binary/make_lowbit.py), poi 10 000 passi di distillazione con la featloss e lr 1e-5.",
+   "RealSR: LPIPS 0,252, DISTS 0,203, FID 122,2, PSNR 26,54, MUSIQ 67,5. DRealSR: LPIPS 0,275, FID 134,9. DIV2K: LPIPS 0,288, FID 31,0.",
+   "Difetto aperto: FID circa +11 rispetto al modello pieno su RealSR (+7 su DIV2K). La dmloss a peso 1 l'ha ridotto di poco (non superata); in corso le prove a peso 5 e 10."
   ],
   "params": [
    [
@@ -8630,6 +8593,51 @@
     "passionsr_u_w8a8",
     "passionsr_uv_w8a8"
    ]
-  }
+  },
+  "label": "FreqOrtho-SR pieno",
+  "arch": [
+   {
+    "k": "img",
+    "t": "LR"
+   },
+   {
+    "k": "vae",
+    "t": "Encoder VAE",
+    "s": "fp16"
+   },
+   {
+    "k": "unet",
+    "t": "UNet",
+    "s": "attivazioni 8-bit",
+    "parts": [
+     {
+      "k": "q8",
+      "t": "Blocchi HR",
+      "s": "pesi 8-bit"
+     },
+     {
+      "k": "q1",
+      "t": "Blocchi interni",
+      "s": "pesi 1-bit"
+     },
+     {
+      "k": "q8",
+      "t": "Blocchi HR",
+      "s": "pesi 8-bit"
+     }
+    ]
+   },
+   {
+    "k": "vae",
+    "t": "Decoder VAE",
+    "s": "fp16"
+   },
+   {
+    "k": "img",
+    "t": "SR"
+   }
+  ],
+  "arch_alt": "Modello in uso: LR, encoder VAE in fp16, UNet con i blocchi ad alta risoluzione (down0, down1, up2, up3) a pesi 8 bit e i blocchi interni a pesi 1 bit, attivazioni a 8 bit, decoder VAE in fp16, SR",
+  "arch_note": "HR: i blocchi ad alta risoluzione della UNet (down0, down1, up2, up3). Interni: down2, down3, mid, up0, up1."
  }
 }
