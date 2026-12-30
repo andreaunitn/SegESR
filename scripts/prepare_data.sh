@@ -6,12 +6,12 @@
 #   SAVE_DIR  output training folder (default: preset/datasets/train_datasets/LSDIR)
 #
 # Environment variables:
-#   RAM_FT_PATH  DAPE weights (default: preset/models/DAPE.pth)
 #   EPOCHS       degradation epochs for make_paired_data.py (default: 1)
 #   WITH_GT_SEG  "true" to also save SAM 2 binary masks of the GT images in 'gt_seg/' (default: false)
 #
-# Resulting layout (read by segesr/dataloaders/paired_dataset.py):
-#   SAVE_DIR/gt  sr_bicubic  lr  tag  dape_embeds  sam_embeds  seg_embeds  [gt_seg]
+# Resulting layout (read by train.py):
+#   SAVE_DIR/gt  sr_bicubic  lr  tag  sam_embeds  seg_embeds  [gt_seg]
+# (The SeeSR-based SegESR also needed DAPE embeddings: archive/segesr_seesr/data_tools/make_dape_embeds.py.)
 
 set -euo pipefail
 
@@ -24,13 +24,12 @@ fi
 
 read -r -a GT_DIRS <<< "$1"
 SAVE_DIR="${2:-preset/datasets/train_datasets/LSDIR}"
-RAM_FT_PATH="${RAM_FT_PATH:-preset/models/DAPE.pth}"
 EPOCHS="${EPOCHS:-1}"
 WITH_GT_SEG="${WITH_GT_SEG:-false}"
 
 export PYTHONWARNINGS="ignore"
 
-echo "--- Step 1/4: Degraded LR / GT pairs ---"
+echo "--- Step 1/3: Degraded LR / GT pairs ---"
 # Run once: regenerating the pairs would no longer match the tags and embeddings of the next steps
 PAIRS_DONE="$SAVE_DIR/.paired_data.done"
 if [ -f "$PAIRS_DONE" ]; then
@@ -40,17 +39,10 @@ else
     touch "$PAIRS_DONE"
 fi
 
-echo "--- Step 2/4: RAM tags ---"
+echo "--- Step 2/3: RAM tags ---"
 python data_tools/make_tags.py --root_path "$SAVE_DIR" --skip_existing
 
-echo "--- Step 3/4: DAPE embeddings ---"
-python data_tools/make_dape_embeds.py \
-    --image_dir "$SAVE_DIR/sr_bicubic" \
-    --embed_dir "$SAVE_DIR/dape_embeds" \
-    --ram_ft_path "$RAM_FT_PATH" \
-    --skip_existing
-
-echo "--- Step 4/4: SAM 2 embeddings and mask logits ---"
+echo "--- Step 3/3: SAM 2 embeddings and mask logits ---"
 python data_tools/sam_processing.py \
     --image_dir "$SAVE_DIR/sr_bicubic" \
     --embed_dir "$SAVE_DIR/sam_embeds" \

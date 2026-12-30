@@ -5,7 +5,7 @@
 #SBATCH --mem=16G
 #SBATCH --output=slurm_logs/%x_%j.log
 #
-# One-time setup of the FiDeSR baseline, in the environment of cluster/setup_bibandsr.sh (run that first):
+# One-time setup of the FiDeSR baseline, in the environment of cluster/setup_onestep.sh (run that first):
 #   preset/external/FiDeSR             FiDeSR code at a pinned commit (GitHub archive, Apache-2.0)
 #   preset/models/fidesr/fidesr.pkl    FiDeSR weights (Hugging Face jmjin2/FiDeSR, Apache-2.0)
 # SD 2.1-base and RAM (preset/models/ram_swin_large_14m.pth) are already there.
@@ -31,14 +31,14 @@ fi
 echo "FiDeSR at $(cat "$dir/.commit")"
 
 echo "--- 2/3: Weights (preset/models)"
-in_bibandsr python - <<'PY'
+in_onestep python - <<'PY'
 from huggingface_hub import hf_hub_download
 hf_hub_download("jmjin2/FiDeSR", "fidesr.pkl", local_dir="preset/models/fidesr")
 PY
 ls -l preset/models/fidesr preset/models/ram_swin_large_14m.pth
 
 echo "--- 3/3: Checks"
-in_bibandsr python - <<'PY'
+in_onestep python - <<'PY'
 import torch
 # FiDeSR loads its weights with torch.load and the default of torch 2.6 (weights_only=True)
 sd = torch.load("preset/models/fidesr/fidesr.pkl", weights_only=True)

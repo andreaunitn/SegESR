@@ -1,7 +1,8 @@
 """
 Collects the metrics written by `data_tools/metrics.py` (metrics/<dataset>/results_<name>.json) into one table
 per dataset, with the best value of each metric marked. With --prefix finestruct it shows the fine-structure
-metrics of `data_tools/fine_structure.py` instead, with --prefix seedspread those of `archive/track_a/data_tools/seed_spread.py`.
+metrics of `data_tools/fine_structure.py` instead, with --prefix seghall those of `data_tools/seg_hallucination.py`,
+with --prefix seedspread those of `archive/track_a/data_tools/seed_spread.py`.
 
 Usage (standard library only, no container needed):
     python3 data_tools/results_table.py                              # every result
@@ -57,6 +58,15 @@ METRICS = {
     "seed_share_midlow": (None, 3),
     "seed_share_midhigh": (None, 3),
     "seed_share_high": (None, 3),
+    # data_tools/seg_hallucination.py (seghall_<name>.json)
+    "seg_recall": (True, 4),
+    "seg_precision": (True, 4),
+    "seg_f": (True, 4),
+    "lost_area": (False, 4),
+    "invented_area": (False, 4),
+    "covering": (True, 4),
+    "sem_acc": (True, 4),
+    "sem_miou": (True, 4),
 }
 
 def load_results(metrics_dir, prefix="results"):
