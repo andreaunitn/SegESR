@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-30",
+ "updated": "2026-12-31",
  "root": {
   "id": "segesr",
   "title": "SegESR verso ICCV 2027",
@@ -7035,6 +7035,46 @@
           "updated": "2026-12-26"
          }
         ]
+       },
+       {
+        "id": "binary-repro",
+        "title": "Riproduzione dei metodi di confronto con il nostro protocollo",
+        "status": "running",
+        "when": "31 dic",
+        "summary": "Deciso il 31 dic: tutti i metodi della tabella principale del paper e quelli di contesto, riprodotti con il codice e i pesi ufficiali sulle stesse immagini LR e con lo stesso codice delle metriche (RealSR, DRealSR, DIV2K). Codice in reproduce/, una cartella per metodo. QArtSR, le baseline PTQ generiche, TOC-SR, SPGSR, PocketSR ed Edge-SD-SR non hanno codice o pesi pubblici: restano i numeri degli articoli.",
+        "detail": [
+         "Tabella principale: OSEDiff e PassionSR (già fatti), SinSR, BiMaCoSR, AdcSR, TinySR.",
+         "Contesto: ResShift (v3, 4 passi), StableSR (200 passi), DiffBIR (v2, 50 passi), PASD (20 passi), S3Diff, TSD-SR, InvSR; SeeSR e PiSA-SR già fatti.",
+         "Ogni metodo: reproduce/<metodo>/setup.sh (codice a commit fisso, pesi, ambiente) e infer.sh (il comando del README); i job con reproduce/submit_all.sh, uno per metodo o per dataset per i più lenti.",
+         "Unici cambi rispetto ai comandi ufficiali, nessuno sul modello: percorsi locali; AdcSR con padding a multipli di 16 per le immagini intere; DiffBIR con la VAE a tasselli (le immagini intere non entrano in 24 GB); niente xformers (attenzione PyTorch); valutazioni interne degli script disattivate.",
+         "Da fare dopo: PassionSR applicato a FreqOrtho (calibrazione con il loro codice), non è una riproduzione."
+        ],
+        "compare": {
+         "label": "Metodi di confronto",
+         "models": [
+          "freqortho",
+          "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+          "osediff",
+          "sinsr",
+          "passionsr_u_w8a8",
+          "passionsr_uv_w8a8",
+          "passionsr_u_w6a6",
+          "passionsr_uv_w6a6",
+          "bimacosr",
+          "adcsr",
+          "tinysr",
+          "resshift",
+          "stablesr",
+          "diffbir",
+          "pasd",
+          "seesr",
+          "s3diff",
+          "pisasr",
+          "tsdsr",
+          "invsr"
+         ]
+        },
+        "updated": "2026-12-31"
        }
       ],
       "updated": "2026-12-26"

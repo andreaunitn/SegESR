@@ -5,7 +5,7 @@ settings, for the comparison of the binary direction (roadmap node binary-compar
 The official script (preset/external/PassionSR/inference_single.py) reads the images from fixed dataset paths and builds
 SD 2.1-base from the original LDM checkpoint v2-1_512-ema-pruned.ckpt, which is no longer on Hugging Face. This script
 runs the same model class (OSEDiff_test), resizing and color fix on any folder, and builds SD 2.1-base from our
-diffusers UNet and VAE with the official diffusers conversion (convert_diffusers_to_sd.py, cluster/setup_passionsr.sh).
+diffusers UNet and VAE with the official diffusers conversion (convert_diffusers_to_sd.py, reproduce/passionsr/setup.sh).
 The text encoder is not built: PassionSR uses a stored empty-prompt embedding. Any UNet or VAE weight missing after the
 conversion stops the script.
     --config  one of the official inference configs, relative to the PassionSR folder, e.g.
@@ -15,7 +15,7 @@ It also prints the mean time per image (the quantization is simulated, as in the
 
 It must run from the PassionSR code folder, whose modules import from the working directory, with
 preset/external/passionsr_deps on PYTHONPATH:
-    cd preset/external/PassionSR && PYTHONPATH=<repo>/preset/external/passionsr_deps python <repo>/data_tools/passionsr_test.py \
+    cd preset/external/PassionSR && PYTHONPATH=<repo>/preset/external/passionsr_deps python <repo>/reproduce/passionsr/passionsr_test.py \
         --config scripts/inference/config/saw_sep/U/saw_W8A8.yaml --weights_dir <repo>/preset/models/passionsr \
         --sd_path <SD 2.1-base> -i <LR dir> -o <output dir>
 """
@@ -167,7 +167,7 @@ def main(argv=None):
         if part in quant and "quant_ckpt" in quant[part]:
             quant[part]["quant_ckpt"] = os.path.join(args.weights_dir, quant[part]["quant_ckpt"].removeprefix("weights/"))
             if quant["quantize"] and not os.path.exists(quant[part]["quant_ckpt"]):
-                raise SystemExit(f"Missing {quant[part]['quant_ckpt']}: run cluster/setup_passionsr.sh")
+                raise SystemExit(f"Missing {quant[part]['quant_ckpt']}: run reproduce/passionsr/setup.sh")
     official.load_model_from_config = sd_loader(args.sd_path)
 
     seed_everything(opt["basic_config"]["seed"])

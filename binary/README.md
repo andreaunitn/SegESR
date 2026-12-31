@@ -35,4 +35,4 @@ Each test fixes its pass/fail rules in its docstring before the results; outcome
 
 ## Baselines
 
-PassionSR (`data_tools/passionsr_test.py`, `cluster/setup_passionsr.sh`) and OSEDiff run through `cluster/onestep_baselines.sh`.
+PassionSR (`reproduce/passionsr/`), the other compared methods (`reproduce/`) and OSEDiff run through `cluster/onestep_baselines.sh`.

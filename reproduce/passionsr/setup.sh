@@ -10,11 +10,12 @@
 #   preset/external/passionsr_deps/convert_diffusers_to_sd.py   the official diffusers script (v0.25.0) that maps
 #                                      diffusers weights to the original LDM format: PassionSR builds SD 2.1-base from
 #                                      the LDM checkpoint v2-1_512-ema-pruned.ckpt, no longer on Hugging Face, so
-#                                      data_tools/passionsr_test.py converts our diffusers UNet and VAE instead
+#                                      reproduce/passionsr/passionsr_test.py converts our diffusers UNet and VAE instead
 # The OSEDiff weights it quantizes ship with its code (preset/models/osediff.ckpt there).
-# Inference: data_tools/passionsr_test.py, through cluster/onestep_baselines.sh (models passionsr_u_w8a8, ...).
+# Inference: reproduce/passionsr/infer.sh (reproduce/passionsr/passionsr_test.py), through
+#   cluster/onestep_baselines.sh (models passionsr_u_w8a8, ...).
 #
-# Usage (from the repository root): bash cluster/setup_passionsr.sh
+# Usage (from the repository root): bash reproduce/passionsr/setup.sh
 # Safe to re-run: what already exists is reused.
 
 set -euo pipefail

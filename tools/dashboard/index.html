@@ -82,6 +82,7 @@ table.rel-test tr.ds-first td { border-top: 1px solid var(--border); }
 .test-row .progress { margin: 4px 0; }
 details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 .models { display: flex; flex-wrap: wrap; gap: 6px 16px; margin-bottom: 12px; font-size: 15px; }
+.model-group > .muted { display: block; font-size: 13px; margin-bottom: 4px; }
 .models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 /* Comparison presets of the Valutazioni section ("compare" of the roadmap nodes) */
 .presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
@@ -538,8 +539,11 @@ const HIDDEN_MODELS = new Set(["segesr_checkpoint-15000", "segesr_checkpoint-150
   "freqortho_sam_zero"]);
 const isOurModel = m => (m === "seesr" || m.startsWith("segesr") || m.startsWith("freqortho") || m.startsWith("binary"))
   && !HIDDEN_MODELS.has(m);
-// Baselines of the current comparison (roadmap: binary-compare), shown next to our models in testing and evaluations
-const isShownModel = m => isOurModel(m) || m.startsWith("passionsr") || m === "osediff";
+// The methods we compare with, reproduced with our protocol (reproduce/), shown in their own group of the evaluations
+const COMPARISON_METHODS = ["osediff", "pisasr", "passionsr", "sinsr", "bimacosr", "adcsr", "tinysr", "tsdsr", "s3diff",
+  "invsr", "resshift", "stablesr", "diffbir", "pasd"];
+const isComparisonModel = m => COMPARISON_METHODS.some(p => m === p || m.startsWith(p + "_"));
+const isShownModel = m => isOurModel(m) || isComparisonModel(m);
 
 const PHASES = { generation: "Generazione", metrics: "Metriche", done: "Completato", queued: "In coda", stopped: "Interrotto",
   sam2: "SAM 2", m2f: "Mask2Former", loading: "Avvio" };
@@ -646,7 +650,11 @@ function renderEval(evaluations) {
   const presets = evalPresets.length ? `<div class="presets"><span class="muted">Confronti:</span>${evalPresets.map(p =>
     `<button data-preset="${esc(p.id)}" aria-pressed="${pressed(p)}" title="${esc(p.models.join(", "))}">${esc(p.label)}</button>`).join("")}`
     + `<button data-preset="" aria-pressed="false">Nessuno</button></div>` : "";
-  body("eval").innerHTML = presets + `<div class="models">${models.map(m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`).join("")}</div>`
+  const box = m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`;
+  const ours = models.filter(m => !isComparisonModel(m)), others = models.filter(isComparisonModel);
+  body("eval").innerHTML = presets
+    + `<div class="model-group"><span class="muted">I nostri modelli</span><div class="models">${ours.map(box).join("")}</div></div>`
+    + (others.length ? `<div class="model-group"><span class="muted">Metodi di confronto (riprodotti con il nostro protocollo)</span><div class="models">${others.map(box).join("")}</div></div>` : "")
     + (chosen.length ? `<div class="scroll"><table class="metrics"><tr><th>Metrica</th>${chosen.map(m => `<th class="num">${esc(m)}</th>`).join("")}</tr>${rows}</table></div>`
       + `<p class="legend"><b>grassetto</b>: migliore · <u>sottolineato</u>: secondo · accanto a ogni valore la differenza dalla baseline, il primo modello selezionato (${esc(chosen[0])})</p>` : `<p class="muted">Seleziona almeno un modello.</p>`);
 }
