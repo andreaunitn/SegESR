@@ -416,6 +416,7 @@ let data = null;
 let doneRunsOpen = false;
 let doneTestsOpen = false;
 let historyOpen = false;   // the job history starts folded, and stays as the user left it across refreshes
+let errorsOpen = true;     // the errors start unfolded (to be seen), and stay as the user left them across refreshes
 const selectedSample = {};
 
 function renderJobs(jobs) {
@@ -704,9 +705,9 @@ function renderErrors(errors) {
     return e.state === "RUNNING" || (job && (date(job.end) || new Date()) > Date.now() - 3 * DAY);
   });
   count("errors", `(${recent.length})`);
-  body("errors").innerHTML = recent.length ? `<table><tr><th>ID</th><th>Nome</th><th>Stato</th><th>Errore</th><th>Log</th></tr>
+  body("errors").innerHTML = recent.length ? `<details ${errorsOpen ? "open" : ""} ontoggle="errorsOpen = this.open"><summary>Mostra gli errori (${recent.length})</summary><table><tr><th>ID</th><th>Nome</th><th>Stato</th><th>Errore</th><th>Log</th></tr>
     ${recent.map(e => `<tr><td>${esc(e.jobid)}</td><td>${esc(e.jobname)}</td><td>${badge(e.state)}</td>
-      <td style="white-space:normal">${esc(e.error || "nessun traceback nel log")}</td><td class="muted">${esc(e.log)}</td></tr>`).join("")}</table>`
+      <td style="white-space:normal">${esc(e.error || "nessun traceback nel log")}</td><td class="muted">${esc(e.log)}</td></tr>`).join("")}</table></details>`
     : `<p class="muted">Nessun errore.</p>`;
 }
 
