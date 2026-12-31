@@ -7,7 +7,7 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from data_tools.cost_summary import main, summarize
+from data_tools.cost_summary import count_metrics, main, summarize
 
 SCRIPT = """
 import torch
@@ -49,7 +49,7 @@ def run(tmp_path, **env):
 
 def test_hook_counts_parameters_and_flops(tmp_path):
     (record,) = run(tmp_path, COST_COUNT="1")
-    assert record["params"] == WEIGHTS and record["weight_bits"] == BITS
+    assert record["params"] == WEIGHTS and record["weight_bits_all"] == BITS
     assert record["flops"] == 2 * 2 * 3 * (8 * 4 + 4 * 2 + 2 * 5 + 5 * 3)   # 2 passes, 2 FLOPs per multiply-add, batch 3
 
 
@@ -58,7 +58,7 @@ def test_hook_without_flops_and_timed(tmp_path):
     assert record["params"] == WEIGHTS and "flops" not in record
     (tmp_path / "timed").mkdir()
     (timed,) = run(tmp_path / "timed")
-    assert "params" not in timed and "flops" not in timed and "weight_bits" not in timed
+    assert "params" not in timed and "flops" not in timed and "weight_bits_all" not in timed
 
 
 TEXT_SCRIPT = """
@@ -72,43 +72,53 @@ class CLIPTextModel(torch.nn.Module):   # a text encoder (matched by its class n
     def forward(self, ids):
         return self.embed(ids).mean(1)
 
+torch.manual_seed(0)   # the same weights in every run, as loaded from a checkpoint
 text, unet = CLIPTextModel(), torch.nn.Linear(4, 4)
 with torch.no_grad():
-    for image in range(2):
+    unet(torch.zeros(1, 4))   # run once at setup, as the dummy forward pass of PassionSR
+    for image in range(int(sys.argv[2])):
         ids = torch.tensor([[1, 2]]) if sys.argv[1] == "fixed" else torch.tensor([[1, image]])
         unet(text(ids))
 """
+UNET_BITS, TEXT_BITS = (4 * 4 + 4) * 16, 10 * 4 * 16
+UNET_FLOPS = 2 * 4 * 4   # one image, batch 1
 
 
-def run_text(tmp_path, prompt):
-    out = tmp_path / f"{prompt}.jsonl"
+def run_text(tmp_path, prompt, images):
+    out = tmp_path / f"{prompt}{images}.jsonl"
     env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "data_tools", "cost_hook"), COST_OUT=str(out), COST_COUNT="1")
-    subprocess.run([sys.executable, "-c", TEXT_SCRIPT, prompt], env=env, check=True)
-    return json.loads(out.read_text())
+    subprocess.run([sys.executable, "-c", TEXT_SCRIPT, prompt, str(images)], env=env, check=True)
+    return [json.loads(out.read_text())]
 
 
 def test_fixed_prompt_text_encoder_left_out_of_storage(tmp_path):
-    unet_bits, text_bits = (4 * 4 + 4) * 16, 10 * 4 * 16
-    fixed, per_image = run_text(tmp_path, "fixed"), run_text(tmp_path, "per_image")
-    assert fixed["params"] == per_image["params"] == 4 * 4 + 4 + 10 * 4   # parameters keep the encoder
-    assert fixed["weight_bits"] == unet_bits and fixed["weight_bits_all"] == unet_bits + text_bits
-    assert per_image["weight_bits"] == unet_bits + text_bits
-    assert fixed["text_encoders"] == [{"class": "CLIPTextModel", "outputs": 1, "params": 40}]
-    assert per_image["text_encoders"][0]["outputs"] == 2
+    for prompt, bits in (("fixed", UNET_BITS), ("per_image", UNET_BITS + TEXT_BITS)):
+        two, one = run_text(tmp_path, prompt, 2), run_text(tmp_path, prompt, 1)
+        (encoder,) = two[0]["text_encoders"]
+        assert encoder["class"] == "CLIPTextModel" and encoder["params"] == 40 and encoder["bits"] == TEXT_BITS
+        assert len(encoder["signatures"]) == (1 if prompt == "fixed" else 2)
+        row = dict(count_metrics(two, one))
+        assert row["params_m"] == (4 * 4 + 4 + 10 * 4) / 1e6   # parameters keep the encoder
+        assert row["weights_mb"] == bits / 8 / 1e6
+        assert row["gflops"] == UNET_FLOPS / 1e9   # the setup pass cancels out
+        # without the run on one image nothing cancels out
+        assert dict(count_metrics(two))["weights_mb"] == (UNET_BITS + TEXT_BITS) / 8 / 1e6
+        assert dict(count_metrics(two))["gflops"] == 3 * UNET_FLOPS / 1e9
 
 
 def test_summarize():
-    row = dict(summarize([{"params": 2e6, "flops": 3e9, "weight_bits": 8e6}, {"params": 0}],
+    row = dict(summarize([{"params": 2e6, "flops": 3e9, "weight_bits_all": 8e6}, {"params": 0}],
                          [{"peak_bytes": 5e9}, {"peak_bytes": 1e9}], t_one=10.0, t_many=30.0, n_many=11))
     assert row == {"params_m": 2.0, "weights_mb": 1.0, "gflops": 3.0, "mem_gb": 5.0, "sec": 2.0}
     assert "gflops" not in dict(summarize([{"params": 1e6}], [], 1.0, 2.0, 2))
-    assert dict(summarize([{"params": 1e6, "flops": 4e9}], [], 1.0, 2.0, 2, count_images=2))["gflops"] == 2.0
+    one = [{"params": 1e6, "flops": 3e9}]
+    assert dict(summarize([{"params": 1e6, "flops": 5e9}], [], 1.0, 2.0, 2, count_one=one))["gflops"] == 2.0
 
 
 def test_count_only_keeps_memory_and_time(tmp_path):
     (tmp_path / "results_m.json").write_text(json.dumps(
         {"Costo": [["params_m", 9.0], ["gflops", 9.0], ["mem_gb", 5.0], ["sec", 2.0]]}))
-    (tmp_path / "count.jsonl").write_text(json.dumps({"params": 2e6, "weight_bits": 8e6}) + "\n")
+    (tmp_path / "count.jsonl").write_text(json.dumps({"params": 2e6, "weight_bits_all": 8e6}) + "\n")
     main(["m", "--count", str(tmp_path / "count.jsonl"), "--count_only", "--out_dir", str(tmp_path)])
     row = dict(json.loads((tmp_path / "results_m.json").read_text())["Costo"])
     # no FLOPs in the new count: the old ones are dropped, not kept from another count

@@ -9,17 +9,18 @@ COST_COUNT=1     also the weights used at inference: the floating-point tensors 
                  tensors never read (e.g. a kept copy of the original weights) do not. And the FLOPs of matrix
                  products, convolutions and attention (torch FlopCounterMode).
                  Every tensor operation then goes through Python, much slower: a separate run, not timed.
-                 With COST_COUNT also the storage of those weights in bits (weight_bits), each at the precision of the
+                 With COST_COUNT also the storage of those weights in bits (weight_bits_all), each at the precision of the
                  method once deployed: the weight of a quantized layer at its bits, with one fp16 scale per output
                  channel; every other tensor fp16, whatever precision the script runs in. Quantized layers:
                  cost_weight_bits on the module (set by our test.py, segesr/binary.py and segesr/lowbit.py: weights
                  unpacked into ordinary layers), PassionSR QuantLayer (weight_quantizer_0.quant_bits, when
                  use_weight_quant), BiMaCoSR Binary* layers (1 bit).
-                 A text encoder (class name with TextModel, TextEncoder, CLIPEmbedder, T5Encoder) whose output is the
-                 same at every call (a fixed prompt, e.g. the empty one) is left out of weight_bits: its output is a
-                 constant, stored once (weight_bits_all keeps it; text_encoders lists what was found, with the number
-                 of distinct outputs). It needs a count run on two images or more, or every prompt looks fixed.
-                 params and flops keep everything.
+                 A text encoder (class name with TextModel, TextEncoder, CLIPEmbedder, T5Encoder) is listed in
+                 text_encoders with the storage of its weights (bits) and a hash of each distinct output (signatures):
+                 cluster/measure_cost.sh compares a run on one image with a run on two, and an encoder whose outputs
+                 the second image leaves unchanged has a fixed prompt (e.g. the empty one): its output is a constant,
+                 stored once, and data_tools/cost_summary.py leaves it out of the storage. params and flops keep
+                 everything.
 COST_NOFLOPS=1   with COST_COUNT, parameters only (for a script the flop counter breaks).
 """
 
@@ -27,6 +28,7 @@ import os
 
 if os.environ.get("COST_OUT"):
     import atexit
+    import hashlib
     import json
 
     import torch
@@ -34,7 +36,7 @@ if os.environ.get("COST_OUT"):
     _modules = set()     # ids of the modules whose tensors are registered
     _candidates = {}     # id -> tensor held by a module that ran, kept alive so that its id is not reused
     _owners = {}         # id -> the module that holds the tensor itself (not through a child)
-    _texts = {}          # id -> [text encoder module, set of signatures of its outputs]
+    _texts = {}          # id -> [text encoder module, set of hashes of its outputs], in the order of first call
     _used = set()        # ids of the candidates some operation read
     _flops = None
     if os.environ.get("COST_COUNT"):
@@ -79,7 +81,7 @@ if os.environ.get("COST_OUT"):
         def _text_outputs(module, args, output):
             if any(k in type(module).__name__ for k in _TEXT):
                 entry = _texts.setdefault(id(module), [module, set()])
-                entry[1].add(_signature(output))
+                entry[1].add(hashlib.md5(repr(_signature(output)).encode()).hexdigest()[:16])
         torch.nn.modules.module.register_module_forward_hook(_text_outputs)
 
         class _Reads(TorchDispatchMode):
@@ -123,17 +125,18 @@ if os.environ.get("COST_OUT"):
         if os.environ.get("COST_COUNT"):
             record["params"] = sum(_candidates[i].numel() for i in _used)
             record["weight_bits_all"] = sum(_storage_bits(i) for i in _used)
-            fixed, encoders = set(), []
+            encoders = []
             for module, outputs in _texts.values():
+                inner = any(module is not other and any(m is module for m in other.modules())
+                            for other, _ in _texts.values())
+                if inner:   # inside another text encoder (e.g. its transformer): counted with it
+                    continue
                 ids = {id(t) for m in module.modules()
                        for t in [*m.parameters(recurse=False), *m.buffers(recurse=False),
                                  *(v for v in vars(m).values() if isinstance(v, torch.Tensor))]} & _used
-                encoders.append({"class": type(module).__name__, "outputs": len(outputs),
-                                 "params": sum(_candidates[i].numel() for i in ids)})
-                if len(outputs) == 1:
-                    fixed |= ids
+                encoders.append({"class": type(module).__name__, "params": sum(_candidates[i].numel() for i in ids),
+                                 "bits": sum(_storage_bits(i) for i in ids), "signatures": sorted(outputs)})
             record["text_encoders"] = encoders
-            record["weight_bits"] = sum(_storage_bits(i) for i in _used if i not in fixed)
         if _flops is not None:
             record["flops"] = _flops.get_total_flops()
         with open(os.environ["COST_OUT"], "a") as f:
