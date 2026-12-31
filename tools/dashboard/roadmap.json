@@ -7082,15 +7082,19 @@
        {
         "id": "binary-cost",
         "title": "Costo per immagine di tutti i metodi (parametri, GFLOP, memoria, tempo)",
-        "status": "planned",
+        "status": "done",
         "when": "31 dic",
-        "summary": "Deciso il 31 dic: una tabella di efficienza con lo stesso protocollo per noi e per tutti i metodi di confronto, perché TinySR e AdcSR (efficienti, a precisione piena) ci battono in qualità e senza costi misurati la tabella principale non regge.",
+        "summary": "Misurato il 31 dic (job 1078076, una Quadro RTX 6000, LR 128 → 512). TinySR e AdcSR, efficienti e a precisione piena, ci battono su tutti i costi misurati: circa 1000-1100 GFLOP contro i nostri 4500, 0,18-0,24 s per immagine contro 1,0. Il nostro unico vantaggio misurabile è lo spazio su disco (circa 430 MB contro 0,9-1,1 GB), che sulla GPU non diventa velocità perché la quantizzazione è simulata. Da qui la direzione binary-adcsr.",
         "detail": [
          "Un job su una GPU (Quadro RTX 6000), ogni modello con il suo script ufficiale (la stessa generazione delle metriche): LR 128×128 → 512×512, le prime crop LR di DIV2K.",
          "Parametri: dei moduli che girano davvero durante l'inferenza (captioner ed encoder di testo inclusi, moduli solo caricati esclusi). GFLOP per immagine: prodotti tra matrici, convoluzioni e attenzione, tutti i passi e tutte le reti (contatore di PyTorch). Misurati con un modulo caricato all'avvio di Python (data_tools/cost_hook), senza toccare il codice dei metodi.",
          "Memoria: picco della memoria GPU allocata da PyTorch. Tempo: (tempo su 11 immagini - tempo su 1) / 10, così caricamento e riscaldamento si annullano.",
          "Limite: noi, PassionSR e BiMaCoSR simuliamo la quantizzazione in virgola mobile sulla GPU, quindi memoria e tempo sono quelli della simulazione; per noi la velocità reale è quella del kernel CPU (binary-speed) e la dimensione teorica è quella di Efficienza.",
-         "Risultati in metrics/Costo, mostrati nella dashboard come un dataset in più (Costo)."
+         "Risultati in metrics/Costo, mostrati nella dashboard come un dataset in più (Costo).",
+         "Risultati (parametri M / GFLOP / memoria GB / secondi per immagine): nostro W8A8 1300 / 4500 / 7,6 / 1,01 (simulato); FreqOrtho 1300 / 4500 / 7,6 / 0,95; OSEDiff 1500 / 4830 / 8,7 / 0,41; PiSA-SR 1290 / 4490 / 9,3 / 0,54; SinSR 174 / 5290 / 1,9 / 0,28; ResShift 174 / 6510 / 2,8 / 0,71; BiMaCoSR 176 / 5300 / 2,1 / 0,63; AdcSR 456 / 1100 / 3,6 / 0,24; TinySR 555 / 974 / 5,6 / 0,18; S3Diff 1330 / 5550 / 5,3 / 1,16; InvSR 1320 / 5810 / 3,4 / 0,25; DiffBIR 1650 / 115 000 / 7,6 / 22; StableSR 1450 / 200 000 / 7,5 / 22; PASD 2270 / 173 000 / 3,4 / 76.",
+         "PassionSR non affidabile nella prima misura: i suoi layer quantizzati tengono i pesi come tensori semplici, non come parametri (86M contati), e FLOP e memoria sono il doppio di OSEDiff, che ha la stessa architettura (da capire). Corretto il conteggio: ora contano i tensori dei moduli che girano letti da qualche operazione; da rimisurare tutti con la nuova definizione.",
+         "FreqOrtho impiega più del doppio di OSEDiff a parità di operazioni (0,95 contro 0,41 s): il tempo in più è codice di contorno, ottimizzabile.",
+         "Verifica della riproduzione: i numeri di AdcSR nel suo articolo (RealSR FID 118,41, LPIPS 0,2885; DRealSR FID 134,05; DIV2K FID 25,52) coincidono con i nostri (118,4 / 0,289 / 134,0 / 25,5); MANIQA no (0,636 contro 0,516, versione del modello di metrica)."
         ],
         "updated": "2026-12-31"
        }
@@ -8597,6 +8601,22 @@
        ],
        "labels": []
       }
+     },
+     {
+      "id": "binary-adcsr",
+      "title": "La nostra binarizzazione su AdcSR (modello già compresso)",
+      "status": "planned",
+      "when": "31 dic",
+      "summary": "Deciso il 31 dic con l'utente: FreqOrtho resta il modello principale; AdcSR (OSEDiff potato e distillato, CVPR 2025) diventa il secondo modello base, per mostrare che il metodo è generale e ottenere il modello più piccolo e insieme veloce della tabella. Prima un test breve di 2000 passi.",
+      "detail": [
+       "AdcSR: niente encoder VAE, encoder di testo, cross-attention ed embedding temporale; UNet al 75% dei canali, decoder dimezzato. 456M parametri (UNet 444M, 192 layer binarizzabili, 443M pesi), 1100 GFLOP, 0,24 s per immagine. Quasi tutto il calcolo è nella UNet, la parte che binarizziamo.",
+       "Ipotesi: (1) mix_hr + W8A8 + featloss funziona anche su un modello già compresso, con una perdita simile a FreqOrtho; (2) modello di circa 130-200 MB (stima) contro 0,9 GB di AdcSR e 1,1 GB di TinySR, con le operazioni di AdcSR; (3) sulla CPU il kernel accelera una parte molto più grande del tempo totale.",
+       "Attenzione per il paper: AdcSR stesso riporta una versione W8A16 su telefono (510 MB di memoria); il nostro vantaggio va misurato contro quella.",
+       "Codice: segesr/adcsr.py (la rete ufficiale divisa in ingresso, UNet e decoder), train.py --base adcsr (LR 128x128 da lr/ di LSDIR, MSE tra le uscite della UNet, LPIPS tra le immagini del decoder), ambiente ~/venvs/repro_adcsr_train (cluster/binary/setup_adcsr.sh), TRAIN_ENV=adcsr in cluster/onestep_train.sh. Verifica: uscita dell'adattatore uguale a quella ufficiale (differenza massima 1/255).",
+       "Test breve: 2000 passi di mix_hr (down0, down1, up2, up3 tenuti in FP), stessa loss e stessi parametri della diagnosi su FreqOrtho (MSE + LPIPS verso il modello FP, lr 5e-5, warmup 500, crop LPIPS 32), validazione su 64 immagini. Regola: LPIPS verso FP a 2000 passi ≤ 0,17 (FreqOrtho e OSEDiff: 0,145). Circa 2-3 ore su una GPU. Probabilità: circa 55%.",
+       "Se passa: ricetta completa (30 000 passi mix_hr, poi W8A8 + featloss lr 1e-5 per 10 000 passi), metriche e costi. Probabilità di un risultato utile per il paper: circa 35-40%."
+      ],
+      "updated": "2026-12-31"
      }
     ],
     "compare": {

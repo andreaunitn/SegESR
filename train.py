@@ -28,6 +28,10 @@ applied to the student only: the student encodes and decodes with the quantized 
 copy, so the MSE compares the output latents z - pred of the two and the validation compares the whole student with
 the full-precision model; it is copied into the saved checkpoints, for test.py.
 
+--base adcsr (roadmap: binary-adcsr): the same training on AdcSR (segesr/adcsr.py, its own environment), which maps the
+LR image (lr/ of the data, 128x128) to the SR image without VAE: its pruned UNet is binarized with the same groups, the
+MSE compares the UNet outputs (the input of its decoder) and the LPIPS the images of its decoder.
+
 --lambda_feat (roadmap: binary-featloss, idea of BinaryDM and BiDM): distillation of the intermediate features too.
 The outputs of the four down blocks, the mid block and the four up blocks of the student UNet are compared with those
 of the full-precision UNet: squared error divided by the mean square of the full-precision feature (each block counts
@@ -94,7 +98,7 @@ def parse_args(argv=None):
     p.add_argument("--lowbit", default=None,
                    help="Low-bit checkpoint of binary/make_lowbit.py to start from; its layers replace --keep_fp.")
     p.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
-    p.add_argument("--base", choices=BASES, default="freqortho", help="Base model: FreqOrtho-SR or OSEDiff (merged LoRAs).")
+    p.add_argument("--base", choices=BASES, default="freqortho", help="Base model: FreqOrtho-SR, OSEDiff (merged LoRAs) or AdcSR (its environment).")
     p.add_argument("--init_weights", default=None, help="Weights of the base model (default: those of --base).")
     p.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
     p.add_argument("--max_steps", type=int, default=30000, help="Optimizer steps.")
@@ -130,6 +134,9 @@ def parse_args(argv=None):
         p.error("--lowbit goes with --mode weights and without --keep_fp / --keep_layers: the layers are those of the checkpoint")
     if args.base != "freqortho" and args.mode != "weights":
         p.error("--mode calib trains the LoRAs of FreqOrtho-SR: --base freqortho only")
+    if args.base == "adcsr" and (args.lambda_dm > 0 or args.gradient_checkpointing):
+        p.error("--base adcsr: no --lambda_dm (SD scores of latents; AdcSR has none) and no --gradient_checkpointing "
+                "(its UNet passes the skip connections through a module-level list)")
     args.init_weights = args.init_weights or DEFAULT_WEIGHTS[args.base]
     return args
 
@@ -152,17 +159,17 @@ def stems(data_dir):
     return found
 
 class PairedSet(torch.utils.data.Dataset):
-    """Bicubic LR input (512 x 512) and GT, in [-1, 1]."""
+    """Bicubic LR input (512 x 512; with lq_dir="lr" the LR itself, 128 x 128) and GT, in [-1, 1]."""
 
-    def __init__(self, data_dir, names, flip=False):
-        self.root, self.names, self.flip = Path(data_dir), names, flip
+    def __init__(self, data_dir, names, flip=False, lq_dir="sr_bicubic"):
+        self.root, self.names, self.flip, self.lq_dir = Path(data_dir), names, flip, lq_dir
 
     def __len__(self):
         return len(self.names)
 
     def __getitem__(self, i):
         name = self.names[i]
-        lq = TF.to_tensor(Image.open(self.root / "sr_bicubic" / f"{name}.png").convert("RGB")) * 2 - 1
+        lq = TF.to_tensor(Image.open(self.root / self.lq_dir / f"{name}.png").convert("RGB")) * 2 - 1
         gt = TF.to_tensor(Image.open(self.root / "gt" / f"{name}.png").convert("RGB")) * 2 - 1
         if self.flip and random.random() < 0.5:
             lq, gt = lq.flip(-1), gt.flip(-1)
@@ -192,6 +199,8 @@ def vae_latents(vae, lq):
 
 def encode(model, lq, teacher=None):
     with torch.no_grad():
+        if hasattr(model, "encode_input"):   # AdcSR: the UNet input from the LR, no VAE
+            return model.encode_input(lq)
         features = model.extract_freq_features(lq)
         model.set_freq_features_for_lora(features)
         if teacher is not None:
@@ -204,6 +213,8 @@ def teacher_latents(z, lq, vae_fp=None):
     return z if vae_fp is None else vae_latents(vae_fp, lq)
 
 def unet_pred(model, latents, prompt):
+    if hasattr(model, "run_unet"):   # AdcSR: no prompt, no time step
+        return model.run_unet(latents)
     return model.unet(latents, model.timesteps1, encoder_hidden_states=prompt.expand(len(latents), -1, -1)).sample
 
 @torch.no_grad()
@@ -219,6 +230,8 @@ def teacher_pred(model, teacher, latents, prompt):
         Switch.teacher = False
 
 def decode(model, z, pred, vae=None):
+    if hasattr(model, "decode_output"):   # AdcSR: its decoder maps the UNet output to the image
+        return model.decode_output(pred).clamp(-1, 1)
     vae = vae or model.vae
     return vae.decode(denoised(model, z, pred) / vae.config.scaling_factor).sample.clamp(-1, 1)
 
@@ -405,6 +418,8 @@ def main(argv=None):
     if args.lowbit:
         lowbit = torch.load(args.lowbit, map_location="cpu", weights_only=True)
         source, vae = lowbit["source"], lowbit.get("vae")
+        if vae and args.base == "adcsr":
+            raise SystemExit(f"{args.lowbit}: a quantized VAE, and AdcSR has no VAE")
         if lowbit.get("base", "freqortho") != args.base:
             raise SystemExit(f"{args.lowbit} is a checkpoint of {lowbit.get('base', 'freqortho')}, not of --base {args.base}")
         params, names = binarize_layers(model.unet, lambda n: n in lowbit["layers"] or n in lowbit["weights"])
@@ -424,7 +439,7 @@ def main(argv=None):
             raise SystemExit(f"{args.keep_layers}: {len(unknown)} layers not in the UNet, e.g. {sorted(unknown)[:3]}")
     if args.lambda_lpips > 0:
         # the decoded image needs gradients for LPIPS: without recomputation the 512px decoder does not fit
-        checkpoint_modules(decoder_blocks(model.vae))
+        checkpoint_modules(model.decoder_blocks() if hasattr(model, "decoder_blocks") else decoder_blocks(model.vae))
     n_bin = sum(model.unet.get_submodule(n).weight.numel() for n in names)
     teacher = None
     if calib:   # the LoRAs of the student change: the teacher is a frozen full-precision copy
@@ -451,8 +466,9 @@ def main(argv=None):
     scaler = torch.amp.GradScaler("cuda")
 
     all_stems = stems(args.data_dir)
-    train_set = PairedSet(args.data_dir, all_stems[:-args.val_count], flip=True)
-    val_set = PairedSet(args.data_dir, all_stems[-args.val_count:])
+    lq_dir = "lr" if args.base == "adcsr" else "sr_bicubic"
+    train_set = PairedSet(args.data_dir, all_stems[:-args.val_count], flip=True, lq_dir=lq_dir)
+    val_set = PairedSet(args.data_dir, all_stems[-args.val_count:], lq_dir=lq_dir)
     print(f"{len(names)} binary layers, {n_bin / 1e6:.1f}M of {sizes['all'] / 1e6:.1f}M binarizable weights "
           f"({unet_total / 1e6:.1f}M UNet parameters with the LoRAs); kept in full precision: {args.keep_fp or 'none'}{f' + {len(keep_layers)} layers of {args.keep_layers}' if args.keep_layers else ''}; "
           f"{len(train_set)} training images, {len(val_set)} validation images", flush=True)

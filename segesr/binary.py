@@ -19,8 +19,9 @@ A binary checkpoint holds, per binarized layer, the packed signs (1 bit per weig
 they were trained: pack() / load_packed(). The layers can also have low-bit inputs, and 8- or 4-bit weights in place of
 1-bit ones: segesr/lowbit.py.
 
-Base models (build_model): FreqOrtho-SR (default) or OSEDiff with merged LoRAs (segesr/osediff.py, roadmap:
-binary-osediff); denoised() gives the output latents of the one step of either.
+Base models (build_model): FreqOrtho-SR (default), OSEDiff with merged LoRAs (segesr/osediff.py, roadmap:
+binary-osediff) or AdcSR (segesr/adcsr.py, roadmap: binary-adcsr; LR to SR without VAE); denoised() gives the output
+latents of the one step of the first two.
 """
 
 import sys
@@ -223,15 +224,20 @@ def clear_gate_records(unet):
         if hasattr(m, "gate_weights_for_lb"):
             m.gate_weights_for_lb.clear()
 
-BASES = ("freqortho", "osediff")
-DEFAULT_WEIGHTS = {"freqortho": "preset/models/freqortho/freqortho_sr.pkl", "osediff": "preset/models/osediff/osediff.pkl"}
+BASES = ("freqortho", "osediff", "adcsr")
+DEFAULT_WEIGHTS = {"freqortho": "preset/models/freqortho/freqortho_sr.pkl", "osediff": "preset/models/osediff/osediff.pkl",
+                   "adcsr": "preset/models/adcsr"}
 
 def build_model(base, weights, sd_path, mixed_precision="fp32", **kw):
-    """The base model with the interface of PiSASR_eval: FreqOrtho-SR or OSEDiff (segesr/osediff.py)."""
+    """The base model with the interface of PiSASR_eval: FreqOrtho-SR, OSEDiff (segesr/osediff.py) or AdcSR
+    (segesr/adcsr.py, the parts train.py uses)."""
 
     if base == "osediff":
         from segesr.osediff import build_osediff
         return build_osediff(weights, sd_path, mixed_precision, **kw)
+    if base == "adcsr":   # LR -> SR directly, no VAE (segesr/adcsr.py)
+        from segesr.adcsr import build_adcsr
+        return build_adcsr(weights, sd_path, mixed_precision, **kw)
     if base != "freqortho":
         raise SystemExit(f"unknown base model: {base}")
     return build_freqortho(weights, sd_path, mixed_precision, **kw)

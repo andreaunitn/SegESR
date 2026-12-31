@@ -18,6 +18,8 @@
 #   EVAL        1: once finished, submit cluster/onestep_baselines.sh for the last checkpoint (default 0), scored as
 #               binary_<RUN><EVAL_SUFFIX> (EVAL_SUFFIX default empty, e.g. _last30k)
 #   MAX_SEGMENTS  most jobs in a chain (default 4)
+#   TRAIN_ENV   adcsr: run train.py in ~/venvs/repro_adcsr_train (cluster/binary/setup_adcsr.sh), for --base adcsr;
+#               default: the one-step environment
 # A run stopped by STOP_AFTER resubmits this script with the same settings and resumes from its state. It refuses to
 # resume when the training code (train.py, segesr/) differs from that of the revision it started with (code_rev in the
 # run folder); other changes (roadmap, dashboard, other scripts) do not stop it.
@@ -48,8 +50,13 @@ fi
 [ -f "$OUT/code_rev" ] || echo "$rev" > "$OUT/code_rev"
 echo "Run $RUN ($TRAIN_ARGS), segment $SEGMENT/$MAX_SEGMENTS, code $rev, node $(hostname)"
 
+case "${TRAIN_ENV:-onestep}" in
+    onestep) run_train() { in_onestep "$@"; } ;;
+    adcsr) source reproduce/common.sh; run_train() { in_repro adcsr_train "$@"; } ;;
+    *) echo "Unknown TRAIN_ENV: $TRAIN_ENV"; exit 1 ;;
+esac
 # shellcheck disable=SC2086  # TRAIN_ARGS holds several flags
-in_onestep python train.py --output_dir "$OUT" --stop_after_minutes "${STOP_AFTER:-1380}" $TRAIN_ARGS
+run_train python train.py --output_dir "$OUT" --stop_after_minutes "${STOP_AFTER:-1380}" $TRAIN_ARGS
 
 if [ -f "$OUT/FINISHED" ]; then
     last="$(ls -v "$OUT"/checkpoints/binary_*.pt | tail -n 1)"
@@ -58,7 +65,7 @@ if [ -f "$OUT/FINISHED" ]; then
         sbatch --comment="code:$rev" --export=ALL,MODELS="binary_$RUN${EVAL_SUFFIX:-}=$last" cluster/onestep_baselines.sh
     fi
 elif [ "$SEGMENT" -lt "$MAX_SEGMENTS" ]; then
-    export RUN TRAIN_ARGS   # through the environment: TRAIN_ARGS may hold commas, which --export would split
+    export RUN TRAIN_ARGS TRAIN_ENV   # through the environment: TRAIN_ARGS may hold commas, which --export would split
     SEGMENT="$((SEGMENT + 1))" sbatch --comment="code:$rev run:$RUN" --job-name="$SLURM_JOB_NAME" --export=ALL \
         cluster/onestep_train.sh
 else
