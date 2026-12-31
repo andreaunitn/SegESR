@@ -14,5 +14,5 @@ repro_code S3Diff ArcticHare105/S3Diff 6a2e0a47676f2f01fccdfd4e940077d3038d953e
 bash reproduce/sd_turbo.sh
 repro_hf zhangap/S3Diff "$REPRO_MODELS/s3diff" s3diff.pkl
 repro_venv s3diff diffusers==0.25.1 peft==0.10.0 transformers==4.35.2 huggingface_hub==0.22.2 accelerate==0.25.0 \
-    open-clip-torch omegaconf einops timm tensorboard
+    open-clip-torch omegaconf einops timm tensorboard opencv-python-headless scipy scikit-image
 ls -l "$REPRO_MODELS/s3diff"

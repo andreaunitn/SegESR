@@ -31,15 +31,18 @@ def main():
     config_file = tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False)
     OmegaConf.save(config, config_file.name)
 
+    import torchvision.transforms.functional as tvf   # moved in torchvision 0.17, still imported by its basicsr copy
+    sys.modules.setdefault("torchvision.transforms.functional_tensor", tvf)
     for name in ("pyiqa", "lpips", "clip"):
         sys.modules[name] = types.ModuleType(name)
-    sys.path.insert(0, os.path.abspath("src"))
+    sys.path[:0] = [os.path.abspath("src"), os.getcwd()]   # its modules import from both
     import inference_s3diff as s3diff
     s3diff.evaluate = lambda *a, **k: []
     official = s3diff.parse_args_paired_testing([
         "--sd_path", args.sd_path, "--de_net_path", "assets/mm-realsr/de_net.pth",
         "--pretrained_path", args.pretrained_path, "--output_dir", args.output_dir, "--align_method", "wavelet",
-        "--base_config", config_file.name, "--report_to", "tensorboard"])
+        "--base_config", config_file.name])
+    official.report_to = None   # no experiment tracker (the default, wandb, is for training)
     s3diff.main(official)
     os.unlink(config_file.name)
 

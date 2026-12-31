@@ -18,5 +18,5 @@ repro_hf stabilityai/stable-diffusion-3-medium-diffusers "$REPRO_MODELS/sd3-medi
     "transformer/*" "vae/*" "scheduler/*"
 in_onestep python reproduce/gdrive_pick.py https://drive.google.com/drive/folders/1XJY9Qxhz0mqjTtgDXr07oFy9eJr8jphI \
     "$REPRO_MODELS/tsdsr" checkpoint/tsdsr-mse/ dataset/default/
-repro_venv sd3 diffusers==0.29.1 transformers==4.49.0 peft==0.15.0 accelerate loralib==0.1.2 sentencepiece protobuf
+repro_venv sd3 diffusers==0.29.1 transformers==4.49.0 peft==0.15.0 accelerate loralib==0.1.2 sentencepiece protobuf einops
 ls -lR "$REPRO_MODELS/tsdsr" | grep -v "^total"

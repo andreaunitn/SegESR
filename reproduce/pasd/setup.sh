@@ -6,7 +6,10 @@
 #                                stable-diffusion-v1-5 mirror), fp32 safetensors only
 #   ~/.cache/huggingface         the captioner of its default prompt (open_clip coca_ViT-L-14,
 #                                mscoco_finetuned_laion2B-s13B-b90k), downloaded here so the job runs offline
-#   ~/venvs/repro_pasd           diffusers 0.29.2 (its requirements.txt) and the rest on the container torch
+#   ~/venvs/repro_pasd           diffusers 0.29.2 (its requirements.txt) and the rest on the container torch;
+#                                open_clip 2.24 (2024, as the code): with transformers 4.37 (its CoCa beam search
+#                                breaks with the boolean-tensor stopping criteria of transformers 4.39+, open_clip 3+
+#                                with transformers older than 4.4x)
 # Usage (from the repository root): bash reproduce/pasd/setup.sh
 set -euo pipefail
 source cluster/env.sh
@@ -19,7 +22,7 @@ repro_hf stable-diffusion-v1-5/stable-diffusion-v1-5 "$REPRO_MODELS/sd15" model_
     "text_encoder/config.json" "text_encoder/model.safetensors" "tokenizer/*" "vae/config.json" \
     "vae/diffusion_pytorch_model.safetensors" "unet/config.json" "unet/diffusion_pytorch_model.safetensors" \
     "feature_extractor/*"
-repro_venv pasd diffusers==0.29.2 transformers==4.41.2 accelerate open-clip-torch einops omegaconf \
+repro_venv pasd diffusers==0.29.2 transformers==4.37.2 accelerate open-clip-torch==2.24.0 einops omegaconf \
     opencv-python-headless safetensors
 in_repro pasd python -c "import open_clip; open_clip.create_model_and_transforms(model_name='coca_ViT-L-14', \
     pretrained='mscoco_finetuned_laion2B-s13B-b90k'); print('captioner cached')"

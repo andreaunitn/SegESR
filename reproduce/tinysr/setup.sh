@@ -12,5 +12,5 @@ source reproduce/common.sh
 repro_code TinySR Microtreei/TinySR 880144a7614ffae4c10a5db96af6abfd4cd60a08
 in_onestep python reproduce/gdrive_pick.py https://drive.google.com/drive/folders/1rjij8Myihb03fd9Ar7lwYVjc3lJzKCoW \
     "$REPRO_MODELS/tinysr" checkpoint/
-repro_venv sd3 diffusers==0.29.1 transformers==4.49.0 peft==0.15.0 accelerate loralib==0.1.2 sentencepiece protobuf
+repro_venv sd3 diffusers==0.29.1 transformers==4.49.0 peft==0.15.0 accelerate loralib==0.1.2 sentencepiece protobuf einops
 ls -lR "$REPRO_MODELS/tinysr" | grep -v "^total"

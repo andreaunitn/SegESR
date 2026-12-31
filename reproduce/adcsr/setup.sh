@@ -16,5 +16,5 @@ mkdir -p "$REPRO_MODELS/adcsr"
 ln -sfn ../adcsr.hf/weight/net_params_200.pkl "$REPRO_MODELS/adcsr/net_params_200.pkl"
 ln -sfn ../adcsr.hf/weight/pretrained "$REPRO_MODELS/adcsr/pretrained"
 repro_venv adcsr diffusers==0.32.2 transformers==4.37.2 peft==0.13.2 timm==0.9.16 loralib==0.1.2 fairscale==0.4.13 \
-    omegaconf==2.3.0
+    omegaconf==2.3.0 pytorch-lightning==2.4.0
 ls -lL "$REPRO_MODELS/adcsr" "$REPRO_MODELS/adcsr/pretrained"

@@ -18,23 +18,25 @@ repro_code() {
 }
 
 # repro_venv <name> <pip arguments...>: virtual environment ~/venvs/repro_<name> on the container Python, with its
-# packages visible (--system-site-packages) and torch / torchvision pinned to the container ones, so that no package
-# replaces them; then pip install of the arguments. A .done file marks it complete (delete it to reinstall).
+# packages visible (--system-site-packages); then pip install of the arguments with torch, torchvision and numpy pinned
+# to the container versions, so that no package replaces them (numpy 2 breaks the compiled packages of the container;
+# numpy is also installed at that version, which undoes a numpy 2 left in the environment). The .done file keeps the
+# arguments of the last install: the same arguments skip pip, changed ones install again on the same environment.
 repro_venv() {
     local name="$1"; shift
     local venv="$HOME/venvs/repro_$name"
-    if [ -f "$venv/.done" ]; then echo "venv repro_$name ready"; return; fi
+    if [ -f "$venv/.done" ] && [ "$(cat "$venv/.done")" = "numpy-pinned $*" ]; then echo "venv repro_$name ready"; return; fi
     [ -d "$venv" ] || singularity exec "$SEGESR_SIF" python -m venv --system-site-packages "$venv"
     singularity exec "$SEGESR_SIF" bash -c '
         set -euo pipefail
+        pins="$(python -c "import torch, torchvision, numpy; print(f\"torch=={torch.__version__}\ntorchvision=={torchvision.__version__}\nnumpy=={numpy.__version__}\")")"
         source "$0/bin/activate"
         shift
+        echo "$pins" > "$VIRTUAL_ENV/constraints.txt"
         pip install -q --upgrade pip
-        python -c "import torch, torchvision; print(f\"torch=={torch.__version__}\ntorchvision=={torchvision.__version__}\")" \
-            > "$VIRTUAL_ENV/constraints.txt"
-        pip install -q -c "$VIRTUAL_ENV/constraints.txt" "$@"
+        pip install -q -c "$VIRTUAL_ENV/constraints.txt" "$@" "$(grep ^numpy "$VIRTUAL_ENV/constraints.txt")"
     ' "$venv" _ "$@"
-    touch "$venv/.done"
+    echo "numpy-pinned $*" > "$venv/.done"
     echo "venv repro_$name installed"
 }
 

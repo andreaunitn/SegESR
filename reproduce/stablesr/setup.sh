@@ -15,7 +15,7 @@ source reproduce/common.sh
 repro_code StableSR IceClear/StableSR 398ee9383777e255540ea027a704c8ce1f32145b
 repro_hf Iceclear/StableSR "$REPRO_MODELS/stablesr" stablesr_000117.ckpt vqgan_cfw_00011.ckpt
 repro_venv stablesr pytorch-lightning==1.9.5 omegaconf einops transformers==4.37.2 open-clip-torch kornia \
-    taming-transformers-rom1504 ftfy regex imageio opencv-python-headless \
+    taming-transformers-rom1504 ftfy regex imageio opencv-python-headless scipy scikit-image matplotlib scikit-learn \
     "clip @ https://github.com/openai/CLIP/archive/d05afc436d78f1c48dc0dbf8e5980a9d471f35f6.zip"
 in_repro stablesr python -c "import open_clip; open_clip.create_model_and_transforms('ViT-H-14', \
     pretrained='laion2b_s32b_b79k'); print('text encoder cached')"
