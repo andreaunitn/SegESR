@@ -8605,7 +8605,7 @@
      {
       "id": "binary-adcsr",
       "title": "La nostra binarizzazione su AdcSR (modello già compresso)",
-      "status": "planned",
+      "status": "running",
       "when": "31 dic",
       "summary": "Deciso il 31 dic con l'utente: FreqOrtho resta il modello principale; AdcSR (OSEDiff potato e distillato, CVPR 2025) diventa il secondo modello base, per mostrare che il metodo è generale e ottenere il modello più piccolo e insieme veloce della tabella. Prima un test breve di 2000 passi.",
       "detail": [
@@ -8614,9 +8614,38 @@
        "Attenzione per il paper: AdcSR stesso riporta una versione W8A16 su telefono (510 MB di memoria); il nostro vantaggio va misurato contro quella.",
        "Codice: segesr/adcsr.py (la rete ufficiale divisa in ingresso, UNet e decoder), train.py --base adcsr (LR 128x128 da lr/ di LSDIR, MSE tra le uscite della UNet, LPIPS tra le immagini del decoder), ambiente ~/venvs/repro_adcsr_train (cluster/binary/setup_adcsr.sh), TRAIN_ENV=adcsr in cluster/onestep_train.sh. Verifica: uscita dell'adattatore uguale a quella ufficiale (differenza massima 1/255).",
        "Test breve: 2000 passi di mix_hr (down0, down1, up2, up3 tenuti in FP), stessa loss e stessi parametri della diagnosi su FreqOrtho (MSE + LPIPS verso il modello FP, lr 5e-5, warmup 500, crop LPIPS 32), validazione su 64 immagini. Regola: LPIPS verso FP a 2000 passi ≤ 0,17 (FreqOrtho e OSEDiff: 0,145). Circa 2-3 ore su una GPU. Probabilità: circa 55%.",
-       "Se passa: ricetta completa (30 000 passi mix_hr, poi W8A8 + featloss lr 1e-5 per 10 000 passi), metriche e costi. Probabilità di un risultato utile per il paper: circa 35-40%."
+       "Se passa: ricetta completa (30 000 passi mix_hr, poi W8A8 + featloss lr 1e-5 per 10 000 passi), metriche e costi. Probabilità di un risultato utile per il paper: circa 35-40%.",
+       "Lanciato il 31 dic: job 1078104 (run adcsr_mix_hr_2k, codice 76094b0)."
       ],
-      "updated": "2026-12-31"
+      "updated": "2026-12-31",
+      "children": [
+       {
+        "id": "binary-adcsr-bits",
+        "title": "Riserva 1: AdcSR con più bit invece di 1",
+        "status": "planned",
+        "when": "31 dic",
+        "summary": "Solo se il test a 1 bit su AdcSR fallisce. Stesso metodo con più bit per layer: AdcSR a 4 bit (circa 230 MB) o con la precisione mista automatica sotto un limite di 200-300 MB.",
+        "detail": [
+         "Confronto a parità di dimensione con AdcSR quantizzato a 8 e 4 bit da un metodo standard (lo quantizziamo noi) e con la W8A16 dichiarata da AdcSR (circa 456 MB). Se vinciamo: a qualunque dimensione il nostro metodo dà la qualità migliore.",
+         "Codice già pronto: binary/make_lowbit.py, train.py --lowbit, binary/auto_precision.py con --base adcsr.",
+         "Probabilità che regga a 4 bit anche se l'1 bit fallisce: circa 60-70%."
+        ],
+        "updated": "2026-12-31"
+       },
+       {
+        "id": "binary-halfdecoder",
+        "title": "Riserva 2: decoder dimezzato di AdcSR su FreqOrtho",
+        "status": "planned",
+        "when": "31 dic",
+        "summary": "In parallelo alla riserva 1. A 512×512 la UNet di FreqOrtho costa circa 413 GMAC, meno dell'intero AdcSR (496): quasi tutta la differenza è nel VAE (decoder 1257 GMAC, encoder 558). Il decoder dimezzato di AdcSR è addestrato sui latenti del VAE di SD2.1, quindi si può montare su FreqOrtho.",
+        "detail": [
+         "Test economico, senza training: FreqOrtho (e il nostro W8A8) con il decoder dimezzato al posto di quello di SD2.1, calo di qualità su RealSR, DRealSR, DIV2K.",
+         "Se regge: da circa 2250 a circa 1300 GMAC (resta circa 2,3 volte AdcSR) e il kernel CPU comincia a contare sul tempo totale. Eventualmente un breve fine-tuning del decoder.",
+         "Il posizionamento resta necessario comunque: categoria principale i metodi a pochi bit (PassionSR, BiMaCoSR, QArtSR dagli articoli), AdcSR e TinySR in un blocco a parte come compressione dell'architettura, ortogonale; da solo non basta perché AdcSR a 8 bit pesa quanto il nostro modello ed è più veloce."
+        ],
+        "updated": "2026-12-31"
+       }
+      ]
      }
     ],
     "compare": {
