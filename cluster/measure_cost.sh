@@ -47,13 +47,14 @@ run() {   # run <tag> <LR dir> <kind> <weights> <mode...>: generation in a subsh
     shift 4
     local out="$work/$model/$tag" start
     mkdir -p "$out"
-    start=$(date +%s.%N)
+    start=$(date +%s%N)
     ( generate "$kind" "$weights" "$lr" "$out" "$@" ) > "$work/$model/$tag.log" 2>&1 || return 1
     local n_in n_out
     n_in=$(find "$lr" -maxdepth 1 \( -type f -o -type l \) | wc -l)
     n_out=$(find "$out" -type f \( -name "*.png" -o -name "*.jpg" \) | wc -l)
     [ "$n_out" -ge "$n_in" ] || { echo "$tag: $n_out outputs for $n_in images" >&2; return 1; }
-    echo "$(date +%s.%N) - $start" | bc
+    local ns=$(( $(date +%s%N) - start ))   # bash arithmetic: the compute nodes have no bc
+    printf "%d.%09d\n" $(( ns / 1000000000 )) $(( ns % 1000000000 ))
 }
 
 for spec in "${models[@]}"; do
