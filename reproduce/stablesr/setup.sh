@@ -19,4 +19,12 @@ repro_venv stablesr pytorch-lightning==1.9.5 omegaconf einops transformers==4.37
     "clip @ https://github.com/openai/CLIP/archive/d05afc436d78f1c48dc0dbf8e5980a9d471f35f6.zip"
 in_repro stablesr python -c "import open_clip; open_clip.create_model_and_transforms('ViT-H-14', \
     pretrained='laion2b_s32b_b79k'); print('text encoder cached')"
+# taming builds an LPIPS (unused at inference) whose weights it downloads from heibox.uni-heidelberg.de, unreachable
+# from the cluster, into a path relative to the code folder: the same file (same md5) from the lpips package
+lp="$REPRO_EXTERNAL/StableSR/taming/modules/autoencoder/lpips"
+mkdir -p "$lp"
+[ -f "$lp/vgg.pth" ] || in_repro stablesr bash -c 'pip download -q --no-deps -d "$1" lpips==0.1.4 &&
+    python -c "import zipfile, glob, sys; z = zipfile.ZipFile(glob.glob(sys.argv[1] + \"/lpips-*.whl\")[0]); open(sys.argv[2], \"wb\").write(z.read(\"lpips/weights/v0.1/vgg.pth\"))" "$1" "$2/vgg.pth" &&
+    rm -rf "$1"' "$(mktemp -d)" "$lp"
+md5sum "$lp/vgg.pth"
 ls -l "$REPRO_MODELS/stablesr"
