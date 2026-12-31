@@ -23,8 +23,12 @@ in_repro stablesr python -c "import open_clip; open_clip.create_model_and_transf
 # from the cluster, into a path relative to the code folder: the same file (same md5) from the lpips package
 lp="$REPRO_EXTERNAL/StableSR/taming/modules/autoencoder/lpips"
 mkdir -p "$lp"
-[ -f "$lp/vgg.pth" ] || in_repro stablesr bash -c 'pip download -q --no-deps -d "$1" lpips==0.1.4 &&
-    python -c "import zipfile, glob, sys; z = zipfile.ZipFile(glob.glob(sys.argv[1] + \"/lpips-*.whl\")[0]); open(sys.argv[2], \"wb\").write(z.read(\"lpips/weights/v0.1/vgg.pth\"))" "$1" "$2/vgg.pth" &&
-    rm -rf "$1"' "$(mktemp -d)" "$lp"
+if [ ! -f "$lp/vgg.pth" ]; then
+    whl="$(mktemp -d)"
+    in_repro stablesr pip download -q --no-deps -d "$whl" lpips==0.1.4
+    in_repro stablesr python -m zipfile -e "$whl"/lpips-*.whl "$whl"
+    cp "$whl/lpips/weights/v0.1/vgg.pth" "$lp/vgg.pth"
+    rm -rf "$whl"
+fi
 md5sum "$lp/vgg.pth"
 ls -l "$REPRO_MODELS/stablesr"
