@@ -9,6 +9,7 @@ It is not run from a checkout on the cluster: tools/dashboard/server.py sends it
 
 import argparse
 import json
+import math
 import os
 import re
 import shlex
@@ -710,6 +711,17 @@ def disk_usage():
     return {"total": total, "folders": sizes, "details": details, "time": time.time()}
 
 
+def finite(value):
+    """NaN and infinity (e.g. a diverged validation) become null: they are not valid JSON for the browser."""
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if isinstance(value, dict):
+        return {k: finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [finite(v) for v in value]
+    return value
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", default="~/SegESR")
@@ -718,16 +730,16 @@ def main():
     args = parser.parse_args()
     os.chdir(os.path.expanduser(args.root))
     if args.disk:
-        print(json.dumps(disk_usage()))
+        print(json.dumps(finite(disk_usage())))
         return
     all_jobs = jobs(args.days)
     runs = training_runs(all_jobs) + onestep_runs(all_jobs) + reliability_runs(all_jobs)
     tests = testing_runs(all_jobs) + onestep_testing_runs(all_jobs) + seghall_runs(all_jobs)
     runs = sorted(runs + other_jobs(all_jobs, runs), key=lambda r: (r["sort"], r.get("mtime", 0)), reverse=True)
-    print(json.dumps({
+    print(json.dumps(finite({
         "time": time.time(), "host": os.uname().nodename, "jobs": all_jobs, "runs": runs,
         "evaluations": evaluations(), "tests": sorted(tests, key=lambda r: r["last_jobid"], reverse=True), "errors": errors(all_jobs),
-    }))
+    }), allow_nan=False))
 
 
 if __name__ == "__main__":
