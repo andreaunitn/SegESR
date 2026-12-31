@@ -9,6 +9,17 @@ COST_COUNT=1     also the weights used at inference: the floating-point tensors 
                  tensors never read (e.g. a kept copy of the original weights) do not. And the FLOPs of matrix
                  products, convolutions and attention (torch FlopCounterMode).
                  Every tensor operation then goes through Python, much slower: a separate run, not timed.
+                 With COST_COUNT also the storage of those weights in bits (weight_bits), each at the precision of the
+                 method once deployed: the weight of a quantized layer at its bits, with one fp16 scale per output
+                 channel; every other tensor fp16, whatever precision the script runs in. Quantized layers:
+                 cost_weight_bits on the module (set by our test.py, segesr/binary.py and segesr/lowbit.py: weights
+                 unpacked into ordinary layers), PassionSR QuantLayer (weight_quantizer_0.quant_bits, when
+                 use_weight_quant), BiMaCoSR Binary* layers (1 bit).
+                 A text encoder (class name with TextModel, TextEncoder, CLIPEmbedder, T5Encoder) whose output is the
+                 same at every call (a fixed prompt, e.g. the empty one) is left out of weight_bits: its output is a
+                 constant, stored once (weight_bits_all keeps it; text_encoders lists what was found, with the number
+                 of distinct outputs). It needs a count run on two images or more, or every prompt looks fixed.
+                 params and flops keep everything.
 COST_NOFLOPS=1   with COST_COUNT, parameters only (for a script the flop counter breaks).
 """
 
@@ -22,6 +33,8 @@ if os.environ.get("COST_OUT"):
 
     _modules = set()     # ids of the modules whose tensors are registered
     _candidates = {}     # id -> tensor held by a module that ran, kept alive so that its id is not reused
+    _owners = {}         # id -> the module that holds the tensor itself (not through a child)
+    _texts = {}          # id -> [text encoder module, set of signatures of its outputs]
     _used = set()        # ids of the candidates some operation read
     _flops = None
     if os.environ.get("COST_COUNT"):
@@ -40,7 +53,34 @@ if os.environ.get("COST_OUT"):
                 for t in tensors:
                     if t.is_floating_point():
                         _candidates.setdefault(id(t), t)
+                        _owners.setdefault(id(t), m)
         torch.nn.modules.module.register_module_forward_pre_hook(_register)
+
+        _TEXT = ("TextModel", "TextEncoder", "CLIPEmbedder", "T5Encoder")
+
+        def _signature(value):
+            """Comparable summary of an output: integers exactly, floats rounded (GPU kernels may differ in the last
+            bits between two runs of the same input) on a strided sample plus the mean."""
+            if isinstance(value, torch.Tensor):
+                t = value.detach()
+                if not t.is_floating_point():
+                    return (tuple(t.shape), t.cpu().numpy().tobytes() if t.numel() <= 100_000 else float(t.double().sum()))
+                flat = t.double().flatten()
+                sample = flat[::max(1, flat.numel() // 64)][:64]
+                return (tuple(t.shape), round(float(flat.mean()), 4), tuple(round(float(v), 3) for v in sample))
+            if isinstance(value, (str, int, float, bool, type(None))):
+                return value
+            if isinstance(value, (list, tuple)):
+                return tuple(_signature(v) for v in value)
+            if isinstance(value, dict):
+                return tuple(sorted((str(k), _signature(v)) for k, v in value.items()))
+            return type(value).__name__
+
+        def _text_outputs(module, args, output):
+            if any(k in type(module).__name__ for k in _TEXT):
+                entry = _texts.setdefault(id(module), [module, set()])
+                entry[1].add(_signature(output))
+        torch.nn.modules.module.register_module_forward_hook(_text_outputs)
 
         class _Reads(TorchDispatchMode):
             def __torch_dispatch__(self, func, types, args=(), kwargs=None):
@@ -56,6 +96,25 @@ if os.environ.get("COST_OUT"):
             _flops = FlopCounterMode(display=False)
             _flops.__enter__()
 
+    def _quant_bits(module):
+        """Bits of the weight of a quantized layer, None for a full-precision one."""
+        bits = getattr(module, "cost_weight_bits", None)
+        if bits is not None:
+            return int(bits)
+        quantizer = getattr(module, "weight_quantizer_0", None)
+        if quantizer is not None and getattr(module, "use_weight_quant", False):
+            return int(quantizer.quant_bits)
+        if type(module).__name__.startswith("Binary"):
+            return 1
+        return None
+
+    def _storage_bits(i):
+        t, owner = _candidates[i], _owners.get(i)
+        bits = _quant_bits(owner) if owner is not None and t is getattr(owner, "weight", None) else None
+        if bits is None or bits >= 16:
+            return 16 * t.numel()
+        return bits * t.numel() + 16 * t.shape[0]   # the codes, and one fp16 scale per output channel
+
     def _dump():
         record = {"pid": os.getpid()}
         if torch.cuda.is_available() and torch.cuda.is_initialized():
@@ -63,6 +122,18 @@ if os.environ.get("COST_OUT"):
             record["gpu"] = torch.cuda.get_device_name()
         if os.environ.get("COST_COUNT"):
             record["params"] = sum(_candidates[i].numel() for i in _used)
+            record["weight_bits_all"] = sum(_storage_bits(i) for i in _used)
+            fixed, encoders = set(), []
+            for module, outputs in _texts.values():
+                ids = {id(t) for m in module.modules()
+                       for t in [*m.parameters(recurse=False), *m.buffers(recurse=False),
+                                 *(v for v in vars(m).values() if isinstance(v, torch.Tensor))]} & _used
+                encoders.append({"class": type(module).__name__, "outputs": len(outputs),
+                                 "params": sum(_candidates[i].numel() for i in ids)})
+                if len(outputs) == 1:
+                    fixed |= ids
+            record["text_encoders"] = encoders
+            record["weight_bits"] = sum(_storage_bits(i) for i in _used if i not in fixed)
         if _flops is not None:
             record["flops"] = _flops.get_total_flops()
         with open(os.environ["COST_OUT"], "a") as f:

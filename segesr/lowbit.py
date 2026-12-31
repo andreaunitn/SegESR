@@ -254,6 +254,7 @@ def load_lowbit(unet, checkpoint):
         for name, entry in checkpoint.get("weights", {}).items():
             w, inputs = modules[name].weight, checkpoint["inputs"][name]
             w.copy_(unpack_weight(entry, inputs["scale"], rotation_of(inputs, w.shape[1])).to(w.device, w.dtype))
+            modules[name].cost_weight_bits = entry["bits"]   # storage, read by the cost probe (data_tools/cost_hook)
     for name, entry in checkpoint.get("inputs", {}).items():
         m = modules[name]
         device = m.weight.device

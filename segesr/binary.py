@@ -190,6 +190,7 @@ def load_packed(unet, checkpoint):
         for name, entry in checkpoint["layers"].items():
             w = modules[name].weight
             w.copy_(unpack(entry).to(w.device, w.dtype))
+            modules[name].cost_weight_bits = 1   # storage, read by the cost probe (data_tools/cost_hook)
         if "lora" in checkpoint:
             params = dict(unet.named_parameters())
             for name, value in checkpoint["lora"].items():

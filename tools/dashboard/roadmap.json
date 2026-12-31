@@ -7082,9 +7082,9 @@
        {
         "id": "binary-cost",
         "title": "Costo per immagine di tutti i metodi (parametri, GFLOP, memoria, tempo)",
-        "status": "done",
+        "status": "running",
         "when": "31 dic",
-        "summary": "Misurato il 31 dic (job 1078076, una Quadro RTX 6000, LR 128 → 512). TinySR e AdcSR, efficienti e a precisione piena, ci battono su tutti i costi misurati: circa 1000-1100 GFLOP contro i nostri 4500, 0,18-0,24 s per immagine contro 1,0. Il nostro unico vantaggio misurabile è lo spazio su disco (circa 430 MB contro 0,9-1,1 GB), che sulla GPU non diventa velocità perché la quantizzazione è simulata. Da qui la direzione binary-adcsr.",
+        "summary": "Misurato il 31 dic (job 1078076, una Quadro RTX 6000, LR 128 → 512). TinySR e AdcSR, efficienti e a precisione piena, ci battono su tutti i costi misurati: circa 1000-1100 GFLOP contro i nostri 4500, 0,18-0,24 s per immagine contro 1,0. Il nostro unico vantaggio misurabile è lo spazio su disco (circa 430 MB contro 0,9-1,1 GB), che sulla GPU non diventa velocità perché la quantizzazione è simulata. Da qui la direzione binary-adcsr. In arrivo la colonna Pesi (MB).",
         "detail": [
          "Un job su una GPU (Quadro RTX 6000), ogni modello con il suo script ufficiale (la stessa generazione delle metriche): LR 128×128 → 512×512, le prime crop LR di DIV2K.",
          "Parametri: dei moduli che girano davvero durante l'inferenza (captioner ed encoder di testo inclusi, moduli solo caricati esclusi). GFLOP per immagine: prodotti tra matrici, convoluzioni e attenzione, tutti i passi e tutte le reti (contatore di PyTorch). Misurati con un modulo caricato all'avvio di Python (data_tools/cost_hook), senza toccare il codice dei metodi.",
@@ -7094,7 +7094,8 @@
          "Risultati (parametri M / GFLOP / memoria GB / secondi per immagine): nostro W8A8 1300 / 4500 / 7,6 / 1,01 (simulato); FreqOrtho 1300 / 4500 / 7,6 / 0,95; OSEDiff 1500 / 4830 / 8,7 / 0,41; PiSA-SR 1290 / 4490 / 9,3 / 0,54; SinSR 174 / 5290 / 1,9 / 0,28; ResShift 174 / 6510 / 2,8 / 0,71; BiMaCoSR 176 / 5300 / 2,1 / 0,63; AdcSR 456 / 1100 / 3,6 / 0,24; TinySR 555 / 974 / 5,6 / 0,18; S3Diff 1330 / 5550 / 5,3 / 1,16; InvSR 1320 / 5810 / 3,4 / 0,25; DiffBIR 1650 / 115 000 / 7,6 / 22; StableSR 1450 / 200 000 / 7,5 / 22; PASD 2270 / 173 000 / 3,4 / 76.",
          "PassionSR non affidabile nella prima misura: i suoi layer quantizzati tengono i pesi come tensori semplici, non come parametri (86M contati), e FLOP e memoria sono il doppio di OSEDiff, che ha la stessa architettura (da capire). Corretto il conteggio: ora contano i tensori dei moduli che girano letti da qualche operazione; da rimisurare tutti con la nuova definizione.",
          "FreqOrtho impiega più del doppio di OSEDiff a parità di operazioni (0,95 contro 0,41 s): il tempo in più è codice di contorno, ottimizzabile.",
-         "Verifica della riproduzione: i numeri di AdcSR nel suo articolo (RealSR FID 118,41, LPIPS 0,2885; DRealSR FID 134,05; DIV2K FID 25,52) coincidono con i nostri (118,4 / 0,289 / 134,0 / 25,5); MANIQA no (0,636 contro 0,516, versione del modello di metrica)."
+         "Verifica della riproduzione: i numeri di AdcSR nel suo articolo (RealSR FID 118,41, LPIPS 0,2885; DRealSR FID 134,05; DIV2K FID 25,52) coincidono con i nostri (118,4 / 0,289 / 134,0 / 25,5); MANIQA no (0,636 contro 0,516, versione del modello di metrica).",
+         "31 dic, colonna Pesi (MB) (sostituisce il blocco Efficienza, che contava solo i nostri modelli): pesi salvati ai bit del metodo una volta in uso (layer quantizzati ai loro bit più una scala fp16 per canale; il resto fp16). Un encoder di testo con prompt fisso (stessa uscita su 2 immagini diverse, es. il prompt vuoto) non conta: la sua uscita è una costante salvata una volta, come fa già PassionSR; regola automatica uguale per tutti i metodi. Parametri e GFLOP restano quelli dello script ufficiale. Stima a mano: noi ~430 MB, PassionSR U_W8A8 ~1030 MB, FreqOrtho ~1930 MB. Da misurare con COUNT_ONLY=1 cluster/measure_cost.sh (circa 30 minuti)."
         ],
         "updated": "2026-12-31"
        }
@@ -8605,9 +8606,9 @@
      {
       "id": "binary-adcsr",
       "title": "La nostra binarizzazione su AdcSR (modello già compresso)",
-      "status": "running",
+      "status": "passed",
       "when": "31 dic",
-      "summary": "Deciso il 31 dic con l'utente: FreqOrtho resta il modello principale; AdcSR (OSEDiff potato e distillato, CVPR 2025) diventa il secondo modello base, per mostrare che il metodo è generale e ottenere il modello più piccolo e insieme veloce della tabella. Prima un test breve di 2000 passi.",
+      "summary": "Test breve PASSATO: LPIPS verso il modello FP 0,064 a 2000 passi (regola ≤ 0,17; FreqOrtho 0,144, OSEDiff 0,146), la binarizzazione perde meno su AdcSR che sui modelli grandi. Ricetta completa lanciata (job 1078137).",
       "detail": [
        "AdcSR: niente encoder VAE, encoder di testo, cross-attention ed embedding temporale; UNet al 75% dei canali, decoder dimezzato. 456M parametri (UNet 444M, 192 layer binarizzabili, 443M pesi), 1100 GFLOP, 0,24 s per immagine. Quasi tutto il calcolo è nella UNet, la parte che binarizziamo.",
        "Ipotesi: (1) mix_hr + W8A8 + featloss funziona anche su un modello già compresso, con una perdita simile a FreqOrtho; (2) modello di circa 130-200 MB (stima) contro 0,9 GB di AdcSR e 1,1 GB di TinySR, con le operazioni di AdcSR; (3) sulla CPU il kernel accelera una parte molto più grande del tempo totale.",
@@ -8615,10 +8616,70 @@
        "Codice: segesr/adcsr.py (la rete ufficiale divisa in ingresso, UNet e decoder), train.py --base adcsr (LR 128x128 da lr/ di LSDIR, MSE tra le uscite della UNet, LPIPS tra le immagini del decoder), ambiente ~/venvs/repro_adcsr_train (cluster/binary/setup_adcsr.sh), TRAIN_ENV=adcsr in cluster/onestep_train.sh. Verifica: uscita dell'adattatore uguale a quella ufficiale (differenza massima 1/255).",
        "Test breve: 2000 passi di mix_hr (down0, down1, up2, up3 tenuti in FP), stessa loss e stessi parametri della diagnosi su FreqOrtho (MSE + LPIPS verso il modello FP, lr 5e-5, warmup 500, crop LPIPS 32), validazione su 64 immagini. Regola: LPIPS verso FP a 2000 passi ≤ 0,17 (FreqOrtho e OSEDiff: 0,145). Circa 2-3 ore su una GPU. Probabilità: circa 55%.",
        "Se passa: ricetta completa (30 000 passi mix_hr, poi W8A8 + featloss lr 1e-5 per 10 000 passi), metriche e costi. Probabilità di un risultato utile per il paper: circa 35-40%.",
-       "Lanciato il 31 dic: job 1078104 (run adcsr_mix_hr_2k, codice 76094b0)."
+       "Lanciato il 31 dic: job 1078104 (run adcsr_mix_hr_2k, codice 76094b0): validazione NaN, perché il decoder di AdcSR in fp16 supera il massimo del fp16 (attivazioni fino a ~7,8e4 sull'immagine intera; il codice ufficiale va in fp32). Corretto (decoder sempre in fp32, 5def141) e rilanciato: job 1078124 (run adcsr_mix_hr_2k_fp32dec).",
+       "Risultato (val 64 immagini, passo 2000): LPIPS verso FP 0,064, PSNR verso FP 32,6 dB; verso GT LPIPS 0,290, PSNR 23,34 (passo 0, binarizzato senza training: LPIPS verso FP 0,280). Riferimenti a 2000 passi: FreqOrtho mix_hr 0,144 (LPIPS verso GT 0,289), OSEDiff mix_hr 0,146 (0,296)."
       ],
       "updated": "2026-12-31",
       "children": [
+       {
+        "id": "binary-adcsr-recipe",
+        "title": "Ricetta completa su AdcSR",
+        "status": "running",
+        "when": "31 dic",
+        "summary": "Dopo il test passato (LPIPS verso FP 0,064 a 2000 passi): la stessa ricetta del modello principale. Fase 1 in corso: 30 000 passi di mix_hr.",
+        "detail": [
+         "Fase 1: 30 000 passi di mix_hr (down0, down1, up2, up3 in FP, il resto della UNet a 1 bit), stessi parametri del mix_hr di FreqOrtho. Circa 5 ore (0,58 s per passo). Job 1078137, run adcsr_mix_hr, codice 5560eb2.",
+         "Fase 2 (dopo l'OK): conversione W8A8 e 10 000 passi di featloss con lr 1e-5; poi metriche su DIV2K, RealSR, DRealSR e costi.",
+         "Probabilità di un risultato utile per il paper: circa 50-55% (era 35-40% prima del test)."
+        ],
+        "params": [
+         [
+          "base",
+          "adcsr"
+         ],
+         [
+          "fp",
+          "down0 down1 up2 up3"
+         ],
+         [
+          "lr",
+          "5e-5"
+         ],
+         [
+          "warmup",
+          "500"
+         ],
+         [
+          "batch",
+          "1"
+         ],
+         [
+          "grad_accum",
+          "2"
+         ],
+         [
+          "λ_mse",
+          "1"
+         ],
+         [
+          "λ_lpips",
+          "1"
+         ],
+         [
+          "lpips_crop",
+          "32"
+         ],
+         [
+          "step",
+          "30000"
+         ],
+         [
+          "val",
+          "64"
+         ]
+        ],
+        "updated": "2026-12-31"
+       },
        {
         "id": "binary-adcsr-bits",
         "title": "Riserva 1: AdcSR con più bit invece di 1",
@@ -8645,6 +8706,52 @@
         ],
         "updated": "2026-12-31"
        }
+      ],
+      "params": [
+       [
+        "base",
+        "adcsr"
+       ],
+       [
+        "fp",
+        "down0 down1 up2 up3"
+       ],
+       [
+        "lr",
+        "5e-5"
+       ],
+       [
+        "warmup",
+        "500"
+       ],
+       [
+        "batch",
+        "1"
+       ],
+       [
+        "grad_accum",
+        "2"
+       ],
+       [
+        "λ_mse",
+        "1"
+       ],
+       [
+        "λ_lpips",
+        "1"
+       ],
+       [
+        "lpips_crop",
+        "32"
+       ],
+       [
+        "step",
+        "2000"
+       ],
+       [
+        "val",
+        "64"
+       ]
       ]
      }
     ],

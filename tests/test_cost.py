@@ -7,27 +7,37 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
-from data_tools.cost_summary import summarize
+from data_tools.cost_summary import main, summarize
 
 SCRIPT = """
 import torch
 import torch.nn.functional as F
+
+class Quantizer:
+    quant_bits = 8
 
 class Plain(torch.nn.Module):   # weights as plain tensor attributes, as the quantized layers of PassionSR
     def __init__(self):
         super().__init__()
         self.weight = torch.ones(5, 2)
         self.org_weight = self.weight.clone()   # kept, never read: not counted
+        self.weight_quantizer_0, self.use_weight_quant = Quantizer(), True   # 8-bit weights, as PassionSR
     def forward(self, x):
         return F.linear(x, self.weight)
 
-net = torch.nn.Sequential(torch.nn.Linear(8, 4), torch.nn.Linear(4, 2), Plain())
+class BinaryLinear(torch.nn.Linear):   # 1-bit weights, as BiMaCoSR
+    pass
+
+net = torch.nn.Sequential(torch.nn.Linear(8, 4), torch.nn.Linear(4, 2), Plain(), BinaryLinear(5, 3))
+net[0].cost_weight_bits = 1   # as our layers after segesr/binary.py load_packed
 unused = torch.nn.Linear(100, 100)   # loaded, never run: not counted
 with torch.no_grad():
     net(torch.zeros(3, 8))
     net(torch.zeros(3, 8))           # a module run twice counts its weights once
 """
-WEIGHTS = 8 * 4 + 4 + 4 * 2 + 2 + 5 * 2
+WEIGHTS = 8 * 4 + 4 + 4 * 2 + 2 + 5 * 2 + 5 * 3 + 3
+# Quantized weights at their bits plus one fp16 scale per output channel, everything else (biases included) fp16
+BITS = (8 * 4 * 1 + 4 * 16) + 4 * 16 + (4 * 2 + 2) * 16 + (5 * 2 * 8 + 5 * 16) + (5 * 3 * 1 + 3 * 16) + 3 * 16
 
 
 def run(tmp_path, **env):
@@ -39,8 +49,8 @@ def run(tmp_path, **env):
 
 def test_hook_counts_parameters_and_flops(tmp_path):
     (record,) = run(tmp_path, COST_COUNT="1")
-    assert record["params"] == WEIGHTS
-    assert record["flops"] == 2 * 2 * 3 * (8 * 4 + 4 * 2 + 2 * 5)   # 2 passes, 2 FLOPs per multiply-add, batch 3
+    assert record["params"] == WEIGHTS and record["weight_bits"] == BITS
+    assert record["flops"] == 2 * 2 * 3 * (8 * 4 + 4 * 2 + 2 * 5 + 5 * 3)   # 2 passes, 2 FLOPs per multiply-add, batch 3
 
 
 def test_hook_without_flops_and_timed(tmp_path):
@@ -48,11 +58,58 @@ def test_hook_without_flops_and_timed(tmp_path):
     assert record["params"] == WEIGHTS and "flops" not in record
     (tmp_path / "timed").mkdir()
     (timed,) = run(tmp_path / "timed")
-    assert "params" not in timed and "flops" not in timed
+    assert "params" not in timed and "flops" not in timed and "weight_bits" not in timed
+
+
+TEXT_SCRIPT = """
+import sys
+import torch
+
+class CLIPTextModel(torch.nn.Module):   # a text encoder (matched by its class name)
+    def __init__(self):
+        super().__init__()
+        self.embed = torch.nn.Embedding(10, 4)
+    def forward(self, ids):
+        return self.embed(ids).mean(1)
+
+text, unet = CLIPTextModel(), torch.nn.Linear(4, 4)
+with torch.no_grad():
+    for image in range(2):
+        ids = torch.tensor([[1, 2]]) if sys.argv[1] == "fixed" else torch.tensor([[1, image]])
+        unet(text(ids))
+"""
+
+
+def run_text(tmp_path, prompt):
+    out = tmp_path / f"{prompt}.jsonl"
+    env = dict(os.environ, PYTHONPATH=os.path.join(ROOT, "data_tools", "cost_hook"), COST_OUT=str(out), COST_COUNT="1")
+    subprocess.run([sys.executable, "-c", TEXT_SCRIPT, prompt], env=env, check=True)
+    return json.loads(out.read_text())
+
+
+def test_fixed_prompt_text_encoder_left_out_of_storage(tmp_path):
+    unet_bits, text_bits = (4 * 4 + 4) * 16, 10 * 4 * 16
+    fixed, per_image = run_text(tmp_path, "fixed"), run_text(tmp_path, "per_image")
+    assert fixed["params"] == per_image["params"] == 4 * 4 + 4 + 10 * 4   # parameters keep the encoder
+    assert fixed["weight_bits"] == unet_bits and fixed["weight_bits_all"] == unet_bits + text_bits
+    assert per_image["weight_bits"] == unet_bits + text_bits
+    assert fixed["text_encoders"] == [{"class": "CLIPTextModel", "outputs": 1, "params": 40}]
+    assert per_image["text_encoders"][0]["outputs"] == 2
 
 
 def test_summarize():
-    row = dict(summarize([{"params": 2e6, "flops": 3e9}, {"params": 0}], [{"peak_bytes": 5e9}, {"peak_bytes": 1e9}],
-                         t_one=10.0, t_many=30.0, n_many=11))
-    assert row == {"params_m": 2.0, "gflops": 3.0, "mem_gb": 5.0, "sec": 2.0}
+    row = dict(summarize([{"params": 2e6, "flops": 3e9, "weight_bits": 8e6}, {"params": 0}],
+                         [{"peak_bytes": 5e9}, {"peak_bytes": 1e9}], t_one=10.0, t_many=30.0, n_many=11))
+    assert row == {"params_m": 2.0, "weights_mb": 1.0, "gflops": 3.0, "mem_gb": 5.0, "sec": 2.0}
     assert "gflops" not in dict(summarize([{"params": 1e6}], [], 1.0, 2.0, 2))
+    assert dict(summarize([{"params": 1e6, "flops": 4e9}], [], 1.0, 2.0, 2, count_images=2))["gflops"] == 2.0
+
+
+def test_count_only_keeps_memory_and_time(tmp_path):
+    (tmp_path / "results_m.json").write_text(json.dumps(
+        {"Costo": [["params_m", 9.0], ["gflops", 9.0], ["mem_gb", 5.0], ["sec", 2.0]]}))
+    (tmp_path / "count.jsonl").write_text(json.dumps({"params": 2e6, "weight_bits": 8e6}) + "\n")
+    main(["m", "--count", str(tmp_path / "count.jsonl"), "--count_only", "--out_dir", str(tmp_path)])
+    row = dict(json.loads((tmp_path / "results_m.json").read_text())["Costo"])
+    # no FLOPs in the new count: the old ones are dropped, not kept from another count
+    assert row == {"params_m": 2.0, "weights_mb": 1.0, "mem_gb": 5.0, "sec": 2.0}

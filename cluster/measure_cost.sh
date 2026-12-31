@@ -10,14 +10,17 @@
 # Cost per image of our models and of the compared methods, with one protocol on one GPU: parameters, GFLOPs, peak GPU
 # memory and seconds per image for a 128x128 LR -> 512x512 output (the first DIV2K test LR crops). Each model runs
 # through the generate function of cluster/onestep_generate.sh (its official script, as for the scores), three times:
-#   1. on 1 image with data_tools/cost_hook (COST_COUNT): parameters of the modules that run, and FLOPs; if the flop
-#      counter breaks the script, again with parameters only;
+#   1. on 2 images with data_tools/cost_hook (COST_COUNT): parameters of the modules that run, weight storage (a text
+#      encoder with the same prompt for both images left out) and FLOPs per image; if the flop counter breaks the
+#      script, again without FLOPs;
 #   2. on 1 image and 3. on N_IMAGES images (default 11), timed, with the peak memory of PyTorch: seconds per image =
 #      (t3 - t2) / (N_IMAGES - 1), so loading and warm-up cancel out.
 # data_tools/cost_summary.py writes metrics/Costo/results_<model>.json (the dashboard shows Costo as a dataset).
 # A model that fails is reported and skipped; the outputs (in preset/datasets/output/_cost) are removed at the end.
 #
 # Usage (from the repository root): MODELS="<spec> ..." as in cluster/onestep_baselines.sh, default all below.
+# COUNT_ONLY=1: only run 1, replacing the parameters, weight storage and GFLOPs of the existing results (memory and
+# time kept).
 #   sbatch --comment="code:<rev> run:cost" cluster/measure_cost.sh
 
 set -euo pipefail
@@ -35,9 +38,10 @@ read -r -a models <<< "$(echo ${MODELS:-$default_models})"
 n_many="${N_IMAGES:-11}"
 work="$ROOT/preset/datasets/output/_cost"
 rm -rf "$work"
-mkdir -p "$work/lr1" "$work/lr$n_many" metrics/Costo
+mkdir -p "$work/lr1" "$work/lr2" "$work/lr$n_many" metrics/Costo
 mapfile -t lrs < <(find "$ROOT/preset/datasets/test_datasets/DIV2K/test_LR" -maxdepth 1 -type f | sort | head -n "$n_many")
 ln -s "${lrs[0]}" "$work/lr1/"
+ln -s "${lrs[0]}" "${lrs[1]}" "$work/lr2/"   # count run: two different images, to tell a fixed prompt from per-image ones
 for f in "${lrs[@]}"; do ln -s "$f" "$work/lr$n_many/"; done
 export PYTHONPATH="$ROOT/data_tools/cost_hook${PYTHONPATH:+:$PYTHONPATH}"
 nvidia-smi --query-gpu=name,memory.total --format=csv,noheader
@@ -63,19 +67,24 @@ for spec in "${models[@]}"; do
     takes_mode "$kind" && mode=(--default)
     mkdir -p "$work/$model"
     echo "## $model"
-    if ! COST_OUT="$work/$model/count.jsonl" COST_COUNT=1 run count "$work/lr1" "$kind" "$weights" "${mode[@]}" > /dev/null; then
+    if ! COST_OUT="$work/$model/count.jsonl" COST_COUNT=1 run count "$work/lr2" "$kind" "$weights" "${mode[@]}" > /dev/null; then
         echo "   flop counter failed (log: tail of count.log below), parameters only"
         tail -n 3 "$work/$model/count.log" | cut -c1-200
         rm -f "$work/$model/count.jsonl"; rm -rf "$work/$model/count"
-        if ! COST_OUT="$work/$model/count.jsonl" COST_COUNT=1 COST_NOFLOPS=1 run count "$work/lr1" "$kind" "$weights" \
+        if ! COST_OUT="$work/$model/count.jsonl" COST_COUNT=1 COST_NOFLOPS=1 run count "$work/lr2" "$kind" "$weights" \
                 "${mode[@]}" > /dev/null; then
             echo "   FAILED"; tail -n 5 "$work/$model/count.log" | cut -c1-200; continue
         fi
     fi
+    if [ -n "${COUNT_ONLY:-}" ]; then
+        in_container python data_tools/cost_summary.py "$model" --count "$work/$model/count.jsonl" --count_images 2 --count_only ||
+            echo "   FAILED: no probe records"
+        continue
+    fi
     if t_one=$(COST_OUT="$work/$model/one.jsonl" run one "$work/lr1" "$kind" "$weights" "${mode[@]}") &&
        t_many=$(COST_OUT="$work/$model/many.jsonl" run many "$work/lr$n_many" "$kind" "$weights" "${mode[@]}"); then
         if ! { [ -f "$work/$model/count.jsonl" ] && [ -f "$work/$model/many.jsonl" ] &&
-               in_container python data_tools/cost_summary.py "$model" --count "$work/$model/count.jsonl" \
+               in_container python data_tools/cost_summary.py "$model" --count "$work/$model/count.jsonl" --count_images 2 \
                    --many "$work/$model/many.jsonl" --t_one "$t_one" --t_many "$t_many" --n_many "$n_many"; }; then
             echo "   FAILED: no probe records (a PYTHONPATH that leaves out data_tools/cost_hook?)"
         fi
