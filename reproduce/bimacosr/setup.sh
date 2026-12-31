@@ -16,5 +16,6 @@ repro_gdrive_file 1LZfQG4bNb0IGoCTtPgk1YwO7FciPhHpp "$d/bimacosr.yaml"
 repro_url https://github.com/zsyOAOA/ResShift/releases/download/v2.0/autoencoder_vq_f4.pth "$d/autoencoder_vq_f4.pth"
 # The code reads the VQ-GAN from ./weights
 ln -sfn ../../models/bimacosr "$REPRO_EXTERNAL/BiMaCoSR/weights"
+mkdir -p "$REPRO_EXTERNAL/BiMaCoSR/struct"   # its quantized UNet writes its layer structure there when it is built
 [ -f "$REPRO_EXTERNAL/sinsr_deps/.done" ] || bash reproduce/sinsr/setup.sh
 ls -l "$d"
