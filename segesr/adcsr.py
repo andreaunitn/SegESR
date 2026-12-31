@@ -60,7 +60,10 @@ class AdcSR(nn.Module):
         return self.unet(x)
 
     def decode_output(self, features):
-        return self.decoder(features)
+        # Always fp32, as the official code: the last up block reaches ~8e4 on a 512 x 512 output, beyond fp16 (6.5e4)
+        with torch.autocast(features.device.type, enabled=False):
+            dtype = next(self.decoder.parameters()).dtype
+            return self.decoder(features.to(dtype))
 
     def decoder_blocks(self):
         mid, *ups = list(self.decoder)[:5]
