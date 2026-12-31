@@ -7047,7 +7047,10 @@
          "Contesto: ResShift (v3, 4 passi), StableSR (200 passi), DiffBIR (v2, 50 passi), PASD (20 passi), S3Diff, TSD-SR, InvSR; SeeSR e PiSA-SR già fatti.",
          "Ogni metodo: reproduce/<metodo>/setup.sh (codice a commit fisso, pesi, ambiente) e infer.sh (il comando del README); i job con reproduce/submit_all.sh, uno per metodo o per dataset per i più lenti.",
          "Unici cambi rispetto ai comandi ufficiali, nessuno sul modello: percorsi locali; AdcSR con padding a multipli di 16 per le immagini intere; DiffBIR con la VAE a tasselli (le immagini intere non entrano in 24 GB); niente xformers (attenzione PyTorch); valutazioni interne degli script disattivate.",
-         "Da fare dopo: PassionSR applicato a FreqOrtho (calibrazione con il loro codice), non è una riproduzione."
+         "Da fare dopo: PassionSR applicato a FreqOrtho (calibrazione con il loro codice), non è una riproduzione.",
+         "Stato al 31 dic: completati su RealSR, DRealSR e DIV2K SinSR, ResShift, BiMaCoSR, AdcSR, TinySR, S3Diff e InvSR; DiffBIR, PASD e StableSR completati su RealSR e DRealSR, DIV2K in corso. TSD-SR aspetta che l'utente accetti la licenza di SD3-medium su Hugging Face. Correzioni agli ambienti, nessuna sul modello: pacchetti mancanti, numpy del container, open_clip 2.20 per StableSR, pesi LPIPS dal pacchetto lpips (server di Heidelberg irraggiungibile), cartelle di log di BiMaCoSR.",
+         "Risultati RealSR (nostro W8A8 + featloss / PassionSR U_W8A8 / BiMaCoSR): LPIPS 0,252 / 0,286 / 0,331, FID 122,2 / 143,4 / 194,6. Battiamo i due metodi a pochi bit su LPIPS, DISTS e FID nei tre dataset; perdiamo CLIPIQA contro PassionSR. I metodi a precisione piena S3Diff, AdcSR e TinySR ci battono su FID e metriche senza riferimento (FID RealSR 105-118; DIV2K 19,5-25,5 contro 31,0).",
+         "Valutazione (31 dic): gran parte del vantaggio su PassionSR viene dal modello base migliore (FreqOrtho FP batte OSEDiff FP, FID RealSR 111 contro 124); rispetto al proprio modello FP perdiamo in FID quanto PassionSR (RealSR +11 contro +9, DIV2K +7 contro +4), meno in LPIPS e metriche senza riferimento. Sullo stesso modello base (OSEDiff, 26 dic) pareggiavamo PassionSR con circa 3 volte meno memoria. Servono: la tabella dei costi (binary-cost, contro TinySR e AdcSR, anche loro metodi efficienti) e la ricetta finale su OSEDiff (binary-osediff-recipe, in attesa dell'OK dell'utente)."
         ],
         "compare": {
          "label": "Metodi di confronto",
@@ -7074,6 +7077,21 @@
           "invsr"
          ]
         },
+        "updated": "2026-12-31"
+       },
+       {
+        "id": "binary-cost",
+        "title": "Costo per immagine di tutti i metodi (parametri, GFLOP, memoria, tempo)",
+        "status": "planned",
+        "when": "31 dic",
+        "summary": "Deciso il 31 dic: una tabella di efficienza con lo stesso protocollo per noi e per tutti i metodi di confronto, perché TinySR e AdcSR (efficienti, a precisione piena) ci battono in qualità e senza costi misurati la tabella principale non regge.",
+        "detail": [
+         "Un job su una GPU (Quadro RTX 6000), ogni modello con il suo script ufficiale (la stessa generazione delle metriche): LR 128×128 → 512×512, le prime crop LR di DIV2K.",
+         "Parametri: dei moduli che girano davvero durante l'inferenza (captioner ed encoder di testo inclusi, moduli solo caricati esclusi). GFLOP per immagine: prodotti tra matrici, convoluzioni e attenzione, tutti i passi e tutte le reti (contatore di PyTorch). Misurati con un modulo caricato all'avvio di Python (data_tools/cost_hook), senza toccare il codice dei metodi.",
+         "Memoria: picco della memoria GPU allocata da PyTorch. Tempo: (tempo su 11 immagini - tempo su 1) / 10, così caricamento e riscaldamento si annullano.",
+         "Limite: noi, PassionSR e BiMaCoSR simuliamo la quantizzazione in virgola mobile sulla GPU, quindi memoria e tempo sono quelli della simulazione; per noi la velocità reale è quella del kernel CPU (binary-speed) e la dimensione teorica è quella di Efficienza.",
+         "Risultati in metrics/Costo, mostrati nella dashboard come un dataset in più (Costo)."
+        ],
         "updated": "2026-12-31"
        }
       ],

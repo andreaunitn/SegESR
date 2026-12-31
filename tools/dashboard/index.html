@@ -364,8 +364,11 @@ const METRICS = [
   ["clipiqa", "CLIPIQA", 1, 4],
   // Efficienza (data_tools/efficiency.py): UNet weights and MACs of one pass at 512x512, theoretical
   ["unet_mb", "Pesi UNet (MB)", -1, 0], ["gmac", "GMAC", -1, 0], ["gmac_fp", "GMAC con pesi FP", -1, 0],
+  // Costo (cluster/measure_cost.sh): measured per 128 -> 512 image on one GPU, every method with its official script
+  ["params_m", "Parametri (M)", -1, 0], ["gflops", "GFLOP", -1, 0], ["mem_gb", "Memoria GPU (GB)", -1, 2],
+  ["sec", "Secondi per immagine", -1, 3],
 ];
-const DATASETS = ["DIV2K", "RealSR", "DRealSR", "Efficienza", "RealLR200"];
+const DATASETS = ["DIV2K", "RealSR", "DRealSR", "Efficienza", "Costo", "RealLR200"];
 const ACTIVE = new Set(["RUNNING", "PENDING"]);
 const DAY = 86400e3;
 
