@@ -74,8 +74,11 @@ for spec in "${models[@]}"; do
     fi
     if t_one=$(COST_OUT="$work/$model/one.jsonl" run one "$work/lr1" "$kind" "$weights" "${mode[@]}") &&
        t_many=$(COST_OUT="$work/$model/many.jsonl" run many "$work/lr$n_many" "$kind" "$weights" "${mode[@]}"); then
-        in_container python data_tools/cost_summary.py "$model" --count "$work/$model/count.jsonl" \
-            --many "$work/$model/many.jsonl" --t_one "$t_one" --t_many "$t_many" --n_many "$n_many"
+        if ! { [ -f "$work/$model/count.jsonl" ] && [ -f "$work/$model/many.jsonl" ] &&
+               in_container python data_tools/cost_summary.py "$model" --count "$work/$model/count.jsonl" \
+                   --many "$work/$model/many.jsonl" --t_one "$t_one" --t_many "$t_many" --n_many "$n_many"; }; then
+            echo "   FAILED: no probe records (a PYTHONPATH that leaves out data_tools/cost_hook?)"
+        fi
     else
         echo "   FAILED (timed run)"; tail -n 5 "$work/$model"/*.log | cut -c1-200
     fi

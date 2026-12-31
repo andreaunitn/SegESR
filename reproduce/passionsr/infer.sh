@@ -11,7 +11,7 @@ repro_generate() {
         passionsr_fp) quant=(--no_quant) ;;
         *) echo "Unknown PassionSR model: $1"; return 1 ;;
     esac
-    in_onestep env PYTHONPATH="$REPRO_EXTERNAL/passionsr_deps" \
+    in_onestep env PYTHONPATH="$REPRO_EXTERNAL/passionsr_deps${PYTHONPATH:+:$PYTHONPATH}" \
         bash -c 'cd "$0" && exec python "$@"' "$REPRO_EXTERNAL/PassionSR" \
         "$REPRO_ROOT/reproduce/passionsr/passionsr_test.py" --config "$config" "${quant[@]}" \
         --weights_dir "$REPRO_MODELS/passionsr" --sd_path "$REPRO_MODELS/stable-diffusion-2-1-base" \
