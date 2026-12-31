@@ -17,5 +17,8 @@ repro_url https://github.com/zsyOAOA/ResShift/releases/download/v2.0/autoencoder
 # The code reads the VQ-GAN from ./weights
 ln -sfn ../../models/bimacosr "$REPRO_EXTERNAL/BiMaCoSR/weights"
 mkdir -p "$REPRO_EXTERNAL/BiMaCoSR/struct"   # its quantized UNet writes its layer structure there when it is built
+# two log files default to the authors' home folder: written in the code folder instead
+sed -i "s#/home/yangkaicheng/Sin-SR-Quant/SinSR-main/##" "$REPRO_EXTERNAL/BiMaCoSR/utils/util_net.py" \
+    "$REPRO_EXTERNAL/BiMaCoSR/models/quant_modules/utils/print_struct.py"
 [ -f "$REPRO_EXTERNAL/sinsr_deps/.done" ] || bash reproduce/sinsr/setup.sh
 ls -l "$d"
