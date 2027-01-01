@@ -31,6 +31,9 @@ the full-precision model; it is copied into the saved checkpoints, for test.py.
 --base adcsr (roadmap: binary-adcsr): the same training on AdcSR (segesr/adcsr.py, its own environment), which maps the
 LR image (lr/ of the data, 128x128) to the SR image without VAE: its pruned UNet is binarized with the same groups, the
 MSE compares the UNet outputs (the input of its decoder) and the LPIPS the images of its decoder.
+--base tinysr (roadmap: binary-tinysr): the same training on TinySR (segesr/tinysr.py, its own environment), an MMDiT
+of 12 transformer blocks with a tiny VAE: the position groups are the blocks block0..block11 (--keep_fp block<i>), the
+MSE compares the denoised latents and the LPIPS the decoded images.
 
 --lambda_feat (roadmap: binary-featloss, idea of BinaryDM and BiDM): distillation of the intermediate features too.
 The outputs of the four down blocks, the mid block and the four up blocks of the student UNet are compared with those
@@ -72,7 +75,7 @@ import torch.nn.functional as F
 from PIL import Image
 from torchvision.transforms import functional as TF
 
-from segesr.binary import (BASES, DEFAULT_WEIGHTS, GROUPS, Switch, binarizable, binarize_layers, build_model, checkpoint_modules,
+from segesr.binary import (BASES, BLOCKS, DEFAULT_WEIGHTS, GROUPS, Switch, binarizable, binarize_layers, build_model, checkpoint_modules,
                            clear_gate_records, decoder_blocks, denoised, group_sizes, lora_parameters, pack, selector)
 from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 
@@ -90,7 +93,7 @@ def parse_args(argv=None):
     p.add_argument("--mode", choices=["weights", "calib"], default="weights",
                    help="weights: the shadow weights are trained, signs can change (variant 3); calib: fixed signs, "
                         "only alpha and the LoRAs are trained (variant 2).")
-    p.add_argument("--keep_fp", nargs="*", default=[], choices=GROUPS,
+    p.add_argument("--keep_fp", nargs="*", default=[], choices=GROUPS + BLOCKS,
                    help="Groups of layers kept in full precision (position: down0..down3, mid, up0..up3; type: res, "
                         "attn1, attn2, ff).")
     p.add_argument("--keep_layers", default=None,
@@ -137,6 +140,9 @@ def parse_args(argv=None):
     if args.base == "adcsr" and (args.lambda_dm > 0 or args.gradient_checkpointing):
         p.error("--base adcsr: no --lambda_dm (SD scores of latents; AdcSR has none) and no --gradient_checkpointing "
                 "(its UNet passes the skip connections through a module-level list)")
+    if args.base == "tinysr" and (args.lambda_dm > 0 or args.gradient_checkpointing or args.lambda_feat > 0):
+        p.error("--base tinysr: no --lambda_dm (SD 2.1 scores; TinySR has SD3 latents), no --gradient_checkpointing and "
+                "no --lambda_feat (written for the UNet blocks) yet")
     args.init_weights = args.init_weights or DEFAULT_WEIGHTS[args.base]
     return args
 

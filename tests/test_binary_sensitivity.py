@@ -24,6 +24,22 @@ def test_groups():
     assert sb.type_group("down_blocks.0.downsamplers.0.conv.base_layer") == "res"
 
 
+def test_transformer_groups():   # TinySR: the blocks of the MMDiT, self-attention and feed-forward
+    assert sb.position_group("transformer_blocks.7.attn.to_q") == "block7"
+    assert sb.type_group("transformer_blocks.7.attn.to_out.0") == "attn1"
+    assert sb.type_group("transformer_blocks.11.ff.net.2") == "ff"
+    assert sb.position_group("transformer_blocks.0.norm1.linear") is None   # adaptive norm: not binarized
+    sel = sb.selector(keep_fp=["block0", "block11"])
+    assert sel("transformer_blocks.5.ff.net.0.proj") and not sel("transformer_blocks.11.attn.to_k")
+    net = nn.Module()
+    net.pos_embed, net.proj_out = nn.Module(), nn.Linear(4, 4)
+    net.pos_embed.proj = nn.Conv2d(4, 4, 2)
+    net.transformer_blocks = nn.ModuleList([nn.Module()])
+    net.transformer_blocks[0].ff = nn.Module()
+    net.transformer_blocks[0].ff.net = nn.ModuleList([nn.Identity(), nn.Identity(), nn.Linear(4, 4)])
+    assert [n for n, _ in sb.binarizable(net)] == ["transformer_blocks.0.ff.net.2"]
+
+
 class Tiny(nn.Module):
     def __init__(self):
         super().__init__()

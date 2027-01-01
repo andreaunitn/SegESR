@@ -295,9 +295,9 @@
      {
       "id": "track-a",
       "title": "Traccia A: banda supportata dall'LR",
-      "status": "mixed",
+      "status": "done",
       "when": "18 nov",
-      "summary": "Il margine sotto la Nyquist c'è, ma non basta per un metodo.",
+      "summary": "Esito misto, direzione chiusa. Il margine sotto la Nyquist c'è, ma non basta per un metodo.",
       "children": [
        {
         "id": "a0",
@@ -933,9 +933,9 @@
      {
       "id": "sam-variants",
       "title": "Varianti dei rami SAM",
-      "status": "mixed",
+      "status": "done",
       "when": "6–8 dic",
-      "summary": "Qualche guadagno sulle metriche percettive, mai sul PSNR.",
+      "summary": "Esito misto, direzione chiusa. Qualche guadagno sulle metriche percettive, mai sul PSNR.",
       "children": [
        {
         "id": "sam-branches",
@@ -950,9 +950,9 @@
          "freqortho_sam_mask_coarse",
          "freqortho_sam_mask_coarse_noimage"
         ],
-        "status": "mixed",
+        "status": "done",
         "when": "6–8 dic",
-        "summary": "Meglio su SSIM, LPIPS e DISTS, peggio in PSNR. La variante migliore è full_noimage.",
+        "summary": "Esito misto, direzione chiusa. Meglio su SSIM, LPIPS e DISTS, peggio in PSNR. La variante migliore è full_noimage.",
         "detail": [
          "Senza β si perde il guadagno su SSIM e DISTS; maschere solo sui blocchi grossi ≈ FreqOrtho."
         ],
@@ -1049,9 +1049,9 @@
        {
         "id": "dinov2",
         "title": "Controllo con DINOv2",
-        "status": "mixed",
+        "status": "done",
         "when": "8 dic",
-        "summary": "SAM meglio in LPIPS (0,2554 contro 0,2656), DINOv2 in FID e no-reference.",
+        "summary": "Esito misto, direzione chiusa. SAM meglio in LPIPS (0,2554 contro 0,2656), DINOv2 in FID e no-reference.",
         "params": [
          [
           "step",
@@ -2258,9 +2258,9 @@
        {
         "id": "rel-v0",
         "title": "Testa v0",
-        "status": "mixed",
+        "status": "done",
         "when": "13 dic",
-        "summary": "AUROC 0,806 su RealSR, 0,788 su DRealSR: sopra 0,75 ma sotto 0,80 su DRealSR. Zona grigia.",
+        "summary": "Esito misto, direzione chiusa. AUROC 0,806 su RealSR, 0,788 su DRealSR: sopra 0,75 ma sotto 0,80 su DRealSR. Zona grigia.",
         "detail": [
          "Job 1075725, 16.560 step (15 epoche) in 1h12, valutazione di best.pt (epoca 15).",
          "RealSR: AUROC 0,806, Spearman 0,644, ECE 0,027 (baseline energia HF 0,504, std LR 0,514).",
@@ -2561,9 +2561,9 @@
            {
             "id": "rel-tta",
             "title": "Accordo di FreqOrtho con se stesso",
-            "status": "mixed",
+            "status": "done",
             "when": "14 dic",
-            "summary": "L'accordo di FreqOrtho con se stesso sulle 8 viste vale quanto l'ensemble di 5 modelli (0,506 / 0,367 a α 0,10) e batte la v0 di 0,02–0,03, ma costa 8 passaggi contro 1. La tesi \"1/5 del costo\" diventa \"1/8 del costo, 0,02–0,03 sotto\".",
+            "summary": "Esito misto, direzione chiusa. L'accordo di FreqOrtho con se stesso sulle 8 viste vale quanto l'ensemble di 5 modelli (0,506 / 0,367 a α 0,10) e batte la v0 di 0,02–0,03, ma costa 8 passaggi contro 1. La tesi \"1/5 del costo\" diventa \"1/8 del costo, 0,02–0,03 sotto\".",
             "detail": [
              "Job 1075950, 36 minuti, 451 MB di output in preset/datasets/output/freqortho_tta.",
              "Maschera a α 0,10 (RealSR / DRealSR): accordo sulle viste 0,506 / 0,367; v0 0,487 / 0,339; accordo con 4 modelli 0,511 / 0,364; con 5 modelli 0,518 / 0,371.",
@@ -8177,9 +8177,9 @@
      {
       "id": "binary-prog",
       "title": "Variante 4: binarizzazione progressiva",
-      "status": "planned",
+      "status": "done",
       "when": "14 dic",
-      "summary": "Da fare: invece di proiettare subito i pesi sui vertici dell'ipercubo, li si porta lì gradualmente (α·tanh(k·W) con k crescente fino al segno), così il modello può spostarsi verso un buon minimo binario invece di partire dal vertice più vicino a FreqOrtho.",
+      "summary": "Chiuso senza farlo: il passo a 1 bit eguaglia già l'LPIPS del modello FP, costerebbe 15-20 ore per variante per poco. Idea: invece di proiettare subito i pesi sui vertici dell'ipercubo, li si porta lì gradualmente (α·tanh(k·W) con k crescente fino al segno), così il modello può spostarsi verso un buon minimo binario invece di partire dal vertice più vicino a FreqOrtho.",
       "detail": [
        "Motivo (geometria dello spazio dei pesi): la binarizzazione proietta ogni vettore di pesi su un vertice dell'ipercubo, con un angolo di circa 37° rispetto ai pesi originali; il vertice più vicino al minimo di FreqOrtho non è per forza un buon modello binario.",
        "Ipotesi: un passaggio graduale dal continuo al binario arriva a un minimo binario migliore del fine-tuning diretto (variante 3).",
@@ -8739,9 +8739,9 @@
        {
         "id": "binary-adcsr-bits",
         "title": "Riserva 1: AdcSR con più bit invece di 1",
-        "status": "planned",
+        "status": "done",
         "when": "31 dic",
-        "summary": "Solo se il test a 1 bit su AdcSR fallisce. Stesso metodo con più bit per layer: AdcSR a 4 bit (circa 230 MB) o con la precisione mista automatica sotto un limite di 200-300 MB.",
+        "summary": "Chiuso senza farlo: era una riserva se AdcSR a 1 bit falliva, e il test è passato. Solo se il test a 1 bit su AdcSR fallisce. Stesso metodo con più bit per layer: AdcSR a 4 bit (circa 230 MB) o con la precisione mista automatica sotto un limite di 200-300 MB.",
         "detail": [
          "Confronto a parità di dimensione con AdcSR quantizzato a 8 e 4 bit da un metodo standard (lo quantizziamo noi) e con la W8A16 dichiarata da AdcSR (circa 456 MB). Se vinciamo: a qualunque dimensione il nostro metodo dà la qualità migliore.",
          "Codice già pronto: binary/make_lowbit.py, train.py --lowbit, binary/auto_precision.py con --base adcsr.",
@@ -8752,9 +8752,9 @@
        {
         "id": "binary-halfdecoder",
         "title": "Riserva 2: decoder dimezzato di AdcSR su FreqOrtho",
-        "status": "planned",
+        "status": "done",
         "when": "31 dic",
-        "summary": "In parallelo alla riserva 1. A 512×512 la UNet di FreqOrtho costa circa 413 GMAC, meno dell'intero AdcSR (496): quasi tutta la differenza è nel VAE (decoder 1257 GMAC, encoder 558). Il decoder dimezzato di AdcSR è addestrato sui latenti del VAE di SD2.1, quindi si può montare su FreqOrtho.",
+        "summary": "Chiuso senza farlo: era una riserva se AdcSR a 1 bit falliva, e il test è passato. In parallelo alla riserva 1. A 512×512 la UNet di FreqOrtho costa circa 413 GMAC, meno dell'intero AdcSR (496): quasi tutta la differenza è nel VAE (decoder 1257 GMAC, encoder 558). Il decoder dimezzato di AdcSR è addestrato sui latenti del VAE di SD2.1, quindi si può montare su FreqOrtho.",
         "detail": [
          "Test economico, senza training: FreqOrtho (e il nostro W8A8) con il decoder dimezzato al posto di quello di SD2.1, calo di qualità su RealSR, DRealSR, DIV2K.",
          "Se regge: da circa 2250 a circa 1300 GMAC (resta circa 2,3 volte AdcSR) e il kernel CPU comincia a contare sul tempo totale. Eventualmente un breve fine-tuning del decoder.",
@@ -8827,14 +8827,19 @@
      {
       "id": "binary-tinysr",
       "title": "Il nostro metodo su TinySR (terza variante, un DiT)",
-      "status": "planned",
+      "status": "running",
       "when": "1 gen",
-      "summary": "Da valutare. Applicare la ricetta (1 bit nei blocchi interni, W8A8, featloss) a TinySR, l'unico modello compatto forte con codice e pesi pubblici (TSD-SR su SD3 potato dell'83%: 557M parametri, 1113 MB, 974 GFLOP; FID DIV2K 24,4, RealSR 118,1). Mostrerebbe che il metodo è ortogonale ai modelli compatti anche su un'architettura diversa dalla UNet.",
+      "summary": "Test economico in corso (1 gen). Applicare la ricetta (1 bit nei blocchi interni, W8A8, featloss) a TinySR, l'unico modello compatto forte con codice e pesi pubblici (TSD-SR su SD3 potato dell'83%: 557M parametri, 1113 MB, 974 GFLOP; FID DIV2K 24,4, RealSR 118,1). Mostrerebbe che il metodo è ortogonale ai modelli compatti anche su un'architettura diversa dalla UNet.",
       "detail": [
        "Perché: i modelli compatti recenti (TOC-SR, SPGSR) hanno qualità migliore della nostra variante AdcSR a dimensione simile; la risposta è che la nostra compressione si somma a quella dell'architettura. AdcSR lo mostra su una UNet, TinySR lo mostrerebbe su un transformer (MMDiT di SD3).",
        "Ipotesi da verificare: (1) TinySR si lascia distillare con il nostro train.py (serve un'interfaccia come segesr/adcsr.py, l'ambiente di reproduce/tinysr); (2) nei DiT non ci sono blocchi ad alta risoluzione: la regola 'blocchi HR protetti' va sostituita (primi e ultimi blocchi, proiezioni di ingresso e uscita, o la scelta automatica di binary-auto); (3) la letteratura trova i DiT più fragili delle UNet a pochi bit.",
-       "Test economico, prima di ogni training: sensibilità a 1 bit per gruppo di blocchi senza training (come binary-sens) e W8A8 senza training, sulla validazione LSDIR. Regola da fissare prima del test.",
-       "Probabilità di un risultato utile: circa 35-45%. Costo: 1-2 giorni di codice, poi un training come quello di AdcSR (circa 6 ore per la fase 1)."
+       "Codice: segesr/tinysr.py (la rete ufficiale divisa in ingresso, transformer e decoder; LoRA ufficiale fusa nei pesi), train.py --base tinysr, ambiente ~/venvs/repro_tinysr_train (cluster/binary/setup_tinysr.sh), TRAIN_ENV=tinysr in cluster/onestep_train.sh. Verifica su CPU: uscita dell'adattatore uguale a quella ufficiale (PSNR 55,9 dB su un'immagine RealSR).",
+       "Cosa si binarizza: i 12 blocchi del transformer, 72 layer, 340M pesi (28,3M per blocco: self-attention e feed-forward). Restano in precisione piena la patch embedding, la proiezione d'uscita e il VAE piccolo; le norme adattive dipendono solo dal passo e dal prompt fissi, quindi sono precalcolate (come nel codice ufficiale).",
+       "Gruppi: i DiT non hanno blocchi ad alta risoluzione, quindi i blocchi da tenere li sceglie il test: i 2 blocchi che danneggiano di più a 1 bit senza training (16,7% dei pesi binarizzabili, come il 16% di mix_hr).",
+       "Test economico (cluster/binary/tinysr_check.sh, binary/quick_tests/tinysr_check.py, un job di circa 1-2 ore): (1) riproduzione delle uscite ufficiali su 20 immagini RealSR; (2) un gruppo alla volta a 1 bit senza training (block0..block11, attn1, ff, tutto tranne primo e ultimo blocco, tutto) sulle 64 immagini di validazione LSDIR; (3) 2000 passi di train.py con i 2 blocchi scelti in FP, stesse loss e parametri del test breve di AdcSR (MSE + LPIPS, lr 5e-5, warmup 500, crop 32); (4) W8A8 di binary/make_lowbit.py sul passo 2000.",
+       "Regole fissate prima: riproduzione PSNR medio ≥ 35 dB; PASSATO se LPIPS verso FP a 2000 passi ≤ 0,17 (la regola di AdcSR; FreqOrtho 0,144, OSEDiff 0,146, AdcSR 0,064) → ricetta completa (30 000 passi, W8A8, featloss da adattare ai blocchi DiT); altrimenti FALLITO e la direzione si ferma. W8A8: al massimo +0,02 di LPIPS verso FP rispetto al passo 2000, altrimenti sul DiT serve più della sola calibrazione (riportato; non blocca).",
+       "Stima del modello finale: 10 blocchi a 1 bit (35 MB) + 2 blocchi a 8 bit (57 MB) + il resto, circa 100 MB contro 1113 MB di TinySR.",
+       "Probabilità di un risultato utile: circa 35-45%."
       ]
      }
     ],

@@ -10,7 +10,9 @@ with their original weights instead, so one model is both the binary student and
 
 Groups of layers: by position (down0..down3, mid, up0..up3) and by type (res: convolutions of the ResNet blocks,
 down/upsamplers and the time projections; attn1: self-attention; attn2: cross-attention; ff: feed-forward and the
-projections in/out of the transformers).
+projections in/out of the transformers). In a transformer base (TinySR: transformer_blocks.<i>, self-attention and
+feed-forward only) the position groups are the blocks block0..block<n-1> (BLOCKS) and the types attn1 and ff; the patch
+embedding, the output projection and the adaptive norms stay in full precision, as conv_in and conv_out.
 
 With fixed_signs (calibration), the signs are those of the original weights and only alpha (one per output channel, an
 nn.Parameter of the layer) is trained, usually with the LoRAs.
@@ -20,8 +22,8 @@ they were trained: pack() / load_packed(). The layers can also have low-bit inpu
 1-bit ones: segesr/lowbit.py.
 
 Base models (build_model): FreqOrtho-SR (default), OSEDiff with merged LoRAs (segesr/osediff.py, roadmap:
-binary-osediff) or AdcSR (segesr/adcsr.py, roadmap: binary-adcsr; LR to SR without VAE); denoised() gives the output
-latents of the one step of the first two.
+binary-osediff), AdcSR (segesr/adcsr.py, roadmap: binary-adcsr; LR to SR without VAE) or TinySR (segesr/tinysr.py,
+roadmap: binary-tinysr; an MMDiT transformer); denoised() gives the output latents of the one step of the first two.
 """
 
 import sys
@@ -38,9 +40,11 @@ ROOT = Path(__file__).resolve().parent.parent
 FREQORTHO_DIR = ROOT / "preset" / "external" / "FreqOrtho-SR"
 
 POSITION = ["down0", "down1", "down2", "down3", "mid", "up0", "up1", "up2", "up3"]
+BLOCKS = [f"block{i}" for i in range(24)]   # position groups of a transformer base (TinySR: 12 blocks)
 TYPE = ["res", "attn1", "attn2", "ff"]
-GROUPS = POSITION + TYPE
-EXCLUDED = ("conv_in", "conv_out", "time_embedding", "add_embedding")
+GROUPS = POSITION + TYPE   # of a UNet; a transformer base has BLOCKS + TYPE
+EXCLUDED = ("conv_in", "conv_out", "time_embedding", "add_embedding", "pos_embed", "proj_out", "time_text_embed",
+            "norm_out")
 ALL_ADAPTERS = ["default_encoder_pix", "default_decoder_pix", "default_others_pix",
                 "default_encoder_sem", "default_decoder_sem", "default_others_sem"]
 
@@ -61,6 +65,8 @@ def position_group(name):
         return "mid"
     if parts[0] in ("down_blocks", "up_blocks"):
         return parts[0].split("_")[0] + parts[1]
+    if parts[0] == "transformer_blocks" and ".norm1." not in name:   # norm1: the adaptive norm, not binarized
+        return f"block{parts[1]}"
     return None
 
 def type_group(name):
@@ -68,6 +74,8 @@ def type_group(name):
         return "attn1"
     if ".attn2." in name:
         return "attn2"
+    if name.startswith("transformer_blocks.") and ".attn." in name:   # transformer base: self-attention only
+        return "attn1"
     if ".ff." in name or ".proj_in" in name or ".proj_out" in name:
         return "ff"
     if ".resnets." in name or "samplers." in name:
@@ -99,11 +107,11 @@ def selector(binary=None, keep_fp=(), keep_layers=()):
 def group_sizes(unet):
     """Parameters of the binarizable weights per group (of both partitions) and in all."""
 
-    sizes = {g: 0 for g in GROUPS}
+    sizes = {g: 0 for g in POSITION + TYPE}
     total = 0
     for name, m in binarizable(unet):
         n = m.weight.numel()
-        sizes[position_group(name)] += n
+        sizes[position_group(name)] = sizes.get(position_group(name), 0) + n
         sizes[type_group(name)] += n
         total += n
     sizes["all"] = total
@@ -225,9 +233,9 @@ def clear_gate_records(unet):
         if hasattr(m, "gate_weights_for_lb"):
             m.gate_weights_for_lb.clear()
 
-BASES = ("freqortho", "osediff", "adcsr")
+BASES = ("freqortho", "osediff", "adcsr", "tinysr")
 DEFAULT_WEIGHTS = {"freqortho": "preset/models/freqortho/freqortho_sr.pkl", "osediff": "preset/models/osediff/osediff.pkl",
-                   "adcsr": "preset/models/adcsr"}
+                   "adcsr": "preset/models/adcsr", "tinysr": "preset/models/tinysr/checkpoint"}
 
 def build_model(base, weights, sd_path, mixed_precision="fp32", **kw):
     """The base model with the interface of PiSASR_eval: FreqOrtho-SR, OSEDiff (segesr/osediff.py) or AdcSR
@@ -239,6 +247,9 @@ def build_model(base, weights, sd_path, mixed_precision="fp32", **kw):
     if base == "adcsr":   # LR -> SR directly, no VAE (segesr/adcsr.py)
         from segesr.adcsr import build_adcsr
         return build_adcsr(weights, sd_path, mixed_precision, **kw)
+    if base == "tinysr":   # MMDiT transformer and tiny VAE (segesr/tinysr.py)
+        from segesr.tinysr import build_tinysr
+        return build_tinysr(weights, sd_path, mixed_precision, **kw)
     if base != "freqortho":
         raise SystemExit(f"unknown base model: {base}")
     return build_freqortho(weights, sd_path, mixed_precision, **kw)

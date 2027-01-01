@@ -19,6 +19,7 @@
 #               binary_<RUN><EVAL_SUFFIX> (EVAL_SUFFIX default empty, e.g. _last30k)
 #   MAX_SEGMENTS  most jobs in a chain (default 4)
 #   TRAIN_ENV   adcsr: run train.py in ~/venvs/repro_adcsr_train (cluster/binary/setup_adcsr.sh), for --base adcsr;
+#               tinysr: ~/venvs/repro_tinysr_train (cluster/binary/setup_tinysr.sh), for --base tinysr;
 #               default: the one-step environment
 # A run stopped by STOP_AFTER resubmits this script with the same settings and resumes from its state. It refuses to
 # resume when the training code (train.py, segesr/) differs from that of the revision it started with (code_rev in the
@@ -53,6 +54,7 @@ echo "Run $RUN ($TRAIN_ARGS), segment $SEGMENT/$MAX_SEGMENTS, code $rev, node $(
 case "${TRAIN_ENV:-onestep}" in
     onestep) run_train() { in_onestep "$@"; } ;;
     adcsr) source reproduce/common.sh; run_train() { in_repro adcsr_train "$@"; } ;;
+    tinysr) source reproduce/common.sh; run_train() { in_repro tinysr_train "$@"; } ;;
     *) echo "Unknown TRAIN_ENV: $TRAIN_ENV"; exit 1 ;;
 esac
 # shellcheck disable=SC2086  # TRAIN_ARGS holds several flags
