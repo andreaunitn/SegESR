@@ -46,6 +46,10 @@ of the step with two score models, SD 2.1 frozen and SD 2.1 with a LoRA trained 
 (segesr/dmloss.py). The two scores share one UNet, on the last visible GPU (with two GPUs: the second one, so that
 the student keeps the memory of the first).
 
+--lambda_gan (roadmap: binary-gan, as ADD and the one-step SR methods trained with a GAN): adversarial loss against
+real images (segesr/ganloss.py). A DINOv2 discriminator tells the decoded crops of the LPIPS from the ground-truth crops
+at the same place; it aims at the texture the distillation losses smooth away (the FID gap to the full-precision base).
+
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
 batch 1 with 2 accumulated batches per step fits a 24 GB GPU.
@@ -82,10 +86,11 @@ from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["base", "mode", "keep_fp", "keep_layers", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
               "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit", "lambda_feat",
-              "lambda_dm", "dm_rank", "dm_lr"]
+              "lambda_dm", "dm_rank", "dm_lr", "lambda_gan", "gan_lr", "gan_backbone"]
 # settings added after some runs started: a config.json without them had the default
 LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho", "keep_layers": None, "lambda_feat": 0.0,
-              "lambda_dm": 0.0, "dm_rank": 4, "dm_lr": 1e-4}
+              "lambda_dm": 0.0, "dm_rank": 4, "dm_lr": 1e-4, "lambda_gan": 0.0, "gan_lr": 1e-4,
+              "gan_backbone": "preset/models/dinov2-small"}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -118,6 +123,11 @@ def parse_args(argv=None):
                    help="Distribution matching of the outputs with SD 2.1 scores (binary-dmloss, segesr/dmloss.py).")
     p.add_argument("--dm_rank", type=int, default=4, help="Rank of the LoRA of the fake score.")
     p.add_argument("--dm_lr", type=float, default=1e-4, help="Learning rate of the LoRA of the fake score.")
+    p.add_argument("--lambda_gan", type=float, default=0.0,
+                   help="Adversarial loss against ground-truth crops, DINOv2 discriminator (binary-gan, segesr/ganloss.py); "
+                        "needs --lambda_lpips and --lpips_crop (it judges the same decoded crops).")
+    p.add_argument("--gan_lr", type=float, default=1e-4, help="Learning rate of the discriminator heads.")
+    p.add_argument("--gan_backbone", default="preset/models/dinov2-small", help="DINOv2 of the discriminator.")
     p.add_argument("--lpips_crop", type=int, default=0,
                    help="LPIPS on a random square of this many latent pixels (x8 image pixels), decoded alone; 0: whole image.")
     p.add_argument("--val_count", type=int, default=64, help="Last stems of the data, held out for validation.")
@@ -143,6 +153,8 @@ def parse_args(argv=None):
     if args.base == "tinysr" and (args.lambda_dm > 0 or args.gradient_checkpointing or args.lambda_feat > 0):
         p.error("--base tinysr: no --lambda_dm (SD 2.1 scores; TinySR has SD3 latents), no --gradient_checkpointing and "
                 "no --lambda_feat (written for the UNet blocks) yet")
+    if args.lambda_gan > 0 and (args.lambda_lpips <= 0 or args.lpips_crop <= 0):
+        p.error("--lambda_gan judges the decoded crops of the LPIPS: needs --lambda_lpips > 0 and --lpips_crop > 0")
     args.init_weights = args.init_weights or DEFAULT_WEIGHTS[args.base]
     return args
 
@@ -269,18 +281,25 @@ def feature_loss(student, teacher):
     terms = [F.mse_loss(s.float(), t.float()) / t.float().pow(2).mean().clamp_min(1e-8) for s, t in zip(student, teacher)]
     return torch.stack(terms).mean()
 
-def random_crop(size, *latents):
-    """The same random size x size square of each latent; all of them when size is 0 or not smaller."""
+def random_crop(size, *latents, origin=None):
+    """The same random size x size square of each latent; all of them when size is 0 or not smaller. With origin (a
+    list), the top-left corner (i, j) is appended to it (None without a crop)."""
     h, w = latents[0].shape[-2:]
     if size <= 0 or size >= min(h, w):
+        if origin is not None:
+            origin.append(None)
         return latents
     i, j = torch.randint(h - size + 1, ()).item(), torch.randint(w - size + 1, ()).item()
+    if origin is not None:
+        origin.append((i, j))
     return tuple(t[..., i:i + size, j:j + size] for t in latents)
 
-def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, taps=None, dm=None):
+def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, taps=None, dm=None, gan=None, gt=None):
     """taps (with --lambda_feat): FeatureTap of the student UNet and of the full-precision one (the same object when
     the teacher is the student with its original weights). dm (with --lambda_dm): segesr.dmloss.DistributionMatching;
-    it keeps the outputs for its fake-score step (dm.update_fake, after the backward pass)."""
+    it keeps the outputs for its fake-score step (dm.update_fake, after the backward pass). gan (with --lambda_gan):
+    segesr.ganloss.Adversarial, on the decoded crop of the LPIPS against the ground truth gt at the same place; it keeps
+    both for its discriminator step (gan.update, after the backward pass)."""
 
     tap_s, tap_t = taps or (None, None)
     with torch.autocast("cuda", dtype=torch.float16):
@@ -304,7 +323,8 @@ def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, tap
             total = total + args.lambda_dm * lossdm
             parts["dm"] = lossdm.item()
         if args.lambda_lpips > 0:
-            zc, pc, ztc, tc = random_crop(args.lpips_crop, z, pred, zt, target)
+            origin = []
+            zc, pc, ztc, tc = random_crop(args.lpips_crop, z, pred, zt, target, origin=origin)
             x = decode(model, zc, pc).float()
             with torch.no_grad():
                 ref = decode(model, ztc, tc, vae_fp).float()
@@ -313,6 +333,12 @@ def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, tap
             lp = net_lpips(x, ref).mean()
         total = total + args.lambda_lpips * lp
         parts["lpips"] = lp.item()
+    if gan is not None:
+        (i, j), k = origin[0], x.shape[-1] // zc.shape[-1]   # image pixels per latent pixel
+        real = gt[..., i * k:i * k + x.shape[-2], j * k:j * k + x.shape[-1]]
+        adv = gan.loss(x, real)
+        total = total + args.lambda_gan * adv
+        parts["gan"] = adv.item()
     return total, parts
 
 def psnr(mse):
@@ -354,18 +380,20 @@ def save_checkpoint(out, model, names, step, lora=False, source=None, vae=None, 
     torch.save(content, f"{path}.tmp")
     os.replace(f"{path}.tmp", path)
 
-def save_state(path, params, optimizer, scaler, step, dm=None):
+def save_state(path, params, optimizer, scaler, step, dm=None, gan=None):
     state = {"step": step, "shadow": [p.detach().cpu() for p in params], "optimizer": optimizer.state_dict(),
              "scaler": scaler.state_dict(),
              "rng": {"python": random.getstate(), "numpy": np.random.get_state(), "torch": torch.get_rng_state(),
                      "cuda": torch.cuda.get_rng_state()}}
     if dm is not None:
         state["dm"] = dm.state_dict()
+    if gan is not None:
+        state["gan"] = gan.state_dict()
     tmp = f"{path}.tmp"
     torch.save(state, tmp)
     os.replace(tmp, path)
 
-def load_state(path, params, optimizer, scaler, dm=None):
+def load_state(path, params, optimizer, scaler, dm=None, gan=None):
     state = torch.load(path, map_location="cpu", weights_only=False)   # our own file (it holds the RNG states)
     with torch.no_grad():
         for p, v in zip(params, state["shadow"], strict=True):
@@ -378,6 +406,8 @@ def load_state(path, params, optimizer, scaler, dm=None):
     torch.cuda.set_rng_state(state["rng"]["cuda"])
     if dm is not None:
         dm.load_state_dict(state["dm"])
+    if gan is not None:
+        gan.load_state_dict(state["gan"])
     return state["step"]
 
 def append_json(path, record):
@@ -466,6 +496,12 @@ def main(argv=None):
         dm = DistributionMatching.from_pretrained(args.sd_path, dm_device, rank=args.dm_rank, lr=args.dm_lr)
         print(f"Distribution matching: scores on {dm_device}, {sum(p.numel() for p in dm.params) / 1e6:.2f}M LoRA "
               f"parameters of the fake score", flush=True)
+    gan = None
+    if args.lambda_gan > 0:
+        from segesr.ganloss import Adversarial
+        gan = Adversarial(args.gan_backbone, lr=args.gan_lr)
+        print(f"Adversarial loss: DINOv2 from {args.gan_backbone}, {sum(p.numel() for p in gan.params) / 1e6:.2f}M "
+              f"parameters in the discriminator heads", flush=True)
     print(f"Mode {args.mode}: {sum(p.numel() for p in params) / 1e6:.2f}M trainable parameters", flush=True)
     unet_total = sum(p.numel() for p in model.unet.parameters())
     optimizer = torch.optim.Adam(params, lr=args.lr, betas=(0.9, 0.99), foreach=False)
@@ -481,7 +517,7 @@ def main(argv=None):
 
     state_path = out / "state.pt"
     if state_path.exists():
-        step = load_state(state_path, params, optimizer, scaler, dm)
+        step = load_state(state_path, params, optimizer, scaler, dm, gan)
         print(f"Resumed at step {step}", flush=True)
     else:
         step = 0
@@ -505,8 +541,12 @@ def main(argv=None):
             group["lr"] = args.lr * min(1.0, (step + 1) / args.warmup_steps) if args.warmup_steps else args.lr
         optimizer.zero_grad(set_to_none=True)
         for _ in range(args.grad_accum):
-            loss, parts = compute_losses(model, teacher, prompt, net_lpips, next(data)["lq"].cuda(), args, vae_fp, taps, dm)
+            batch = next(data)
+            loss, parts = compute_losses(model, teacher, prompt, net_lpips, batch["lq"].cuda(), args, vae_fp, taps, dm,
+                                         gan, batch["gt"].cuda() if gan else None)
             scaler.scale(loss / args.grad_accum).backward()
+            if gan is not None:
+                parts["gan_d"] = gan.update()
             if dm is not None:
                 fake = dm.update_fake(prompt)
                 if math.isfinite(fake):   # a skipped step (overflow) is counted in dm_skipped instead
@@ -539,9 +579,9 @@ def main(argv=None):
             train_mode()
         if step % args.save_every == 0 or step == args.max_steps:
             save_checkpoint(out, model, names, step, calib, source, vae, args.base)
-            save_state(state_path, params, optimizer, scaler, step, dm)
+            save_state(state_path, params, optimizer, scaler, step, dm, gan)
         if args.stop_after_minutes and time.time() - start_time > 60 * args.stop_after_minutes and step < args.max_steps:
-            save_state(state_path, params, optimizer, scaler, step, dm)
+            save_state(state_path, params, optimizer, scaler, step, dm, gan)
             print(f"Stopped for the time limit at step {step}; run the same command again to resume.", flush=True)
             return
 
