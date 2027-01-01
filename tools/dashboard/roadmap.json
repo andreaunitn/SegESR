@@ -8827,9 +8827,9 @@
      {
       "id": "binary-tinysr",
       "title": "Il nostro metodo su TinySR (terza variante, un DiT)",
-      "status": "running",
+      "status": "failed",
       "when": "1 gen",
-      "summary": "Test economico in corso (1 gen). Applicare la ricetta (1 bit nei blocchi interni, W8A8, featloss) a TinySR, l'unico modello compatto forte con codice e pesi pubblici (TSD-SR su SD3 potato dell'83%: 557M parametri, 1113 MB, 974 GFLOP; FID DIV2K 24,4, RealSR 118,1). Mostrerebbe che il metodo è ortogonale ai modelli compatti anche su un'architettura diversa dalla UNet.",
+      "summary": "Test economico FALLITO (job 1078208): LPIPS verso FP 0,217 a 2000 passi (regola ≤ 0,17; FreqOrtho 0,144, OSEDiff 0,146, AdcSR 0,064). Il DiT di TinySR è molto più fragile a 1 bit delle UNet: direzione chiusa come da regola.",
       "detail": [
        "Perché: i modelli compatti recenti (TOC-SR, SPGSR) hanno qualità migliore della nostra variante AdcSR a dimensione simile; la risposta è che la nostra compressione si somma a quella dell'architettura. AdcSR lo mostra su una UNet, TinySR lo mostrerebbe su un transformer (MMDiT di SD3).",
        "Ipotesi da verificare: (1) TinySR si lascia distillare con il nostro train.py (serve un'interfaccia come segesr/adcsr.py, l'ambiente di reproduce/tinysr); (2) nei DiT non ci sono blocchi ad alta risoluzione: la regola 'blocchi HR protetti' va sostituita (primi e ultimi blocchi, proiezioni di ingresso e uscita, o la scelta automatica di binary-auto); (3) la letteratura trova i DiT più fragili delle UNet a pochi bit.",
@@ -8839,7 +8839,8 @@
        "Test economico (cluster/binary/tinysr_check.sh, binary/quick_tests/tinysr_check.py, un job di circa 1-2 ore): (1) riproduzione delle uscite ufficiali su 20 immagini RealSR; (2) un gruppo alla volta a 1 bit senza training (block0..block11, attn1, ff, tutto tranne primo e ultimo blocco, tutto) sulle 64 immagini di validazione LSDIR; (3) 2000 passi di train.py con i 2 blocchi scelti in FP, stesse loss e parametri del test breve di AdcSR (MSE + LPIPS, lr 5e-5, warmup 500, crop 32); (4) W8A8 di binary/make_lowbit.py sul passo 2000.",
        "Regole fissate prima: riproduzione PSNR medio ≥ 35 dB; PASSATO se LPIPS verso FP a 2000 passi ≤ 0,17 (la regola di AdcSR; FreqOrtho 0,144, OSEDiff 0,146, AdcSR 0,064) → ricetta completa (30 000 passi, W8A8, featloss da adattare ai blocchi DiT); altrimenti FALLITO e la direzione si ferma. W8A8: al massimo +0,02 di LPIPS verso FP rispetto al passo 2000, altrimenti sul DiT serve più della sola calibrazione (riportato; non blocca).",
        "Stima del modello finale: 10 blocchi a 1 bit (35 MB) + 2 blocchi a 8 bit (57 MB) + il resto, circa 100 MB contro 1113 MB di TinySR.",
-       "Probabilità di un risultato utile: circa 35-45%."
+       "Probabilità di un risultato utile: circa 35-45%.",
+       "Risultati (job 1078208): riproduzione 53,2 dB (ok). Danno a 1 bit senza training, un blocco alla volta (LPIPS verso FP): block0 0,52 (da solo quanto tutto il modello a 1 bit, 0,58), block1 0,24, block4 0,23, block3 0,20, gli altri scendono fino a 0,07 (block10); tenuti block0 e block1. Training: LPIPS verso FP 0,516 al passo 0, 0,243 a 1000, 0,217 a 2000, ancora in discesa ma lontano dalla regola (FreqOrtho al passo 0 di mix_hr era a 0,266, qui 0,516). W8A8 sul passo 2000: +0,0002, file di 93 MB. 0,45 s per passo, 6,4 GB."
       ]
      }
     ],
