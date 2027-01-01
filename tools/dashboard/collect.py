@@ -392,11 +392,10 @@ def reliability_runs(all_jobs):
 
 
 def evaluations():
-    """metrics/<dataset>/results_<model>.json -> {dataset: {model: {metric: value}}}, plus file times."""
+    """metrics/<dataset>/results_<model>.json -> {dataset: {model: {metric: value}}}, plus file times; plus the rows
+    copied from articles (data_tools/paper_results.json) and their sources."""
     result, mtimes = {}, {}
-    if not os.path.isdir("metrics"):
-        return {"results": result, "mtimes": mtimes}
-    for dataset in sorted(os.listdir("metrics")):
+    for dataset in sorted(os.listdir("metrics")) if os.path.isdir("metrics") else []:
         folder = os.path.join("metrics", dataset)
         if not os.path.isdir(folder):
             continue
@@ -418,7 +417,18 @@ def evaluations():
                     values[str(pair[0]).lower()] = pair[1]
             result.setdefault(dataset, {}).setdefault(model, {}).update(values)
             mtimes[model] = max(mtimes.get(model, 0), os.path.getmtime(path))
-    return {"results": result, "mtimes": mtimes}
+    # Methods without public code, from their articles (data_tools/paper_results.json: paper_<method> rows)
+    sources = {}
+    try:
+        with open(os.path.join("data_tools", "paper_results.json")) as f:
+            paper = json.load(f)
+        for dataset, models in paper.get("results", {}).items():
+            for model, values in models.items():
+                result.setdefault(dataset, {}).setdefault(model, {}).update(values)
+        sources = paper.get("sources", {})
+    except (OSError, ValueError):
+        pass
+    return {"results": result, "mtimes": mtimes, "sources": sources}
 
 
 def output_files(folder):

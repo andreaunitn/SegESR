@@ -1,0 +1,459 @@
+{
+ "_doc": "Results of methods without public code or weights (or applied to OSEDiff only in an article), copied from the articles. Rows named paper_<method> use our protocol (their OSEDiff and AdcSR rows equal ours), MANIQA left out (another model version); rows paper_<method>_qa / _pa come from the QArtSR / PassionSR articles, evaluated on full-size images: compare them only with paper_osediff_qa / _pa. Read by tools/dashboard/collect.py. Costo of the article rows: parameters from the article, weights estimated at fp16 (2 bytes per parameter), GFLOP = 2 x the GMAC of the article (Edge-SD-SR: its GFLOP).",
+ "sources": {
+  "paper_tocsr": "TOC-SR (arXiv 2605.02767), Tab. 1-2: 130M parametri, 273 GMAC; codice non pubblico",
+  "paper_pocketsr": "PocketSR (NeurIPS 2025, arXiv 2510.03012), Tab. 2 (DIV2K dalla Tab. 10, ripresa da SPGSR): 146M parametri, 225 GMAC; codice non pubblico",
+  "paper_edgesdsr": "Edge-SD-SR (CVPR 2025, arXiv 2412.06978), numeri ripresi nelle tabelle di TOC-SR: 169M parametri, 142 GFLOP; codice non pubblico",
+  "paper_spgsr": "SPGSR (arXiv 2611.34418), Tab. 1: generatore in pixel da 31,8M parametri (53,9M in tutto), non basato su SD; codice annunciato, non ancora pubblico",
+  "paper_osediff_qa": "QArtSR (arXiv 2503.05584), Tab. 3: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_qa",
+  "paper_qartsr_w4a4_qa": "QArtSR (arXiv 2503.05584), Tab. 3: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_qa",
+  "paper_qartsr_w2a2_qa": "QArtSR (arXiv 2503.05584), Tab. 3: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_qa",
+  "paper_svdquant_w4a4_qa": "QArtSR (arXiv 2503.05584), Tab. 3: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_qa",
+  "paper_passionsr_w4a4_qa": "QArtSR (arXiv 2503.05584), Tab. 3: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_qa",
+  "paper_qdm_w4a4_qa": "QArtSR (arXiv 2503.05584), Tab. 3: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_qa",
+  "paper_lsq_w4a4_qa": "QArtSR (arXiv 2503.05584), Tab. 3: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_qa",
+  "paper_osediff_pa": "PassionSR (CVPR 2025, arXiv 2411.17106), Tab. 2: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_pa",
+  "paper_passionsrfp_pa": "PassionSR (CVPR 2025, arXiv 2411.17106), Tab. 2: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_pa",
+  "paper_passionsr_w8a8_pa": "PassionSR (CVPR 2025, arXiv 2411.17106), Tab. 2: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_pa",
+  "paper_qdiffusion_w8a8_pa": "PassionSR (CVPR 2025, arXiv 2411.17106), Tab. 2: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_pa",
+  "paper_maxmin_w8a8_pa": "PassionSR (CVPR 2025, arXiv 2411.17106), Tab. 2: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_pa",
+  "paper_efficientdm_w8a8_pa": "PassionSR (CVPR 2025, arXiv 2411.17106), Tab. 2: immagini intere, protocollo diverso dal nostro; confrontare solo con paper_osediff_pa"
+ },
+ "results": {
+  "RealSR": {
+   "paper_tocsr": {
+    "psnr": 25.73,
+    "lpips": 0.286,
+    "fid": 115.4,
+    "musiq": 70.31
+   },
+   "paper_pocketsr": {
+    "lpips": 0.2713,
+    "dists": 0.2094,
+    "psnr": 25.47,
+    "ssim": 0.733,
+    "niqe": 5.067,
+    "musiq": 67.07
+   },
+   "paper_edgesdsr": {
+    "lpips": 0.278,
+    "musiq": 65.2
+   },
+   "paper_spgsr": {
+    "psnr": 26.12,
+    "ssim": 0.7507,
+    "lpips": 0.2638,
+    "dists": 0.2001,
+    "clipiqa": 0.6765,
+    "niqe": 5.1008,
+    "musiq": 70.0453,
+    "fid": 113.68
+   },
+   "paper_osediff_qa": {
+    "psnr": 25.27,
+    "ssim": 0.7379,
+    "lpips": 0.3027,
+    "dists": 0.1808,
+    "niqe": 4.355,
+    "musiq": 67.43,
+    "maniqa": 0.4766,
+    "clipiqa": 0.6835
+   },
+   "paper_qartsr_w4a4_qa": {
+    "psnr": 24.5,
+    "ssim": 0.7092,
+    "lpips": 0.3761,
+    "dists": 0.2221,
+    "niqe": 4.808,
+    "musiq": 64.87,
+    "maniqa": 0.4656,
+    "clipiqa": 0.6999
+   },
+   "paper_qartsr_w2a2_qa": {
+    "psnr": 24.92,
+    "ssim": 0.6353,
+    "lpips": 0.5825,
+    "dists": 0.2983,
+    "niqe": 5.942,
+    "musiq": 40.98,
+    "maniqa": 0.3102,
+    "clipiqa": 0.4865
+   },
+   "paper_svdquant_w4a4_qa": {
+    "psnr": 25.98,
+    "ssim": 0.7271,
+    "lpips": 0.4618,
+    "dists": 0.2665,
+    "niqe": 5.645,
+    "musiq": 42.84,
+    "maniqa": 0.2555,
+    "clipiqa": 0.3986
+   },
+   "paper_passionsr_w4a4_qa": {
+    "psnr": 22.52,
+    "ssim": 0.6255,
+    "lpips": 0.4913,
+    "dists": 0.3185,
+    "niqe": 5.706,
+    "musiq": 43.21,
+    "maniqa": 0.2396,
+    "clipiqa": 0.3089
+   },
+   "paper_qdm_w4a4_qa": {
+    "psnr": 19.27,
+    "ssim": 0.5711,
+    "lpips": 0.4678,
+    "dists": 0.3268,
+    "niqe": 5.387,
+    "musiq": 48.04,
+    "maniqa": 0.256,
+    "clipiqa": 0.4706
+   },
+   "paper_lsq_w4a4_qa": {
+    "psnr": 21.16,
+    "ssim": 0.6703,
+    "lpips": 0.4895,
+    "dists": 0.2964,
+    "niqe": 8.906,
+    "musiq": 42.43,
+    "maniqa": 0.2332,
+    "clipiqa": 0.2526
+   },
+   "paper_osediff_pa": {
+    "psnr": 25.27,
+    "ssim": 0.7379,
+    "lpips": 0.3027,
+    "dists": 0.1808,
+    "niqe": 4.355,
+    "musiq": 67.43,
+    "maniqa": 0.4766,
+    "clipiqa": 0.6835
+   },
+   "paper_passionsrfp_pa": {
+    "psnr": 25.39,
+    "ssim": 0.746,
+    "lpips": 0.2984,
+    "dists": 0.1813,
+    "niqe": 4.453,
+    "musiq": 67.05,
+    "maniqa": 0.468,
+    "clipiqa": 0.6796
+   },
+   "paper_passionsr_w8a8_pa": {
+    "psnr": 25.67,
+    "ssim": 0.7499,
+    "lpips": 0.314,
+    "dists": 0.1932,
+    "niqe": 5.654,
+    "musiq": 65.88,
+    "maniqa": 0.4437,
+    "clipiqa": 0.6912
+   },
+   "paper_qdiffusion_w8a8_pa": {
+    "psnr": 24.88,
+    "ssim": 0.6967,
+    "lpips": 0.4993,
+    "dists": 0.2696,
+    "niqe": 8.437,
+    "musiq": 44.69,
+    "maniqa": 0.2352,
+    "clipiqa": 0.5604
+   },
+   "paper_maxmin_w8a8_pa": {
+    "psnr": 23.16,
+    "ssim": 0.6875,
+    "lpips": 0.5463,
+    "dists": 0.2879,
+    "niqe": 7.932,
+    "musiq": 32.92,
+    "maniqa": 0.1849,
+    "clipiqa": 0.2363
+   },
+   "paper_efficientdm_w8a8_pa": {
+    "psnr": 14.77,
+    "ssim": 0.4253,
+    "lpips": 0.5478,
+    "dists": 0.3462,
+    "niqe": 7.526,
+    "musiq": 44.75,
+    "maniqa": 0.2568,
+    "clipiqa": 0.4
+   }
+  },
+  "DRealSR": {
+   "paper_tocsr": {
+    "psnr": 28.91,
+    "lpips": 0.301,
+    "fid": 129.7,
+    "musiq": 66.92
+   },
+   "paper_pocketsr": {
+    "lpips": 0.2962,
+    "dists": 0.2139,
+    "psnr": 28.05,
+    "ssim": 0.7675,
+    "niqe": 5.809,
+    "musiq": 63.85
+   },
+   "paper_edgesdsr": {
+    "lpips": 0.292,
+    "musiq": 55.66
+   },
+   "paper_spgsr": {
+    "psnr": 28.53,
+    "ssim": 0.7729,
+    "lpips": 0.3124,
+    "dists": 0.2193,
+    "clipiqa": 0.7079,
+    "niqe": 5.707,
+    "musiq": 66.1135,
+    "fid": 138.36
+   },
+   "paper_osediff_pa": {
+    "psnr": 25.57,
+    "ssim": 0.7885,
+    "lpips": 0.3447,
+    "dists": 0.1808,
+    "niqe": 4.371,
+    "musiq": 37.22,
+    "maniqa": 0.4794,
+    "clipiqa": 0.754
+   },
+   "paper_passionsrfp_pa": {
+    "psnr": 26.7,
+    "ssim": 0.7978,
+    "lpips": 0.3339,
+    "dists": 0.1765,
+    "niqe": 4.336,
+    "musiq": 37.03,
+    "maniqa": 0.4686,
+    "clipiqa": 0.752
+   },
+   "paper_passionsr_w8a8_pa": {
+    "psnr": 27.41,
+    "ssim": 0.8146,
+    "lpips": 0.3422,
+    "dists": 0.1918,
+    "niqe": 6.07,
+    "musiq": 33.56,
+    "maniqa": 0.4286,
+    "clipiqa": 0.7554
+   },
+   "paper_qdiffusion_w8a8_pa": {
+    "psnr": 27.14,
+    "ssim": 0.7184,
+    "lpips": 0.4765,
+    "dists": 0.2895,
+    "niqe": 9.861,
+    "musiq": 26.44,
+    "maniqa": 0.2284,
+    "clipiqa": 0.5608
+   },
+   "paper_maxmin_w8a8_pa": {
+    "psnr": 24.97,
+    "ssim": 0.7989,
+    "lpips": 0.5091,
+    "dists": 0.2921,
+    "niqe": 8.215,
+    "musiq": 24.05,
+    "maniqa": 0.1846,
+    "clipiqa": 0.3163
+   },
+   "paper_efficientdm_w8a8_pa": {
+    "psnr": 15.55,
+    "ssim": 0.4183,
+    "lpips": 0.6291,
+    "dists": 0.3555,
+    "niqe": 6.859,
+    "musiq": 28.61,
+    "maniqa": 0.2468,
+    "clipiqa": 0.415
+   }
+  },
+  "DIV2K": {
+   "paper_tocsr": {
+    "psnr": 24.26,
+    "lpips": 0.242,
+    "fid": 22.36,
+    "niqe": 4.56,
+    "musiq": 70.14
+   },
+   "paper_pocketsr": {
+    "psnr": 23.85,
+    "ssim": 0.6015,
+    "lpips": 0.2801,
+    "dists": 0.183,
+    "niqe": 4.415,
+    "musiq": 66.38,
+    "fid": 25.25
+   },
+   "paper_edgesdsr": {
+    "psnr": 24.1,
+    "lpips": 0.249,
+    "fid": 25.37,
+    "musiq": 69.58
+   },
+   "paper_spgsr": {
+    "psnr": 24.38,
+    "ssim": 0.614,
+    "lpips": 0.2752,
+    "dists": 0.1795,
+    "clipiqa": 0.7051,
+    "niqe": 4.5717,
+    "musiq": 69.5395,
+    "fid": 21.87
+   },
+   "paper_osediff_qa": {
+    "psnr": 24.95,
+    "ssim": 0.7154,
+    "lpips": 0.2325,
+    "dists": 0.1197,
+    "niqe": 3.616,
+    "musiq": 68.92,
+    "maniqa": 0.434,
+    "clipiqa": 0.6842
+   },
+   "paper_qartsr_w4a4_qa": {
+    "psnr": 24.93,
+    "ssim": 0.689,
+    "lpips": 0.2914,
+    "dists": 0.1638,
+    "niqe": 3.785,
+    "musiq": 67.98,
+    "maniqa": 0.4395,
+    "clipiqa": 0.722
+   },
+   "paper_qartsr_w2a2_qa": {
+    "psnr": 25.51,
+    "ssim": 0.6479,
+    "lpips": 0.4124,
+    "dists": 0.2386,
+    "niqe": 4.443,
+    "musiq": 50.04,
+    "maniqa": 0.3439,
+    "clipiqa": 0.5589
+   },
+   "paper_svdquant_w4a4_qa": {
+    "psnr": 26.45,
+    "ssim": 0.7147,
+    "lpips": 0.3565,
+    "dists": 0.2142,
+    "niqe": 4.336,
+    "musiq": 51.14,
+    "maniqa": 0.298,
+    "clipiqa": 0.4829
+   },
+   "paper_passionsr_w4a4_qa": {
+    "psnr": 21.59,
+    "ssim": 0.6199,
+    "lpips": 0.5742,
+    "dists": 0.3025,
+    "niqe": 5.865,
+    "musiq": 42.39,
+    "maniqa": 0.2317,
+    "clipiqa": 0.307
+   },
+   "paper_qdm_w4a4_qa": {
+    "psnr": 19.4,
+    "ssim": 0.5873,
+    "lpips": 0.5003,
+    "dists": 0.2748,
+    "niqe": 4.556,
+    "musiq": 49.2,
+    "maniqa": 0.2511,
+    "clipiqa": 0.3857
+   },
+   "paper_lsq_w4a4_qa": {
+    "psnr": 19.9,
+    "ssim": 0.6551,
+    "lpips": 0.5536,
+    "dists": 0.3123,
+    "niqe": 8.011,
+    "musiq": 45.25,
+    "maniqa": 0.2372,
+    "clipiqa": 0.3361
+   },
+   "paper_osediff_pa": {
+    "psnr": 24.95,
+    "ssim": 0.7154,
+    "lpips": 0.2325,
+    "dists": 0.1197,
+    "niqe": 3.616,
+    "musiq": 68.92,
+    "maniqa": 0.434,
+    "clipiqa": 0.6842
+   },
+   "paper_passionsrfp_pa": {
+    "psnr": 25.16,
+    "ssim": 0.7221,
+    "lpips": 0.2373,
+    "dists": 0.1185,
+    "niqe": 3.573,
+    "musiq": 69.27,
+    "maniqa": 0.4402,
+    "clipiqa": 0.6958
+   },
+   "paper_passionsr_w8a8_pa": {
+    "psnr": 25.11,
+    "ssim": 0.7199,
+    "lpips": 0.2496,
+    "dists": 0.1277,
+    "niqe": 4.424,
+    "musiq": 67.92,
+    "maniqa": 0.3993,
+    "clipiqa": 0.6939
+   },
+   "paper_qdiffusion_w8a8_pa": {
+    "psnr": 24.2,
+    "ssim": 0.6813,
+    "lpips": 0.3997,
+    "dists": 0.24,
+    "niqe": 7.955,
+    "musiq": 51.95,
+    "maniqa": 0.2709,
+    "clipiqa": 0.6243
+   },
+   "paper_maxmin_w8a8_pa": {
+    "psnr": 22.33,
+    "ssim": 0.6618,
+    "lpips": 0.5639,
+    "dists": 0.2731,
+    "niqe": 7.563,
+    "musiq": 33.68,
+    "maniqa": 0.1913,
+    "clipiqa": 0.2818
+   },
+   "paper_efficientdm_w8a8_pa": {
+    "psnr": 15.24,
+    "ssim": 0.4954,
+    "lpips": 0.6041,
+    "dists": 0.3374,
+    "niqe": 6.856,
+    "musiq": 48.78,
+    "maniqa": 0.2685,
+    "clipiqa": 0.4235
+   }
+  },
+  "Costo": {
+   "paper_tocsr": {
+    "params_m": 130,
+    "weights_mb": 260,
+    "gflops": 546
+   },
+   "paper_pocketsr": {
+    "params_m": 146,
+    "weights_mb": 292,
+    "gflops": 450
+   },
+   "paper_edgesdsr": {
+    "params_m": 169,
+    "weights_mb": 338,
+    "gflops": 142
+   },
+   "paper_spgsr": {
+    "params_m": 53.86,
+    "weights_mb": 108
+   }
+  }
+ }
+}

@@ -2822,13 +2822,6 @@
     ]
    },
    {
-    "id": "wang",
-    "title": "Baseline Wang et al.",
-    "status": "planned",
-    "when": "",
-    "summary": "Chiesta dai revisori di ECCV; i pesi sono pubblici. Mai lanciata."
-   },
-   {
     "id": "self-ref",
     "title": "L'immagine come riferimento di se stessa",
     "status": "failed",
@@ -6927,7 +6920,8 @@
        "DIV2K (PSNR / LPIPS / DISTS / FID / MUSIQ / MANIQA): PassionSR U_W8A8 24,20 / 0,321 / 0,213 / 31,9 / 62,3 / 0,376; UV_W8A8 24,17 / 0,322 / 0,216 / 32,0 / 61,2 / 0,370; U_W6A6 22,98 / 0,440 / 0,292 / 72,2 / 44,2 / 0,219; UV_W6A6 23,53 / 0,456 / 0,305 / 76,8 / 38,4 / 0,170. Nostro W8A8: 24,75 / 0,294 / 0,210 / 32,7 / 66,5 / 0,411. Perdiamo di poco su SSIM (0,621 contro 0,622) e FID (32,7 contro 31,9).",
        "Perdita rispetto al proprio modello a precisione piena (RealSR): PassionSR W8A8 FID +9, MUSIQ −2,8, MANIQA −0,035; noi FID +16, MUSIQ −1,4, MANIQA −0,025. Simili, ma con compressione molto maggiore. Modelli di partenza diversi: per chiudere il punto serve binary-osediff. Su DIV2K il FID peggiora di più per noi: +9,1 (23,6 → 32,7) contro +4,1 (27,8 → 31,9).",
        "I tempi per immagine di PassionSR non contano: la quantizzazione è simulata, come nel codice ufficiale.",
-       "Da allargare (deciso il 26 dic, punto 6 della lista): oltre a QArtSR (solo numeri dell'articolo) e BiMaCoSR (su SinSR, nodo binary-sinsr), i modelli compressi in altro modo a pari memoria, il confronto che un revisore chiederà (perché binarizzare invece di potare?). AdcSR (CVPR 2025, OSEDiff potato del 74%): codice e pesi pubblici (github.com/Guaishou74851/AdcSR, pesi su Hugging Face Guaishou74851/AdcSR). TinySR (CVPR 2026 Findings, TSD-SR potato dell'83%): codice di inferenza e pesi pubblici da aprile 2026 (github.com/Microtreei/TinySR); parte da TSD-SR (SD3), quindi modello di partenza diverso. Verifica del 26 dic. BI-DiffSR (binario, più passi): solo citato."
+       "Da allargare (deciso il 26 dic, punto 6 della lista): oltre a QArtSR (solo numeri dell'articolo) e BiMaCoSR (su SinSR, nodo binary-sinsr), i modelli compressi in altro modo a pari memoria, il confronto che un revisore chiederà (perché binarizzare invece di potare?). AdcSR (CVPR 2025, OSEDiff potato del 74%): codice e pesi pubblici (github.com/Guaishou74851/AdcSR, pesi su Hugging Face Guaishou74851/AdcSR). TinySR (CVPR 2026 Findings, TSD-SR potato dell'83%): codice di inferenza e pesi pubblici da aprile 2026 (github.com/Microtreei/TinySR); parte da TSD-SR (SD3), quindi modello di partenza diverso. Verifica del 26 dic. BI-DiffSR (binario, più passi): solo citato.",
+       "1 gen: numeri degli articoli per i metodi senza codice in data_tools/paper_results.json, mostrati nelle Valutazioni come paper_<metodo>. TOC-SR, PocketSR, Edge-SD-SR e SPGSR usano il nostro protocollo (le loro righe di OSEDiff e AdcSR coincidono con le nostre; MANIQA escluso, altra versione del modello). QArtSR e PassionSR valutano immagini intere (il loro OSEDiff su DIV2K: PSNR 24,95 contro il nostro 23,76): si confrontano solo le perdite rispetto al loro OSEDiff (paper_osediff_qa / _pa)."
       ],
       "params": [
        [
@@ -6960,18 +6954,56 @@
        "passionsr_uv_w6a6",
        "binary_mix_hr_w8a8"
       ],
-      "compare": {
-       "label": "Confronto PassionSR",
-       "models": [
-        "binary_mix_hr_w8a8",
-        "freqortho",
-        "osediff",
-        "passionsr_u_w8a8",
-        "passionsr_u_w6a6",
-        "passionsr_uv_w8a8",
-        "passionsr_uv_w6a6"
-       ]
-      },
+      "compare": [
+       {
+        "label": "Confronto PassionSR",
+        "models": [
+         "binary_mix_hr_w8a8",
+         "freqortho",
+         "osediff",
+         "passionsr_u_w8a8",
+         "passionsr_u_w6a6",
+         "passionsr_uv_w8a8",
+         "passionsr_uv_w6a6"
+        ]
+       },
+       {
+        "label": "Compatti (articoli)",
+        "models": [
+         "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+         "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
+         "adcsr",
+         "tinysr",
+         "paper_tocsr",
+         "paper_pocketsr",
+         "paper_edgesdsr",
+         "paper_spgsr"
+        ]
+       },
+       {
+        "label": "QArtSR (articolo)",
+        "models": [
+         "paper_osediff_qa",
+         "paper_qartsr_w4a4_qa",
+         "paper_qartsr_w2a2_qa",
+         "paper_svdquant_w4a4_qa",
+         "paper_passionsr_w4a4_qa",
+         "paper_qdm_w4a4_qa",
+         "paper_lsq_w4a4_qa"
+        ]
+       },
+       {
+        "label": "PassionSR (articolo)",
+        "models": [
+         "paper_osediff_pa",
+         "paper_passionsrfp_pa",
+         "paper_passionsr_w8a8_pa",
+         "paper_qdiffusion_w8a8_pa",
+         "paper_maxmin_w8a8_pa",
+         "paper_efficientdm_w8a8_pa"
+        ]
+       }
+      ],
       "children": [
        {
         "id": "binary-sinsr",
@@ -7283,7 +7315,7 @@
        {
         "id": "binary-osediff-recipe",
         "title": "Ricetta finale su OSEDiff (featloss, lr 1e-5)",
-        "status": "planned",
+        "status": "running",
         "when": "29 dic",
         "summary": "Deciso il 29 dic, da fare subito dopo la dmloss. Su OSEDiff, la base che usano PassionSR e QArtSR, la W8A8 senza training pareggia PassionSR U_W8A8 con 3,3 volte meno memoria ma perde in FID (RealSR 148,5 contro 143,4). Su FreqOrtho la featloss con lr 1e-5 ha tolto 5 punti di FID su RealSR (127,0 → 122,2): la stessa ricetta su OSEDiff può chiudere quel divario. È l'esperimento che pesa di più per il paper: battere PassionSR sulla sua stessa base.",
         "detail": [
@@ -7291,7 +7323,8 @@
          "Test (fissato prima): partenza da preset/train_output/binary_lowbit/osediff_mix_hr/binary_w8a8.pt, --base osediff, MSE + LPIPS 1 (crop 32), --lambda_feat 1, --lr 1e-5, 10 000 passi. Prima un controllo sul nodo di login che la featloss funzioni con --base osediff.",
          "Superato se su RealSR FID ≤ 143,4 e LPIPS ≤ 0,286 (PassionSR U_W8A8), e su DRealSR FID ≤ 143,7. Pareggio utile se batte solo PassionSR UV_W8A8 (RealSR 0,296 / 136,6).",
          "Costo: un training di 10 000 passi (OSEDiff 1,0 s per passo senza featloss: qualche ora) più il benchmark su RealSR, DRealSR e DIV2K.",
-         "Probabilità: circa 35-40% di battere PassionSR U_W8A8 anche in FID. Da chiedere prima di partire."
+         "Probabilità: circa 35-40% di battere PassionSR U_W8A8 anche in FID. Da chiedere prima di partire.",
+         "Lanciato il 1 gen (job 1078174, run osediff_mix_hr_w8a8_feat_lr1e5, codice 781bb10): da binary_lowbit/osediff_mix_hr/binary_w8a8.pt, MSE + LPIPS su ritagli 32, featloss 1, lr 1e-5, 10 000 passi; valutazione automatica alla fine (binary_osediff_mix_hr_w8a8_feat_lr1e5)."
         ],
         "params": [
          [
@@ -8728,6 +8761,20 @@
          "Il posizionamento resta necessario comunque: categoria principale i metodi a pochi bit (PassionSR, BiMaCoSR, QArtSR dagli articoli), AdcSR e TinySR in un blocco a parte come compressione dell'architettura, ortogonale; da solo non basta perché AdcSR a 8 bit pesa quanto il nostro modello ed è più veloce."
         ],
         "updated": "2026-12-31"
+       },
+       {
+        "id": "binary-adcsr-speed",
+        "title": "Velocità reale su CPU della variante AdcSR (kernel W1A8)",
+        "status": "planned",
+        "when": "1 gen",
+        "summary": "Il nostro kernel W1A8 (binary/cpu_kernels.cpp) sulla variante AdcSR: senza encoder VAE la UNet pesa di più che in FreqOrtho-SR. Prova rapida sul nodo di login: la UNet guadagna (1,29 volte contro INT8), ma sulla CPU domina il decoder dimezzato (circa 2/3 del tempo), quindi la pipeline guadagna poco (1,08 volte). Job completo da approvare.",
+        "detail": [
+         "AdcSR non ha un kernel proprio: codice PyTorch standard, la velocità viene dall'architettura potata.",
+         "Codice: binary/cpu_speed.py --base adcsr, cluster/binary/cpu_speed.sh con BASE=adcsr (ambiente AdcSR). Pesi: quelli di AdcSR FP, binarizzati dove il nostro modello è a 1 bit (il tempo non dipende dai valori).",
+         "Regola, fissata prima: misura end to end a 1 thread, pipeline con il nostro kernel almeno 1,3 volte più veloce di INT8 ovunque: superato; altrimenti no.",
+         "Prova rapida (1 gen, nodo di login, 4 thread, 1 ripetizione, rumorosa), in secondi: fp32 UNet 4,71 + decoder 6,51; INT8 4,29 + 6,36; nostro 3,33 + 6,52. UNet: 1,29 volte INT8, 1,42 volte fp32. Pipeline: 1,08 volte INT8, 1,14 volte fp32. Errore relativo massimo W1A8 contro fp32 3,2e-6.",
+         "Limite: la CPU del cluster (AMD EPYC 7301) non ha istruzioni INT8 veloci (niente VNNI), quindi INT8 non accelera il decoder; su CPU recenti o su telefono (ARM dotprod) sì."
+        ]
        }
       ],
       "params": [

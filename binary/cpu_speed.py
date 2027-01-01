@@ -36,6 +36,14 @@ Measured end to end (job 1077509, same CPU): UNet ours 4.34 s against INT8 every
 threads (1.08x INT8, 1.19x fp32), 26.2 against 32.8 and 30.6 s at 1 thread (1.25x INT8, 1.17x fp32); pipeline
 1.01x INT8 at 16 threads, 1.05x at 1 thread (VAE fp32 ~70% of the time). W1A8 check: max relative error 4.7e-5.
 
+AdcSR (--base adcsr, roadmap: binary-adcsr-speed; AdcSR environment, its code needs a recent diffusers): the same
+three measures on the AdcSR variant (LR 128 x 128 -> SR 512 x 512): the stage "features" is the pixel unshuffle of
+the input, "vae_enc" is empty (AdcSR has no encoder), "vae" is its halved decoder (kept in fp32, as in the W8A8 model).
+With no VAE encoder and a small decoder, the UNet is a larger share of the time than in FreqOrtho-SR.
+Rule for AdcSR, fixed before the results: measured end to end (e2e) at 1 thread, the pipeline with our kernel (1-bit
+layers W1A8, kept layers INT8) >= 1.3x faster than INT8 everywhere: PASSED; otherwise FAILED. Also printed at 16
+threads and against fp32.
+
 Usage (from the repository root, one-step environment; on the cluster: cluster/binary/cpu_speed.sh):
   python binary/cpu_speed.py pipeline --threads 16 --out preset/train_output/binary_speed
   python binary/cpu_speed.py layers --threads 16 --out preset/train_output/binary_speed
@@ -135,8 +143,13 @@ def cpu_only():
     finally:
         nn.Module.to, nn.Module.cuda, torch.Tensor.to, torch.Tensor.cuda, torch.tensor, torch.load = saved
 
+def vae_of(model):
+    """The VAE of FreqOrtho-SR, or the halved decoder of AdcSR (named vae.<...> in the results, stage vae_dec)."""
+
+    return model.vae if model.vae is not None else model.decoder
+
 def roles(model):
-    """Role of every Conv2d / Linear of the UNet and the VAE, by module name."""
+    """Role of every Conv2d / Linear of the UNet and the VAE (AdcSR: its decoder), by module name."""
 
     out = {}
     binary_names = {n for n, _ in binarizable(model.unet)}
@@ -146,7 +159,7 @@ def roles(model):
                 out["unet." + name] = "other"
             else:
                 out["unet." + name] = "kept" if position_group(name) in MIX_HR_KEEP else "binary"
-    for name, m in model.vae.named_modules():
+    for name, m in vae_of(model).named_modules():
         if isinstance(m, (nn.Conv2d, nn.Linear)):
             out["vae." + name] = "vae"
     return out
@@ -164,12 +177,17 @@ def spec_of(m, x):
     return {"kind": "linear", "cin": m.in_features, "cout": m.out_features, "m": x.numel() // x.shape[-1],
             "bias": m.bias is not None}
 
-def load_model(sd_path):
-    """FreqOrtho-SR on the CPU in fp32, with the empty prompt encoded."""
+def input_size(base):
+    """Side of the model input for a 512 x 512 output: the bicubic 512 (FreqOrtho-SR) or the LR 128 (AdcSR)."""
+
+    return SIZE // 4 if base == "adcsr" else SIZE
+
+def load_model(sd_path, base="freqortho"):
+    """The base model on the CPU in fp32, with the empty prompt encoded (AdcSR: no prompt, a dummy tensor)."""
 
     torch.manual_seed(0)
     with cpu_only():
-        model = build_model("freqortho", DEFAULT_WEIGHTS["freqortho"], sd_path)
+        model = build_model(base, DEFAULT_WEIGHTS[base], sd_path, **({"device": "cpu"} if base == "adcsr" else {}))
     with torch.no_grad():
         prompt = model.encode_prompt([""]).float()
     model.text_encoder = None
@@ -177,9 +195,27 @@ def load_model(sd_path):
     return model, prompt
 
 def runner(model, prompt, lq):
-    """One timed pass of the whole model: frequency features, VAE encoder, UNet, VAE decoder (seconds per stage)."""
+    """One timed pass of the whole model: frequency features, VAE encoder, UNet, VAE decoder (seconds per stage).
+    AdcSR: pixel unshuffle (as features), no encoder (0), UNet, halved decoder."""
 
-    import train
+    if model.vae is None:
+        @torch.no_grad()
+        def run_adcsr():
+            t = {}
+            s = time.perf_counter()
+            x = model.encode_input(lq)
+            t["features"] = time.perf_counter() - s
+            t["vae_enc"] = 0.0
+            s = time.perf_counter()
+            pred = model.run_unet(x)
+            t["unet"] = time.perf_counter() - s
+            s = time.perf_counter()
+            run_adcsr.image = model.decode_output(pred)
+            t["vae_dec"] = time.perf_counter() - s
+            run_adcsr.pred = pred
+            return t
+        return run_adcsr
+    import train   # not for AdcSR: its folder, first in sys.path once built, has a train.py of its own
     sf = model.vae.config.scaling_factor
 
     @torch.no_grad()
@@ -206,8 +242,9 @@ def pipeline(args):
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(args.threads)
-    model, prompt = load_model(args.sd_path)
-    lq = torch.rand(1, 3, SIZE, SIZE) * 2 - 1
+    model, prompt = load_model(args.sd_path, args.base)
+    side = input_size(args.base)
+    lq = torch.rand(1, 3, side, side) * 2 - 1
     run = runner(model, prompt, lq)
 
     run()   # warm-up
@@ -217,7 +254,7 @@ def pipeline(args):
 
     role = roles(model)
     layers, handles, start = {}, [], {}
-    for prefix, root in (("unet.", model.unet), ("vae.", model.vae)):
+    for prefix, root in (("unet.", model.unet), ("vae.", vae_of(model))):
         for name, m in root.named_modules():
             full = prefix + name
             if full not in role:
@@ -233,8 +270,8 @@ def pipeline(args):
     run()
     for h in handles:
         h.remove()
-    result = {"threads": args.threads, "size": SIZE, "reps": args.reps, "stages_s": stages, "all_runs_s": times,
-              "layers": layers}
+    result = {"threads": args.threads, "base": args.base, "size": SIZE, "reps": args.reps, "stages_s": stages,
+              "all_runs_s": times, "layers": layers}
     (out / f"pipeline_{args.threads}.json").write_text(json.dumps(result, indent=1) + "\n")
     for st in ("unet", "vae_enc", "vae_dec"):
         ctx = sum(l["ctx_s"] for l in layers.values() if l["stage"] == st)
@@ -442,9 +479,10 @@ def e2e(args):
     out.mkdir(parents=True, exist_ok=True)
     torch.set_num_threads(args.threads)
     torch.backends.quantized.engine = "x86" if "x86" in torch.backends.quantized.supported_engines else "fbgemm"
-    model, prompt = load_model(args.sd_path)
+    model, prompt = load_model(args.sd_path, args.base)
     stem = train.stems(args.data_dir)[-1]   # a validation image of train.py, real activation ranges
-    lq = train.PairedSet(args.data_dir, [stem])[0]["lq"][None]
+    lq_dir = "lr" if args.base == "adcsr" else "sr_bicubic"
+    lq = train.PairedSet(args.data_dir, [stem], lq_dir=lq_dir)[0]["lq"][None]
     run = runner(model, prompt, lq)
     layers = dict(binarizable(model.unet))
     ranges, handles = {}, []
@@ -461,7 +499,7 @@ def e2e(args):
     w1 = {n: W1A8(m) for n, m in layers.items() if n not in keep}
     configs = {"fp32": {n: None for n in layers}, "int8": int8,
                "ours": {n: int8[n] if n in keep else w1[n] for n in layers}}
-    result = {"threads": args.threads, "size": SIZE, "image": stem, "reps": args.reps, "layers_1bit": len(w1),
+    result = {"threads": args.threads, "base": args.base, "size": SIZE, "image": stem, "reps": args.reps, "layers_1bit": len(w1),
               "layers_int8_kept": len(keep), "configs": {}}
     for name, modules in configs.items():
         for n, m in modules.items():   # the forward of the layer, the module stays (the LoRA wrappers read it)
@@ -551,6 +589,10 @@ def report(args):
         u = {k: c[k]["stages_s"]["unet"] for k in c}
         print(f"UNet: ours {u['fp32'] / u['ours']:.2f}x fp32, {u['int8'] / u['ours']:.2f}x INT8; pipeline: ours "
               f"{c['fp32']['total_s'] / c['ours']['total_s']:.2f}x fp32, {c['int8']['total_s'] / c['ours']['total_s']:.2f}x INT8")
+        if e.get("base") == "adcsr" and e["threads"] == 1:
+            r = c["int8"]["total_s"] / c["ours"]["total_s"]
+            print(f"AdcSR rule (e2e, 1 thread): pipeline INT8 everywhere / ours {r:.2f}x -> "
+                  + ("PASSED (real speed-up of our kernel on the AdcSR variant)" if r >= 1.3 else "FAILED"))
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -562,6 +604,7 @@ def main(argv=None):
     for s in (pi, la, ee):
         s.add_argument("--threads", type=int, required=True)
     for s in (pi, ee):
+        s.add_argument("--base", choices=["freqortho", "adcsr"], default="freqortho")
         s.add_argument("--reps", type=int, default=3)
         s.add_argument("--sd_path", default="preset/models/stable-diffusion-2-1-base")
     ee.add_argument("--data_dir", default="preset/datasets/train_datasets/LSDIR")
