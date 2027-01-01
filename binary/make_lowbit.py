@@ -123,7 +123,7 @@ def main(argv=None):
             checkpoints[c]["vae"] = vae_quantization(bench, parts)
 
     original = {n: bench.layers[n].weight.detach().cpu().clone() for n in kept}
-    vae = bench.model.vae
+    vae = bench.model.vae or torch.nn.Module()   # AdcSR has no VAE
     vae_original = {n: p.detach().clone() for n, p in vae.named_parameters()}
     results = {}
     for c, content in checkpoints.items():

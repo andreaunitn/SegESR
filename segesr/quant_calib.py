@@ -114,10 +114,11 @@ class Bench:
         self.prompt = self.model.encode_prompt([""]).float()
         self.net_lpips = lpips.LPIPS(net="alex").cuda().eval()
         stems = train.stems(cfg["data_dir"])
-        val = train.PairedSet(cfg["data_dir"], stems[-cfg["val_count"]:])
+        lq_dir = "lr" if cfg.get("base") == "adcsr" else "sr_bicubic"   # AdcSR takes the LR itself, as in train.py
+        val = train.PairedSet(cfg["data_dir"], stems[-cfg["val_count"]:], lq_dir=lq_dir)
         pool = stems[:-cfg["val_count"]]
         picked = torch.randperm(len(pool), generator=torch.Generator().manual_seed(args.seed))[:args.calib_count]
-        self.calib = train.PairedSet(cfg["data_dir"], [pool[i] for i in picked.tolist()])
+        self.calib = train.PairedSet(cfg["data_dir"], [pool[i] for i in picked.tolist()], lq_dir=lq_dir)
         self.val = [(lq.cpu(), gt.cpu()) for lq, gt in self.batches(val)]
         self.reference = [self.outputs(lq.cuda()).cpu() for lq, _ in self.val]   # the full-precision base model
 

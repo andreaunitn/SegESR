@@ -7082,9 +7082,9 @@
        {
         "id": "binary-cost",
         "title": "Costo per immagine di tutti i metodi (parametri, GFLOP, memoria, tempo)",
-        "status": "running",
+        "status": "passed",
         "when": "31 dic",
-        "summary": "Misurato il 31 dic (job 1078076, una Quadro RTX 6000, LR 128 → 512). TinySR e AdcSR, efficienti e a precisione piena, ci battono su tutti i costi misurati: circa 1000-1100 GFLOP contro i nostri 4500, 0,18-0,24 s per immagine contro 1,0. Il nostro unico vantaggio misurabile è lo spazio su disco (circa 430 MB contro 0,9-1,1 GB), che sulla GPU non diventa velocità perché la quantizzazione è simulata. Da qui la direzione binary-adcsr. In arrivo la colonna Pesi (MB).",
+        "summary": "Misurato il 31 dic su una Quadro RTX 6000 (LR 128 → 512), ogni metodo con il suo script ufficiale. Pesi salvati: noi 428 MB, contro 955-1040 di PassionSR W8A8, 912 di AdcSR, 1110 di TinySR, 1900-3000 degli SD one-step a precisione piena; più piccoli di noi solo BiMaCoSR (130, qualità molto peggiore) e SinSR/ResShift (348). TinySR e AdcSR ci battono su GFLOP (circa 1000-1100 contro 4500) e tempo (0,19-0,25 s contro 1,0, la nostra quantizzazione è simulata): da qui la direzione binary-adcsr.",
         "detail": [
          "Un job su una GPU (Quadro RTX 6000), ogni modello con il suo script ufficiale (la stessa generazione delle metriche): LR 128×128 → 512×512, le prime crop LR di DIV2K.",
          "Parametri: dei moduli che girano davvero durante l'inferenza (captioner ed encoder di testo inclusi, moduli solo caricati esclusi). GFLOP per immagine: prodotti tra matrici, convoluzioni e attenzione, tutti i passi e tutte le reti (contatore di PyTorch). Misurati con un modulo caricato all'avvio di Python (data_tools/cost_hook), senza toccare il codice dei metodi.",
@@ -7096,7 +7096,8 @@
          "FreqOrtho impiega più del doppio di OSEDiff a parità di operazioni (0,95 contro 0,41 s): il tempo in più è codice di contorno, ottimizzabile.",
          "Verifica della riproduzione: i numeri di AdcSR nel suo articolo (RealSR FID 118,41, LPIPS 0,2885; DRealSR FID 134,05; DIV2K FID 25,52) coincidono con i nostri (118,4 / 0,289 / 134,0 / 25,5); MANIQA no (0,636 contro 0,516, versione del modello di metrica).",
          "31 dic, colonna Pesi (MB) (sostituisce il blocco Efficienza, che contava solo i nostri modelli): pesi salvati ai bit del metodo una volta in uso (layer quantizzati ai loro bit più una scala fp16 per canale; il resto fp16). Un encoder di testo con prompt fisso (stessa uscita su 2 immagini diverse, es. il prompt vuoto) non conta: la sua uscita è una costante salvata una volta, come fa già PassionSR; regola automatica uguale per tutti i metodi. Parametri e GFLOP restano quelli dello script ufficiale. Stima a mano: noi ~430 MB, PassionSR U_W8A8 ~1030 MB, FreqOrtho ~1930 MB. Da misurare con COUNT_ONLY=1 cluster/measure_cost.sh (circa 30 minuti).",
-         "31 dic, job 1078138 (COUNT_ONLY): Pesi (MB) noi 428, FreqOrtho 1920, PassionSR U_W8A8 1040 (come stimato). Due errori, corretti: (1) le 2 immagini di conteggio erano due crop della stessa foto DIV2K, quindi stessi tag e il text encoder di OSEDiff risultava fisso (escluso per sbaglio); (2) PassionSR fa un forward fittizio all'avvio per preparare i quantizzatori, contato nei GFLOP (1,5x). Ora due conteggi, su 1 immagine e su 2 di foto diverse: GFLOP = differenza (ciò che gira una volta si annulla) e un encoder è fisso se la seconda immagine non cambia le sue uscite. Da rimisurare con COUNT_ONLY=1."
+         "31 dic, job 1078138 (COUNT_ONLY): Pesi (MB) noi 428, FreqOrtho 1920, PassionSR U_W8A8 1040 (come stimato). Due errori, corretti: (1) le 2 immagini di conteggio erano due crop della stessa foto DIV2K, quindi stessi tag e il text encoder di OSEDiff risultava fisso (escluso per sbaglio); (2) PassionSR fa un forward fittizio all'avvio per preparare i quantizzatori, contato nei GFLOP (1,5x). Ora due conteggi, su 1 immagine e su 2 di foto diverse: GFLOP = differenza (ciò che gira una volta si annulla) e un encoder è fisso se la seconda immagine non cambia le sue uscite. Rimisurato con il job 1078139 (codice 32f9b7a, 56 minuti).",
+         "Risultato finale (Pesi MB / GFLOP): noi 428 / 4500; FreqOrtho 1920 / 4500; OSEDiff 3010 / 4830 (ora il text encoder conta, prompt per immagine); PiSA-SR 1900 / 4480; PassionSR U_W8A8 1040 / 4850, UV_W8A8 955 / 8420, fp 1900 / 4440 (forward di avvio tolto); SinSR e ResShift 348 / 5290 e 6510; BiMaCoSR 130 / 5300; AdcSR 912 / 1100; TinySR 1110 / 974; S3Diff 1970 / 5550 e DiffBIR 2660 / 115 000 (prompt positivo e negativo fissi, ora esclusi); InvSR 1970 / 5810; PASD 4630 / 173 000; StableSR 2270 / 200 000."
         ],
         "updated": "2026-12-31"
        }
@@ -8627,9 +8628,11 @@
         "title": "Ricetta completa su AdcSR",
         "status": "running",
         "when": "31 dic",
-        "summary": "Dopo il test passato (LPIPS verso FP 0,064 a 2000 passi): la stessa ricetta del modello principale. Fase 1 in corso: 30 000 passi di mix_hr.",
+        "summary": "Fase 1 finita (30 000 passi di mix_hr): LPIPS verso l'AdcSR originale 0,034 (0,064 a 2000 passi), PSNR 35,2; verso la GT LPIPS 0,286, PSNR 23,3 sulle immagini di validazione. Fase 2 (W8A8 + featloss) in attesa dell'OK.",
         "detail": [
-         "Fase 1: 30 000 passi di mix_hr (down0, down1, up2, up3 in FP, il resto della UNet a 1 bit), stessi parametri del mix_hr di FreqOrtho. Circa 5 ore (0,58 s per passo). Job 1078137, run adcsr_mix_hr, codice 5560eb2.",
+         "Fase 1: 30 000 passi di mix_hr (down0, down1, up2, up3 in FP, il resto della UNet a 1 bit), stessi parametri del mix_hr di FreqOrtho. Job 1078137, run adcsr_mix_hr, codice 5560eb2: finito in 5 h 32 min.",
+         "Andamento della validazione (LPIPS verso FP / verso GT): passo 2000 0,063 / 0,290; 8000 0,044 / 0,285; 16 000 0,038 / 0,286; 24 000 0,035 / 0,284; 30 000 0,034 / 0,286. Verso la GT è stabile da 8000 passi, verso FP scende ancora piano.",
+         "Preparando la fase 2 trovati e corretti tre punti che l'avrebbero bloccata: la calibrazione W8A8 dava ad AdcSR l'immagine bicubica 512 invece del LR 128; make_lowbit si aspettava un VAE; test.py non sapeva far girare AdcSR (ora come il suo test ufficiale: LR in ingresso, correzione di colore ufficiale).",
          "Fase 2 (dopo l'OK): conversione W8A8 e 10 000 passi di featloss con lr 1e-5; poi metriche su DIV2K, RealSR, DRealSR e costi.",
          "Probabilità di un risultato utile per il paper: circa 50-55% (era 35-40% prima del test)."
         ],

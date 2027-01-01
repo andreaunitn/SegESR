@@ -2,8 +2,9 @@
 Inference of binary FreqOrtho-SR (train.py), for the evaluation of cluster/onestep_baselines.sh.
 
 The base model is that of the checkpoint (entry base: FreqOrtho-SR, the default, or OSEDiff with merged LoRAs and the
-empty prompt, segesr/osediff.py); for OSEDiff everything else is the official test_osediff.py, which has the same
-preprocessing and color fix. --checkpoint none runs the full-precision base model (--base) through the same code.
+empty prompt, segesr/osediff.py, or AdcSR, segesr/adcsr.py); for OSEDiff everything else is the official
+test_osediff.py, which has the same preprocessing and color fix; for AdcSR its official test.py (the LR itself as input,
+its own colour correction: run_adcsr). --checkpoint none runs the full-precision base model (--base) through the same code.
 
 The weights of the binarized UNet layers are replaced by alpha * sign of the checkpoint (segesr/binary.py); a low-bit
 checkpoint also has 8- or 4-bit weights and quantized inputs, simulated (segesr/lowbit.py). Everything else is test_pisasr.py of FreqOrtho-SR, so that the outputs compare with the `freqortho` baseline: the same
@@ -40,6 +41,33 @@ def preprocess(path, process_size, upscale):
     image = image.resize((image.width - image.width % 8, image.height - image.height % 8), Image.LANCZOS)
     return image, ((width, height) if resized else None)
 
+def run_adcsr(model, args):
+    """AdcSR as its official test.py (reproduce/adcsr/adcsr_test.py): the LR itself as input (padded to multiples of
+    16), its colour correction (mean and std of the LR), no resizing."""
+
+    import time
+
+    import torch.nn.functional as F
+
+    from segesr.adcsr import color_correct
+
+    names = sorted(glob.glob(f"{args.input_image}/*.png")) if os.path.isdir(args.input_image) else [args.input_image]
+    os.makedirs(args.output_dir, exist_ok=True)
+    print(f"There are {len(names)} images.", flush=True)
+    for name in names:
+        out_path = os.path.join(args.output_dir, os.path.splitext(os.path.basename(name))[0] + ".png")
+        if os.path.exists(out_path):
+            continue
+        lr = TF.to_tensor(Image.open(name).convert("RGB")).unsqueeze(0).to(next(model.parameters()).device) * 2 - 1
+        h, w = lr.shape[-2:]
+        ph, pw = (-h) % 16, (-w) % 16
+        start = time.time()
+        with torch.no_grad(), torch.autocast("cuda", dtype=torch.float16):
+            sr = model(F.pad(lr, (0, pw, 0, ph), mode="reflect") if ph or pw else lr)[..., :4 * h, :4 * w]
+        sr = color_correct(sr.float(), lr)
+        transforms.ToPILImage()((sr[0] / 2 + 0.5).clamp(0, 1).cpu()).save(out_path)
+        print(f"{os.path.basename(name)}: {time.time() - start:.3f} s", flush=True)
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--input_image", "-i", required=True, help="An LR image or a folder of PNG LR images.")
@@ -72,10 +100,13 @@ def main(argv=None):
     for name in ("pretrained_model_path", "pretrained_path", "input_image", "output_dir"):
         setattr(args, name, os.path.abspath(getattr(args, name)))
 
-    model = build_model(args.base, args.pretrained_path, args.pretrained_model_path, mixed_precision=args.mixed_precision,
-                        vae_encoder_tiled_size=args.vae_encoder_tiled_size,
-                        vae_decoder_tiled_size=args.vae_decoder_tiled_size,
-                        latent_tiled_size=args.latent_tiled_size, latent_tiled_overlap=args.latent_tiled_overlap)
+    if args.base == "adcsr":   # fp32 weights, the UNet under fp16 autocast and the decoder in fp32, as in train.py
+        model = build_model(args.base, args.pretrained_path, args.pretrained_model_path, mixed_precision="fp32")
+    else:
+        model = build_model(args.base, args.pretrained_path, args.pretrained_model_path,
+                            mixed_precision=args.mixed_precision, vae_encoder_tiled_size=args.vae_encoder_tiled_size,
+                            vae_decoder_tiled_size=args.vae_decoder_tiled_size,
+                            latent_tiled_size=args.latent_tiled_size, latent_tiled_overlap=args.latent_tiled_overlap)
     if checkpoint is None:
         print(f"full-precision {args.base}", flush=True)
         checkpoint = {"layers": {}}
@@ -86,6 +117,8 @@ def main(argv=None):
         print(f"{len(checkpoint['weights'])} layers with 8- or 4-bit weights, {len(quantized)} with quantized inputs", flush=True)
     if "vae" in checkpoint:   # the tiled VAE calls the same modules: the hooks act on every tile
         print(f"{len(load_lowbit(model.vae, checkpoint['vae']))} VAE layers at low bits", flush=True)
+    if args.base == "adcsr":
+        return run_adcsr(model, args)
     if args.base == "osediff":   # the same functions in both codes, on the path now
         from my_utils.wavelet_color_fix import adain_color_fix, wavelet_color_fix
     else:
