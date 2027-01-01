@@ -8823,6 +8823,19 @@
         "64"
        ]
       ]
+     },
+     {
+      "id": "binary-tinysr",
+      "title": "Il nostro metodo su TinySR (terza variante, un DiT)",
+      "status": "planned",
+      "when": "1 gen",
+      "summary": "Da valutare. Applicare la ricetta (1 bit nei blocchi interni, W8A8, featloss) a TinySR, l'unico modello compatto forte con codice e pesi pubblici (TSD-SR su SD3 potato dell'83%: 557M parametri, 1113 MB, 974 GFLOP; FID DIV2K 24,4, RealSR 118,1). Mostrerebbe che il metodo è ortogonale ai modelli compatti anche su un'architettura diversa dalla UNet.",
+      "detail": [
+       "Perché: i modelli compatti recenti (TOC-SR, SPGSR) hanno qualità migliore della nostra variante AdcSR a dimensione simile; la risposta è che la nostra compressione si somma a quella dell'architettura. AdcSR lo mostra su una UNet, TinySR lo mostrerebbe su un transformer (MMDiT di SD3).",
+       "Ipotesi da verificare: (1) TinySR si lascia distillare con il nostro train.py (serve un'interfaccia come segesr/adcsr.py, l'ambiente di reproduce/tinysr); (2) nei DiT non ci sono blocchi ad alta risoluzione: la regola 'blocchi HR protetti' va sostituita (primi e ultimi blocchi, proiezioni di ingresso e uscita, o la scelta automatica di binary-auto); (3) la letteratura trova i DiT più fragili delle UNet a pochi bit.",
+       "Test economico, prima di ogni training: sensibilità a 1 bit per gruppo di blocchi senza training (come binary-sens) e W8A8 senza training, sulla validazione LSDIR. Regola da fissare prima del test.",
+       "Probabilità di un risultato utile: circa 35-45%. Costo: 1-2 giorni di codice, poi un training come quello di AdcSR (circa 6 ore per la fase 1)."
+      ]
      }
     ],
     "compare": {
@@ -8871,17 +8884,71 @@
   "models": [
    "freqortho"
   ],
-  "compare": {
-   "label": "Il nostro metodo",
-   "models": [
-    "freqortho",
-    "binary_mix_hr_w8a8_feat_lr1e5_step10k",
-    "adcsr",
-    "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
-    "passionsr_u_w8a8",
-    "passionsr_uv_w8a8"
-   ]
-  },
+  "compare": [
+   {
+    "label": "Tabella principale",
+    "groups": [
+     {
+      "label": "Metodi quantizzati e binari",
+      "models": [
+       "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+       "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
+       "passionsr_u_w8a8",
+       "passionsr_uv_w8a8",
+       "bimacosr"
+      ]
+     },
+     {
+      "label": "Modelli compatti (potati, distillati o piccoli)",
+      "models": [
+       "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+       "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
+       "adcsr",
+       "tinysr",
+       "paper_tocsr",
+       "paper_pocketsr",
+       "paper_edgesdsr",
+       "paper_spgsr"
+      ]
+     },
+     {
+      "label": "One-step a precisione piena",
+      "models": [
+       "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+       "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
+       "freqortho",
+       "osediff",
+       "pisasr",
+       "s3diff",
+       "invsr",
+       "sinsr"
+      ]
+     },
+     {
+      "label": "A più passi",
+      "models": [
+       "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+       "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
+       "resshift",
+       "stablesr",
+       "diffbir",
+       "pasd"
+      ]
+     }
+    ]
+   },
+   {
+    "label": "Il nostro metodo",
+    "models": [
+     "freqortho",
+     "binary_mix_hr_w8a8_feat_lr1e5_step10k",
+     "adcsr",
+     "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
+     "passionsr_u_w8a8",
+     "passionsr_uv_w8a8"
+    ]
+   }
+  ],
   "label": "FreqOrtho-SR pieno",
   "method": [
    {

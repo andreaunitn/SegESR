@@ -85,6 +85,8 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 .model-group > .muted { display: block; font-size: 13px; margin-bottom: 4px; }
 .models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 /* Comparison presets of the Valutazioni section ("compare" of the roadmap nodes) */
+.eval-group { margin: 26px 0 8px; font-size: 17px; font-weight: 650; }
+.eval-group:first-of-type { margin-top: 8px; }
 .model-pick { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
 .model-pick > summary { cursor: pointer; padding: 7px 12px; font-size: 14px; font-weight: 550; }
 .model-pick[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 10px; }
@@ -648,8 +650,12 @@ function presetsOf(models) {
   // Only what worked: no preset of a failed or mixed node, nor of anything under a failed (closed) direction
   const out = [], add = n => {
     // "compare": one preset or a list of them
-    [].concat(n.compare || []).forEach((c, i) =>
-      out.push({ id: i ? `${n.id}:${i}` : n.id, label: c.label, models: c.models.filter(m => models.includes(m)) }));
+    // "groups": one table per category ({label, models}), the preset selects all of them in order
+    [].concat(n.compare || []).forEach((c, i) => {
+      const groups = c.groups && c.groups.map(g => ({ label: g.label, models: g.models.filter(m => models.includes(m)) }));
+      const all = groups ? [...new Set(groups.flatMap(g => g.models))] : c.models.filter(m => models.includes(m));
+      out.push({ id: i ? `${n.id}:${i}` : n.id, label: c.label, models: all, groups });
+    });
   };
   const walk = n => {
     if (n.status === "failed" || n.status === "mixed") return;
@@ -674,13 +680,10 @@ function renderEval(evaluations) {
   const datasets = [...DATASETS.filter(d => results[d]), ...Object.keys(results).filter(d => !DATASETS.includes(d) && !HIDDEN_DATASETS.has(d))];
   // Transposed, as in papers: one row per model, one column per metric, the datasets one below the other, each with
   // its own header row (the metrics differ: Costo has its own); the header stays on screen while scrolling
-  const blocks = [];
-  for (const d of datasets) {
-    const metrics = METRICS.filter(([k]) => chosen.some(m => results[d][m] && results[d][m][k] !== undefined));
-    if (metrics.length) blocks.push([d, metrics]);
-  }
-  // One table: the blocks one below the other, padded to the widest one
-  const table = blocks => {
+  const blocksOf = ms => datasets.map(d => [d, METRICS.filter(([k]) => ms.some(m => results[d][m] && results[d][m][k] !== undefined))])
+    .filter(([, metrics]) => metrics.length);
+  // One table of the models ms: the blocks one below the other, padded to the widest one
+  const table = (blocks, chosen) => {
     const width = Math.max(0, ...blocks.map(([, metrics]) => metrics.length));
     const pad = n => n > 0 ? `<td colspan="${n}"></td>` : "";
     let rows = "";
@@ -713,11 +716,18 @@ function renderEval(evaluations) {
     return `<table class="metrics">${rows}</table>`;
   };
   // Quality (the test datasets) and cost (Costo) in two separate tables, same layout
-  const quality = blocks.filter(([d]) => !COST_DATASETS.has(d)), cost = blocks.filter(([d]) => COST_DATASETS.has(d));
-  const tables = [quality, cost].filter(b => b.length).map(table).join("");
-
+  const tablesOf = ms => {
+    const blocks = blocksOf(ms);
+    const quality = blocks.filter(([d]) => !COST_DATASETS.has(d)), cost = blocks.filter(([d]) => COST_DATASETS.has(d));
+    return [quality, cost].filter(b => b.length).map(b => table(b, ms)).join("");
+  };
   evalPresets = presetsOf(models);
   const pressed = p => p.models.length === chosen.length && p.models.every((m, i) => m === chosen[i]);
+  // A preset with categories, as selected: one set of tables per category (best and second best within it)
+  const grouped = evalPresets.find(p => p.groups && pressed(p));
+  const tables = grouped
+    ? grouped.groups.filter(g => g.models.length).map(g => `<h3 class="eval-group">${esc(g.label)}</h3>${tablesOf(g.models)}`).join("")
+    : tablesOf(chosen);
   const presets = evalPresets.length ? `<div class="presets"><span class="muted">Confronti:</span>${evalPresets.map(p =>
     `<button data-preset="${esc(p.id)}" aria-pressed="${pressed(p)}" title="${esc(p.models.join(", "))}">${esc(p.label)}</button>`).join("")}`
     + `<button data-preset="" aria-pressed="false">Nessuno</button></div>` : "";
