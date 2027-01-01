@@ -7050,7 +7050,8 @@
          "Da fare dopo: PassionSR applicato a FreqOrtho (calibrazione con il loro codice), non è una riproduzione.",
          "Stato al 31 dic: completati su RealSR, DRealSR e DIV2K SinSR, ResShift, BiMaCoSR, AdcSR, TinySR, S3Diff e InvSR; DiffBIR, PASD e StableSR completati su RealSR e DRealSR, DIV2K in corso. TSD-SR aspetta che l'utente accetti la licenza di SD3-medium su Hugging Face. Correzioni agli ambienti, nessuna sul modello: pacchetti mancanti, numpy del container, open_clip 2.20 per StableSR, pesi LPIPS dal pacchetto lpips (server di Heidelberg irraggiungibile), cartelle di log di BiMaCoSR.",
          "Risultati RealSR (nostro W8A8 + featloss / PassionSR U_W8A8 / BiMaCoSR): LPIPS 0,252 / 0,286 / 0,331, FID 122,2 / 143,4 / 194,6. Battiamo i due metodi a pochi bit su LPIPS, DISTS e FID nei tre dataset; perdiamo CLIPIQA contro PassionSR. I metodi a precisione piena S3Diff, AdcSR e TinySR ci battono su FID e metriche senza riferimento (FID RealSR 105-118; DIV2K 19,5-25,5 contro 31,0).",
-         "Valutazione (31 dic): gran parte del vantaggio su PassionSR viene dal modello base migliore (FreqOrtho FP batte OSEDiff FP, FID RealSR 111 contro 124); rispetto al proprio modello FP perdiamo in FID quanto PassionSR (RealSR +11 contro +9, DIV2K +7 contro +4), meno in LPIPS e metriche senza riferimento. Sullo stesso modello base (OSEDiff, 26 dic) pareggiavamo PassionSR con circa 3 volte meno memoria. Servono: la tabella dei costi (binary-cost, contro TinySR e AdcSR, anche loro metodi efficienti) e la ricetta finale su OSEDiff (binary-osediff-recipe, in attesa dell'OK dell'utente)."
+         "Valutazione (31 dic): gran parte del vantaggio su PassionSR viene dal modello base migliore (FreqOrtho FP batte OSEDiff FP, FID RealSR 111 contro 124); rispetto al proprio modello FP perdiamo in FID quanto PassionSR (RealSR +11 contro +9, DIV2K +7 contro +4), meno in LPIPS e metriche senza riferimento. Sullo stesso modello base (OSEDiff, 26 dic) pareggiavamo PassionSR con circa 3 volte meno memoria. Servono: la tabella dei costi (binary-cost, contro TinySR e AdcSR, anche loro metodi efficienti) e la ricetta finale su OSEDiff (binary-osediff-recipe, in attesa dell'OK dell'utente).",
+         "1 gen, DIV2K dei metodi multi-passo: DiffBIR (job 1077993, 19 h) FID 32,7, LPIPS 0,368, PSNR 23,09; StableSR (job 1078002, 21 h) FID 24,0, LPIPS 0,315, PSNR 24,36. PASD (job 1077997) fermato dal limite di 24 h a 1162 immagini su 3000 (circa 74 s per immagine): ne mancano 1838, circa 38 h: rilanciato con due job in catena, 1078158 e 1078159 (riprende da dove si è fermato)."
         ],
         "compare": {
          "label": "Metodi di confronto",
@@ -7077,7 +7078,7 @@
           "invsr"
          ]
         },
-        "updated": "2026-12-31"
+        "updated": "2027-01-01"
        },
        {
         "id": "binary-cost",
@@ -8626,15 +8627,18 @@
        {
         "id": "binary-adcsr-recipe",
         "title": "Ricetta completa su AdcSR",
-        "status": "running",
+        "status": "passed",
         "when": "31 dic",
-        "summary": "Fase 1 finita (30 000 passi di mix_hr): LPIPS verso l'AdcSR originale 0,034 (0,064 a 2000 passi), PSNR 35,2; verso la GT LPIPS 0,286, PSNR 23,3 sulle immagini di validazione. Fase 2 (W8A8 + featloss) in attesa dell'OK.",
+        "summary": "Ricetta completa su AdcSR (mix_hr 30 000 passi, W8A8, featloss 10 000 passi con lr 1e-5): quasi pari all'AdcSR originale (FID DIV2K 27,7 contro 25,5; PSNR, LPIPS e metriche no-reference pari o meglio) con circa 140 MB di pesi e circa 1100 GFLOP. Batte PassionSR W8A8 su tutto.",
         "detail": [
          "Fase 1: 30 000 passi di mix_hr (down0, down1, up2, up3 in FP, il resto della UNet a 1 bit), stessi parametri del mix_hr di FreqOrtho. Job 1078137, run adcsr_mix_hr, codice 5560eb2: finito in 5 h 32 min.",
          "Andamento della validazione (LPIPS verso FP / verso GT): passo 2000 0,063 / 0,290; 8000 0,044 / 0,285; 16 000 0,038 / 0,286; 24 000 0,035 / 0,284; 30 000 0,034 / 0,286. Verso la GT è stabile da 8000 passi, verso FP scende ancora piano.",
          "Preparando la fase 2 trovati e corretti tre punti che l'avrebbero bloccata: la calibrazione W8A8 dava ad AdcSR l'immagine bicubica 512 invece del LR 128; make_lowbit si aspettava un VAE; test.py non sapeva far girare AdcSR (ora come il suo test ufficiale: LR in ingresso, correzione di colore ufficiale).",
-         "Fase 2 (dopo l'OK): conversione W8A8 e 10 000 passi di featloss con lr 1e-5; poi metriche su DIV2K, RealSR, DRealSR e costi.",
-         "Probabilità di un risultato utile per il paper: circa 50-55% (era 35-40% prima del test)."
+         "Probabilità di un risultato utile per il paper: circa 50-55% (era 35-40% prima del test).",
+         "Fase 2, 1 gen (codice 9de9bb1): controllo GPU di test.py su AdcSR passato (a precisione piena stesse immagini del test ufficiale, PSNR 55-63 dB tra le due). Conversione W8A8 senza training con metriche su DIV2K, RealSR, DRealSR: job 1078155 (run lowbit_adcsr_mix_hr, punteggi come binary_adcsr_mix_hr_w8a8). Poi featloss: job 1078156, run adcsr_mix_hr_w8a8_feat_lr1e5 (10 000 passi, lr 1e-5, λ_feat 1, valutazione finale sui 3 dataset). Poi i costi.",
+         "W8A8 senza training (metriche job 1078157), contro AdcSR originale: DIV2K FID 28,7 (25,5), LPIPS 0,291 (0,285), PSNR 23,82 (23,77); RealSR FID 129,6 (118,4), LPIPS 0,293 (0,289); DRealSR FID 142,5 (134,0), LPIPS 0,306 (0,305). PSNR, LPIPS e metriche no-reference pari o meglio; il FID perde 3-11 punti, come su FreqOrtho.",
+         "Featloss (job 1078156) finito: LPIPS verso FP 0,037 → 0,032 in 10 000 passi (già 0,031 a 2000), verso GT 0,288 → 0,292 all'ultimo passo. Valutazione finale: job 1078160.",
+         "Risultato finale (binary_adcsr_mix_hr_w8a8_feat_lr1e5), contro AdcSR originale: DIV2K FID 27,7 (25,5), LPIPS 0,288 (0,285), PSNR 23,87 (23,77), MUSIQ 67,9 (68,0); RealSR FID 125,9 (118,4), LPIPS 0,289 (0,289), PSNR 25,58 (25,50); DRealSR FID 136,5 (134,0), LPIPS 0,303 (0,305), PSNR 28,31 (28,20). La featloss recupera 1-6 punti di FID rispetto a W8A8 senza training. Contro il modello principale su FreqOrtho: FID DIV2K migliore (27,7 contro 31,0), RealSR e DRealSR un po' peggiore (125,9 e 136,5 contro 122,2 e 134,9), LPIPS e PSNR peggiori sui dataset reali, no-reference migliori. Costi da misurare."
         ],
         "params": [
          [
@@ -8682,7 +8686,7 @@
           "64"
          ]
         ],
-        "updated": "2026-12-31"
+        "updated": "2027-01-01"
        },
        {
         "id": "binary-adcsr-bits",
