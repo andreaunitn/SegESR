@@ -8,7 +8,7 @@
 #SBATCH --time=02:00:00
 #SBATCH --output=slurm_logs/%x_%j.log
 #
-# Low-bit checkpoints of a trained binary FreqOrtho-SR, without training (binary/make_lowbit.py), their size and operations
+# Low-bit checkpoints of a trained binary FreqOrtho-SR, OSEDiff or AdcSR (base of the run), without training (binary/make_lowbit.py), their size and operations
 # (data_tools/efficiency.py) and, on request, the jobs that use them.
 # Settings (environment variables):
 #   RUN    the run of train.py (default mix_hr)
@@ -43,16 +43,25 @@ for config in "${evals[@]}" ${TRAIN:-}; do
     [[ " ${configs[*]} " == *" $config "* ]] || { echo "$config is not among CONFIGS ($CONFIGS)" >&2; exit 1; }
 done
 
-in_onestep python binary/make_lowbit.py --configs "$CONFIGS" --run "preset/train_output/binary/$RUN" --out "$OUT"
-sizes=()
-for config in "${configs[@]}"; do sizes+=("binary_${RUN}_$config:$OUT/binary_$config.pt"); done
-in_onestep python data_tools/efficiency.py "${sizes[@]}"
+base="$(in_container python -c "import json, sys; print(json.load(open(sys.argv[1])).get('base', 'freqortho'))" \
+    "preset/train_output/binary/$RUN/config.json" | tail -n 1)"
+if [ "$base" = adcsr ]; then   # AdcSR needs a recent diffusers: its environment (cluster/binary/setup_adcsr.sh)
+    source reproduce/common.sh
+    in_repro adcsr_train python binary/make_lowbit.py --configs "$CONFIGS" --run "preset/train_output/binary/$RUN" --out "$OUT"
+    # data_tools/efficiency.py counts SD 2.1 UNets: the costs of AdcSR come from cluster/measure_cost.sh
+else
+    in_onestep python binary/make_lowbit.py --configs "$CONFIGS" --run "preset/train_output/binary/$RUN" --out "$OUT"
+    sizes=()
+    for config in "${configs[@]}"; do sizes+=("binary_${RUN}_$config:$OUT/binary_$config.pt"); done
+    in_onestep python data_tools/efficiency.py "${sizes[@]}"
+fi
 
 for config in "${evals[@]}"; do
     MODELS="binary_${RUN}_$config=$OUT/binary_$config.pt" sbatch --time=04:00:00 \
         --comment="code:$rev run:eval_${RUN}_$config" --export=ALL cluster/onestep_baselines.sh
 done
 if [ -n "${TRAIN:-}" ]; then
-    RUN="${RUN}_$TRAIN" EVAL=1 TRAIN_ARGS="--lowbit $OUT/binary_$TRAIN.pt --lambda_lpips 1 --lpips_crop 32 --max_steps ${TRAIN_STEPS:-10000}" \
+    [ "$base" = adcsr ] && export TRAIN_ENV=adcsr
+    RUN="${RUN}_$TRAIN" EVAL=1 TRAIN_ARGS="--base $base --lowbit $OUT/binary_$TRAIN.pt --lambda_lpips 1 --lpips_crop 32 --max_steps ${TRAIN_STEPS:-10000}" \
         sbatch --comment="code:$rev run:${RUN}_$TRAIN" --export=ALL cluster/onestep_train.sh
 fi

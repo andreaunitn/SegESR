@@ -27,6 +27,10 @@ takes_mode() {
         [ "$kind" = binary ]; }
 }
 
+checkpoint_base() {   # checkpoint_base <checkpoint of train.py or make_lowbit.py>: its base model
+    in_container python -c "import sys, torch; print(torch.load(sys.argv[1], map_location='cpu', weights_only=True).get('base', 'freqortho'))" "$1" | tail -n 1
+}
+
 generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags...>, all paths absolute
     local kind="$1" weights="$2" lr="$3" out="$4"
     shift 4
@@ -58,8 +62,13 @@ generate() {   # generate <kind> <weights> <LR dir> <raw output dir> <mode flags
                 --ram_path "$MODELS_DIR/ram_swin_large_14m.pth" --hr_dir "$(dirname "$lr")/test_HR" \
                 --prompt "$prompt" --process_size 512 --upscale 4 --hf_scale 0.2 --lf_scale 0.2 \
                 -i "$lr" -o "$out" ;;
-        binary)   # binary FreqOrtho-SR or OSEDiff (test.py; the base model is that of the checkpoint)
-            in_onestep python test.py \
+        binary)   # binary FreqOrtho-SR, OSEDiff or AdcSR (test.py; the base model is that of the checkpoint)
+            local env=in_onestep
+            if [ "$(checkpoint_base "$weights")" = adcsr ]; then   # AdcSR needs a recent diffusers: its environment
+                source "$ROOT/reproduce/common.sh"
+                env="in_repro adcsr_train"
+            fi
+            $env python test.py \
                 --pretrained_model_path "$MODELS_DIR/stable-diffusion-2-1-base" --checkpoint "$weights" \
                 --process_size 512 --upscale 4 -i "$lr" -o "$out" ;;
         *)
