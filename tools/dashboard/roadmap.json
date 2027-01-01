@@ -1,5 +1,5 @@
 {
- "updated": "2026-12-31",
+ "updated": "2027-01-01",
  "root": {
   "id": "segesr",
   "title": "SegESR verso ICCV 2027",
@@ -8629,7 +8629,7 @@
         "title": "Ricetta completa su AdcSR",
         "status": "passed",
         "when": "31 dic",
-        "summary": "Ricetta completa su AdcSR (mix_hr 30 000 passi, W8A8, featloss 10 000 passi con lr 1e-5): quasi pari all'AdcSR originale (FID DIV2K 27,7 contro 25,5; PSNR, LPIPS e metriche no-reference pari o meglio) con circa 140 MB di pesi e circa 1100 GFLOP. Batte PassionSR W8A8 su tutto.",
+        "summary": "Ricetta completa su AdcSR (mix_hr 30 000 passi, W8A8, featloss 10 000 passi con lr 1e-5): quasi pari all'AdcSR originale (FID DIV2K 27,7 contro 25,5; PSNR, LPIPS e metriche no-reference pari o meglio) con 141 MB di pesi e 1100 GFLOP. Batte PassionSR W8A8 su tutto.",
         "detail": [
          "Fase 1: 30 000 passi di mix_hr (down0, down1, up2, up3 in FP, il resto della UNet a 1 bit), stessi parametri del mix_hr di FreqOrtho. Job 1078137, run adcsr_mix_hr, codice 5560eb2: finito in 5 h 32 min.",
          "Andamento della validazione (LPIPS verso FP / verso GT): passo 2000 0,063 / 0,290; 8000 0,044 / 0,285; 16 000 0,038 / 0,286; 24 000 0,035 / 0,284; 30 000 0,034 / 0,286. Verso la GT è stabile da 8000 passi, verso FP scende ancora piano.",
@@ -8638,7 +8638,8 @@
          "Fase 2, 1 gen (codice 9de9bb1): controllo GPU di test.py su AdcSR passato (a precisione piena stesse immagini del test ufficiale, PSNR 55-63 dB tra le due). Conversione W8A8 senza training con metriche su DIV2K, RealSR, DRealSR: job 1078155 (run lowbit_adcsr_mix_hr, punteggi come binary_adcsr_mix_hr_w8a8). Poi featloss: job 1078156, run adcsr_mix_hr_w8a8_feat_lr1e5 (10 000 passi, lr 1e-5, λ_feat 1, valutazione finale sui 3 dataset). Poi i costi.",
          "W8A8 senza training (metriche job 1078157), contro AdcSR originale: DIV2K FID 28,7 (25,5), LPIPS 0,291 (0,285), PSNR 23,82 (23,77); RealSR FID 129,6 (118,4), LPIPS 0,293 (0,289); DRealSR FID 142,5 (134,0), LPIPS 0,306 (0,305). PSNR, LPIPS e metriche no-reference pari o meglio; il FID perde 3-11 punti, come su FreqOrtho.",
          "Featloss (job 1078156) finito: LPIPS verso FP 0,037 → 0,032 in 10 000 passi (già 0,031 a 2000), verso GT 0,288 → 0,292 all'ultimo passo. Valutazione finale: job 1078160.",
-         "Risultato finale (binary_adcsr_mix_hr_w8a8_feat_lr1e5), contro AdcSR originale: DIV2K FID 27,7 (25,5), LPIPS 0,288 (0,285), PSNR 23,87 (23,77), MUSIQ 67,9 (68,0); RealSR FID 125,9 (118,4), LPIPS 0,289 (0,289), PSNR 25,58 (25,50); DRealSR FID 136,5 (134,0), LPIPS 0,303 (0,305), PSNR 28,31 (28,20). La featloss recupera 1-6 punti di FID rispetto a W8A8 senza training. Contro il modello principale su FreqOrtho: FID DIV2K migliore (27,7 contro 31,0), RealSR e DRealSR un po' peggiore (125,9 e 136,5 contro 122,2 e 134,9), LPIPS e PSNR peggiori sui dataset reali, no-reference migliori. Costi da misurare."
+         "Risultato finale (binary_adcsr_mix_hr_w8a8_feat_lr1e5), contro AdcSR originale: DIV2K FID 27,7 (25,5), LPIPS 0,288 (0,285), PSNR 23,87 (23,77), MUSIQ 67,9 (68,0); RealSR FID 125,9 (118,4), LPIPS 0,289 (0,289), PSNR 25,58 (25,50); DRealSR FID 136,5 (134,0), LPIPS 0,303 (0,305), PSNR 28,31 (28,20). La featloss recupera 1-6 punti di FID rispetto a W8A8 senza training. Contro il modello principale su FreqOrtho: FID DIV2K migliore (27,7 contro 31,0), RealSR e DRealSR un po' peggiore (125,9 e 136,5 contro 122,2 e 134,9), LPIPS e PSNR peggiori sui dataset reali, no-reference migliori. Costi da misurare.",
+         "Costi del modello finale (job 1078162): 141 MB di pesi (AdcSR 912), 1100 GFLOP, 2,2 GB di memoria di picco (AdcSR 3,6), 0,26 s per immagine (AdcSR 0,25: quantizzazione simulata, nessun guadagno di velocità su GPU). Contro il nostro modello principale: 3 volte meno pesi, 4 volte meno GFLOP."
         ],
         "params": [
          [
@@ -8686,7 +8687,21 @@
           "64"
          ]
         ],
-        "updated": "2027-01-01"
+        "updated": "2027-01-01",
+        "models": [
+         "binary_adcsr_mix_hr_w8a8",
+         "binary_adcsr_mix_hr_w8a8_feat_lr1e5"
+        ],
+        "compare": {
+         "label": "AdcSR",
+         "models": [
+          "adcsr",
+          "binary_adcsr_mix_hr_w8a8",
+          "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
+          "passionsr_u_w8a8",
+          "passionsr_uv_w8a8"
+         ]
+        }
        },
        {
         "id": "binary-adcsr-bits",
@@ -8810,59 +8825,151 @@
    "freqortho"
   ],
   "compare": {
-   "label": "Il nostro modello",
+   "label": "Il nostro metodo",
    "models": [
     "freqortho",
     "binary_mix_hr_w8a8_feat_lr1e5_step10k",
-    "binary_mix_hr_w8a8",
+    "adcsr",
+    "binary_adcsr_mix_hr_w8a8_feat_lr1e5",
     "passionsr_u_w8a8",
     "passionsr_uv_w8a8"
    ]
   },
   "label": "FreqOrtho-SR pieno",
-  "arch": [
+  "method": [
    {
-    "k": "img",
-    "t": "LR"
+    "label": "Pesi 1-bit",
+    "tag": "30 000 passi",
+    "title": "Passo 1: pesi a 1 bit nei blocchi interni della UNet",
+    "s": "Blocchi interni della UNet (down2, down3, mid, up0, up1) con pesi a 1 bit (α·sign(W), STE), blocchi ad alta risoluzione protetti; distillazione dal modello a precisione piena con MSE sulle uscite e LPIPS su ritagli 32×32, 30 000 passi.",
+    "node": "binary-mix",
+    "per": {
+     "freqortho": "UNet da 1760 a 404 MB; RealSR FID 125 (FP 111), LPIPS 0,262 (0,255), PSNR 26,64 (26,39).",
+     "adcsr": "LPIPS verso il modello FP 0,034 sulla validazione dopo 30 000 passi (stessi iperparametri di FreqOrtho)."
+    }
    },
    {
-    "k": "vae",
-    "t": "Encoder VAE",
-    "s": "fp16"
+    "label": "W8A8",
+    "tag": "senza training",
+    "title": "Passo 2: blocchi ad alta risoluzione e attivazioni a 8 bit",
+    "s": "Pesi dei blocchi ad alta risoluzione a 8 bit (scala dei canali spostata nei pesi, come SmoothQuant) e attivazioni a 8 bit ovunque, con la sola calibrazione (binary/make_lowbit.py).",
+    "node": "binary-lowbit",
+    "per": {
+     "freqortho": "UNet 264 MB; RealSR FID 127, LPIPS 0,259 (quasi pari al passo 1).",
+     "adcsr": "UNet 115 MB; RealSR FID 129,6, LPIPS 0,293 (AdcSR originale 118,4 e 0,289)."
+    }
    },
    {
-    "k": "unet",
-    "t": "UNet",
-    "s": "attivazioni 8-bit",
-    "parts": [
-     {
-      "k": "q8",
-      "t": "Blocchi HR",
-      "s": "pesi 8-bit"
-     },
-     {
-      "k": "q1",
-      "t": "Blocchi interni",
-      "s": "pesi 1-bit"
-     },
-     {
-      "k": "q8",
-      "t": "Blocchi HR",
-      "s": "pesi 8-bit"
-     }
-    ]
-   },
-   {
-    "k": "vae",
-    "t": "Decoder VAE",
-    "s": "fp16"
-   },
-   {
-    "k": "img",
-    "t": "SR"
+    "label": "Featloss",
+    "tag": "10 000 passi, lr 1e-5",
+    "title": "Passo 3: imitazione delle feature (featloss)",
+    "s": "10 000 passi di distillazione con in più l'errore sulle uscite dei 9 blocchi della UNet rispetto al modello FP (normalizzato per blocco), learning rate 1e-5.",
+    "node": "binary-featloss",
+    "per": {
+     "freqortho": "RealSR FID da 127 a 122,2, LPIPS da 0,259 a 0,252 (sotto FreqOrtho FP).",
+     "adcsr": "RealSR FID da 129,6 a 125,9, LPIPS da 0,293 a 0,289; DIV2K FID da 28,7 a 27,7."
+    }
    }
   ],
-  "arch_alt": "Modello in uso: LR, encoder VAE in fp16, UNet con i blocchi ad alta risoluzione (down0, down1, up2, up3) a pesi 8 bit e i blocchi interni a pesi 1 bit, attivazioni a 8 bit, decoder VAE in fp16, SR",
-  "arch_note": "HR: i blocchi ad alta risoluzione della UNet (down0, down1, up2, up3). Interni: down2, down3, mid, up0, up1."
+  "variants": [
+   {
+    "id": "freqortho",
+    "label": "FreqOrtho-SR",
+    "base": "Stable Diffusion 2.1, un passo",
+    "node": "binary-featloss",
+    "history": true,
+    "arch": [
+     {
+      "k": "img",
+      "t": "LR"
+     },
+     {
+      "k": "vae",
+      "t": "Encoder VAE",
+      "s": "fp16"
+     },
+     {
+      "k": "unet",
+      "t": "UNet",
+      "s": "attivazioni 8-bit",
+      "parts": [
+       {
+        "k": "q8",
+        "t": "Blocchi HR",
+        "s": "pesi 8-bit"
+       },
+       {
+        "k": "q1",
+        "t": "Blocchi interni",
+        "s": "pesi 1-bit"
+       },
+       {
+        "k": "q8",
+        "t": "Blocchi HR",
+        "s": "pesi 8-bit"
+       }
+      ]
+     },
+     {
+      "k": "vae",
+      "t": "Decoder VAE",
+      "s": "fp16"
+     },
+     {
+      "k": "img",
+      "t": "SR"
+     }
+    ],
+    "arch_alt": "Modello in uso: LR, encoder VAE in fp16, UNet con i blocchi ad alta risoluzione (down0, down1, up2, up3) a pesi 8 bit e i blocchi interni a pesi 1 bit, attivazioni a 8 bit, decoder VAE in fp16, SR"
+   },
+   {
+    "id": "adcsr",
+    "label": "AdcSR",
+    "base": "SD 2.1 potato e distillato (CVPR 2025), un passo",
+    "node": "binary-adcsr-recipe",
+    "arch": [
+     {
+      "k": "img",
+      "t": "LR"
+     },
+     {
+      "k": "",
+      "t": "Pixel unshuffle"
+     },
+     {
+      "k": "unet",
+      "t": "UNet potata",
+      "s": "attivazioni 8-bit",
+      "parts": [
+       {
+        "k": "q8",
+        "t": "Blocchi HR",
+        "s": "pesi 8-bit"
+       },
+       {
+        "k": "q1",
+        "t": "Blocchi interni",
+        "s": "pesi 1-bit"
+       },
+       {
+        "k": "q8",
+        "t": "Blocchi HR",
+        "s": "pesi 8-bit"
+       }
+      ]
+     },
+     {
+      "k": "vae",
+      "t": "Decoder dimezzato",
+      "s": "non quantizzato"
+     },
+     {
+      "k": "img",
+      "t": "SR"
+     }
+    ],
+    "arch_alt": "Variante AdcSR: LR, pixel unshuffle, UNet potata con i blocchi ad alta risoluzione a pesi 8 bit e i blocchi interni a pesi 1 bit, attivazioni a 8 bit, decoder dimezzato non quantizzato, SR"
+   }
+  ]
  }
 }

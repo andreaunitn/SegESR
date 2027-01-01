@@ -85,6 +85,10 @@ details > summary { cursor: pointer; color: var(--muted); margin: 10px 0 6px; }
 .model-group > .muted { display: block; font-size: 13px; margin-bottom: 4px; }
 .models label { display: inline-flex; gap: 4px; align-items: center; cursor: pointer; }
 /* Comparison presets of the Valutazioni section ("compare" of the roadmap nodes) */
+.model-pick { margin-bottom: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--panel); }
+.model-pick > summary { cursor: pointer; padding: 7px 12px; font-size: 14px; font-weight: 550; }
+.model-pick[open] > summary { border-bottom: 1px solid var(--border); margin-bottom: 10px; }
+.model-pick > .model-group { padding: 0 12px; }
 .presets { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 10px; }
 .presets button { font: 500 13.5px/1 system-ui, sans-serif; color: var(--text); background: var(--panel); border: 1px solid var(--border);
   border-radius: 7px; padding: 6px 11px; cursor: pointer; }
@@ -340,6 +344,24 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 .mf-b:hover { border-color: var(--muted); }
 .current .mf-b:hover { border-color: var(--run); }
 .mf-b.sel { box-shadow: 0 0 0 2px var(--accent); }
+.mf-vars { display: grid; gap: 14px; }
+.mf-var { border: 1px solid var(--border); border-radius: 12px; padding: 10px 14px 12px; background: color-mix(in srgb, var(--bar) 35%, var(--panel)); min-width: 0; }
+.mf-var .mf-row { padding-top: 10px; }
+.mf-var-h { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; width: 100%; padding: 4px 6px; margin: -4px -6px 0;
+  font: inherit; color: var(--text); text-align: left; background: none; border: 0; border-radius: 8px; cursor: pointer; }
+.mf-var-h:hover { background: var(--bar); }
+.mf-var-h.sel { box-shadow: 0 0 0 2px var(--accent); }
+.mf-var-h:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.mf-var-t { font-size: 17px; font-weight: 650; }
+.mf-var-base { font-size: 13.5px; color: var(--muted); }
+.mf-var-s { margin-left: auto; font-size: 13px; font-weight: 600; color: var(--run); }
+.mf-facts { display: flex; flex-wrap: wrap; gap: 6px 28px; margin: 4px 0 0; font-size: 14px; }
+.mf-facts dt { font-size: 12.5px; color: var(--muted); }
+.mf-facts dd { margin: 0; font-variant-numeric: tabular-nums; }
+.mf-hist { margin-top: 10px; }
+.mf-hist summary { cursor: pointer; font-size: 13.5px; color: var(--muted); width: max-content; }
+.mf-hist .mf-row { padding-top: 10px; }
+.mf-link { font: inherit; color: var(--accent); background: none; border: 0; padding: 0; cursor: pointer; text-decoration: underline; }
 .mf-b:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 </style>
 </head>
@@ -347,14 +369,14 @@ tr.dataset td { font-weight: 700; padding-top: 10px; border-bottom: 1px solid va
 <header>
   <h1>SegESR Monitor</h1>
   <nav>
-    <a href="#model">Modello</a><a href="#roadmap">Roadmap</a><a href="#jobs">Job</a><a href="#training">Training</a><a href="#testing">Testing</a><a href="#eval">Valutazioni</a>
+    <a href="#model">Metodo</a><a href="#roadmap">Roadmap</a><a href="#jobs">Job</a><a href="#training">Training</a><a href="#testing">Testing</a><a href="#eval">Valutazioni</a>
     <a href="#errors">Errori</a><a href="#disk">Spazio</a><a href="#history">Storico</a>
   </nav>
   <span id="updated">in attesa dei dati…</span>
 </header>
 <main>
   <div id="banner"></div>
-  <section id="model" class="rm-sec" aria-label="Il nostro modello"><div class="rm-head"><h2>Il nostro modello</h2><span class="rm-updated"></span></div>
+  <section id="model" class="rm-sec" aria-label="Il nostro metodo"><div class="rm-head"><h2>Il nostro metodo</h2><span class="rm-updated"></span></div>
     <div class="mf"></div><div class="rm-detail" data-rm-panel="model" aria-live="polite"></div></section>
   <section id="roadmap" class="rm-sec" aria-label="Roadmap"><div class="rm-head"><h2>Roadmap</h2><div class="rm-tools">
       <button type="button" data-rm-all="open" data-rm-tree="main">Espandi tutto</button><button type="button" data-rm-all="close" data-rm-tree="main">Comprimi tutto</button>
@@ -621,10 +643,15 @@ function defaultModels(models, mtimes) {
 // deltas), in roadmap order, with the models that have results
 let evalPresets = [];
 function presetsOf(models) {
+  // Only what worked: no preset of a failed or mixed node, nor of anything under a failed (closed) direction
   const out = [], add = n => {
     if (n.compare) out.push({ id: n.id, label: n.compare.label, models: n.compare.models.filter(m => models.includes(m)) });
   };
-  if (roadmap) { if (roadmap.model) add(roadmap.model); rmWalk(roadmap.root, add); }
+  const walk = n => {
+    if (n.status === "failed" || n.status === "mixed") return;
+    add(n); (n.children || []).forEach(walk);
+  };
+  if (roadmap) { if (roadmap.model) add(roadmap.model); walk(roadmap.root); }
   return out.filter(p => p.models.length);
 }
 
@@ -693,8 +720,10 @@ function renderEval(evaluations) {
   const box = m => `<label><input type="checkbox" data-model="${esc(m)}" ${chosen.includes(m) ? "checked" : ""}>${esc(m)}</label>`;
   const ours = models.filter(m => !isComparisonModel(m)), others = models.filter(isComparisonModel);
   body("eval").innerHTML = presets
+    + `<details class="model-pick"${store.get("modelPickOpen", false) ? " open" : ""}><summary>Modelli e metodi: ${chosen.length} selezionati</summary>`
     + `<div class="model-group"><span class="muted">I nostri modelli</span><div class="models">${ours.map(box).join("")}</div></div>`
     + (others.length ? `<div class="model-group"><span class="muted">Metodi di confronto (riprodotti con il nostro protocollo)</span><div class="models">${others.map(box).join("")}</div></div>` : "")
+    + `</details>`
     + (chosen.length ? tables
       : `<p class="muted">Seleziona almeno un modello.</p>`);
 }
@@ -1044,14 +1073,16 @@ function renderTree(sec, root, tree, index) {
   return treeChanged;
 }
 
-// Model section: the architecture of the model in use (roadmap.model.arch) and, below, the chain of the pieces added
-// to it (root, then each "chain" child), as connected blocks with the short model.label; a block opens its node
+// Model section: the method (roadmap.model.method, steps independent of the base model) as connected blocks, then one
+// card per variant (roadmap.model.variants: the method applied to a base model, with its architecture, cost and
+// scores). A step opens its effect on every variant; a variant opens its roadmap node. The chain of the pieces added
+// on FreqOrtho (root, then each "chain" child) stays, folded, in the card of the variant with "history".
 function mfArch(arch, alt, note) {
   if (!(arch || []).length) return "";
   const box = b => b.parts
     ? `<div class="mf-a unet"><span class="mf-at">${esc(b.t)}</span><div class="mf-parts">${b.parts.map(box).join("")}</div>${b.s ? `<small>${esc(b.s)}</small>` : ""}</div>`
     : `<div class="mf-a ${esc(b.k || "")}"><span class="mf-at">${esc(b.t)}</span>${b.s ? `<small>${esc(b.s)}</small>` : ""}</div>`;
-  return `<div class="mf-row"><h3 class="mf-h">Com'è fatto</h3><div class="mf-arch" role="img" aria-label="${esc(alt || "")}">${arch.map(box).join("")}</div>${note ? `<p class="mf-note">${esc(note)}</p>` : ""}</div>`;
+  return `<div class="mf-row"><div class="mf-arch" role="img" aria-label="${esc(alt || "")}">${arch.map(box).join("")}</div>${note ? `<p class="mf-note">${esc(note)}</p>` : ""}</div>`;
 }
 function mfChain(root) {
   const steps = [root];
@@ -1062,24 +1093,52 @@ function mfChain(root) {
   }
   return steps;
 }
+const mfOn = id => rmSel.model === id && !rmHid.model;
+function mfHistory(root) {
+  const steps = mfChain(root);
+  const block = (n, i) => {
+    const last = i === steps.length - 1, label = (n.model && n.model.label) || n.label || n.title;
+    return `<li class="${i === 0 ? "base" : ""}${last ? " current" : ""}"><button class="mf-b${mfOn(n.id) ? " sel" : ""}" data-rm="${esc(n.id)}" data-rm-tree="model"
+      aria-expanded="${mfOn(n.id)}" title="${esc(n.title)}">${i ? `<span class="mf-plus" aria-hidden="true">+</span>` : ""}<span class="mf-bt">${esc(label)}</span>${last ? `<span class="mf-tag">in uso</span>` : i === 0 ? `<span class="mf-tag">base</span>` : ""}</button></li>`;
+  };
+  return `<details class="mf-hist"${store.get("mfHistOpen", false) ? " open" : ""}><summary>Come ci siamo arrivati</summary>
+    <div class="mf-row"><ol class="mf-steps">${steps.map(block).join("")}</ol></div></details>`;
+}
+function mfVariant(v, root) {
+  return `<article class="mf-var"><button class="mf-var-h${mfOn(v.node) ? " sel" : ""}" data-rm="${esc(v.node)}" data-rm-tree="model" aria-expanded="${mfOn(v.node)}">
+      <span class="mf-var-t">${esc(v.label)}</span><span class="mf-var-base">${esc(v.base || "")}</span>${v.strength ? `<span class="mf-var-s">${esc(v.strength)}</span>` : ""}</button>
+    ${mfArch(v.arch, v.arch_alt, v.arch_note)}
+    ${(v.facts || []).length ? `<dl class="mf-facts">${v.facts.map(([k, val]) => `<div><dt>${esc(k)}</dt><dd>${esc(val)}</dd></div>`).join("")}</dl>` : ""}
+    ${v.history && root ? mfHistory(root) : ""}</article>`;
+}
+function mfStepDetail(st, vars) {
+  const node = st.node && rmIndex[st.node];
+  return `<div class="rm-text"><h3>${esc(st.title || st.label)}<button class="rm-hide-detail" data-rm-hide-detail="model">Nascondi</button></h3>
+    <p>${esc(st.s || "")}</p>
+    <ul>${vars.filter(v => st.per && st.per[v.id]).map(v => `<li><b>${esc(v.label)}:</b> ${esc(st.per[v.id])}</li>`).join("")}</ul>
+    ${node ? `<p><button class="mf-link" data-rm="${esc(st.node)}" data-rm-tree="model">Esperimento nella roadmap: ${esc(node.title)}</button></p>` : ""}</div>`;
+}
 function renderModelFlow(sec, root) {
-  const steps = mfChain(root), ids = new Set(steps.map(n => n.id));
-  if (!ids.has(rmSel.model)) rmSel.model = steps[steps.length - 1].id;
+  const method = roadmap.model.method || [], vars = roadmap.model.variants || [];
+  const stepId = i => `step:${i}`;
+  const known = id => id && (/^step:\d+$/.test(id) ? +id.slice(5) < method.length : !!(rmModelIndex[id] || rmIndex[id]));
+  if (!known(rmSel.model)) rmSel.model = method.length ? stepId(method.length - 1) : root.id;
   sec.querySelector(".rm-updated").textContent = roadmap.updated
     ? `aggiornata il ${new Date(roadmap.updated).toLocaleDateString("it-IT", { day: "numeric", month: "long" })}` : "";
-  const block = (n, i) => {
-    const on = rmSel.model === n.id && !rmHid.model, last = i === steps.length - 1;
-    const label = (n.model && n.model.label) || n.label || n.title;
-    return `<li class="${i === 0 ? "base" : ""}${last ? " current" : ""}"><button class="mf-b${on ? " sel" : ""}" data-rm="${esc(n.id)}" data-rm-tree="model"
-      aria-expanded="${on}" title="${esc(n.title)}">${i ? `<span class="mf-plus" aria-hidden="true">+</span>` : ""}<span class="mf-bt">${esc(label)}</span>${last ? `<span class="mf-tag">in uso</span>` : i === 0 ? `<span class="mf-tag">base</span>` : ""}</button></li>`;
-  };
-  setHTML(sec.querySelector(".mf"), mfArch(root.arch, root.arch_alt, root.arch_note)
-    + `<div class="mf-row"><h3 class="mf-h">Come ci siamo arrivati</h3><ol class="mf-steps">${steps.map(block).join("")}</ol></div>`);
-  const det = sec.querySelector(".rm-detail");
+  const step = (st, i) => `<li><button class="mf-b${mfOn(stepId(i)) ? " sel" : ""}" data-rm="${stepId(i)}" data-rm-tree="model" aria-expanded="${mfOn(stepId(i))}"
+      title="${esc(st.s || "")}">${i ? `<span class="mf-plus" aria-hidden="true">+</span>` : ""}<span class="mf-bt">${esc(st.label)}</span>${st.tag ? `<span class="mf-tag">${esc(st.tag)}</span>` : ""}</button></li>`;
+  setHTML(sec.querySelector(".mf"), (method.length ? `<div class="mf-row"><ol class="mf-steps">${method.map(step).join("")}</ol></div>` : "")
+    + (vars.length ? `<div><h3 class="mf-h">Varianti</h3><div class="mf-vars">${vars.map(v => mfVariant(v, root)).join("")}</div></div>` : mfHistory(root)));
+  const det = sec.querySelector(".rm-detail"), sel = rmSel.model;
   det.hidden = rmHid.model;
-  setHTML(det, rmHid.model ? "" : rmDetail(rmModelIndex[rmSel.model], "model"));
+  setHTML(det, rmHid.model ? "" : /^step:/.test(sel) ? mfStepDetail(method[+sel.slice(5)], vars) : rmDetail(rmModelIndex[sel] || rmIndex[sel], "model"));
   det.classList.toggle("has-dg", !!det.querySelector(".rm-diagram"));
 }
+document.addEventListener("toggle", e => {
+  if (!e.target.matches) return;
+  if (e.target.matches(".mf-hist")) store.set("mfHistOpen", e.target.open);
+  else if (e.target.matches(".model-pick")) store.set("modelPickOpen", e.target.open);
+}, true);
 
 function renderRoadmap() {
   if (!roadmap) return;
