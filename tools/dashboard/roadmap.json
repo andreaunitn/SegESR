@@ -7315,9 +7315,9 @@
        {
         "id": "binary-osediff-recipe",
         "title": "Ricetta finale su OSEDiff (featloss, lr 1e-5)",
-        "status": "running",
+        "status": "mixed",
         "when": "29 dic",
-        "summary": "Deciso il 29 dic, da fare subito dopo la dmloss. Su OSEDiff, la base che usano PassionSR e QArtSR, la W8A8 senza training pareggia PassionSR U_W8A8 con 3,3 volte meno memoria ma perde in FID (RealSR 148,5 contro 143,4). Su FreqOrtho la featloss con lr 1e-5 ha tolto 5 punti di FID su RealSR (127,0 → 122,2): la stessa ricetta su OSEDiff può chiudere quel divario. È l'esperimento che pesa di più per il paper: battere PassionSR sulla sua stessa base.",
+        "summary": "Regola NON rispettata (job 1078174): il FID resta sopra PassionSR U_W8A8 (RealSR 145,3 contro 143,4, DRealSR 155,1 contro 143,7, DIV2K 35,9 contro 31,9). Fedeltà alla pari (LPIPS RealSR 0,292 contro 0,286, DRealSR 0,299 contro 0,297, DIV2K 0,303 contro 0,321), tutte le metriche senza riferimento migliori, 3,3 volte meno memoria. La featloss migliora la W8A8 senza training (FID RealSR 148,5 → 145,3, DIV2K 37,2 → 35,9; LPIPS RealSR uguale a OSEDiff FP, 0,292). Per il paper: confronto a parità di base, pareggio con meno memoria, non una vittoria.",
         "detail": [
          "Ipotesi: il calo di FID dei pesi a 1 bit è lo stesso sulle due basi (circa +14 su RealSR), quindi anche il recupero della featloss dovrebbe trasferirsi.",
          "Test (fissato prima): partenza da preset/train_output/binary_lowbit/osediff_mix_hr/binary_w8a8.pt, --base osediff, MSE + LPIPS 1 (crop 32), --lambda_feat 1, --lr 1e-5, 10 000 passi. Prima un controllo sul nodo di login che la featloss funzioni con --base osediff.",
@@ -7351,7 +7351,22 @@
           "soglia_FID_RealSR",
           "≤ 143,4"
          ]
-        ]
+        ],
+        "models": [
+         "osediff",
+         "binary_osediff_mix_hr_w8a8",
+         "binary_osediff_mix_hr_w8a8_feat_lr1e5",
+         "passionsr_u_w8a8"
+        ],
+        "compare": {
+         "label": "OSEDiff: ricetta contro PassionSR",
+         "models": [
+          "osediff",
+          "binary_osediff_mix_hr_w8a8",
+          "binary_osediff_mix_hr_w8a8_feat_lr1e5",
+          "passionsr_u_w8a8"
+         ]
+        }
        }
       ]
      },
