@@ -47,8 +47,9 @@ of the step with two score models, SD 2.1 frozen and SD 2.1 with a LoRA trained 
 the student keeps the memory of the first).
 
 --lambda_gan (roadmap: binary-gan, as ADD and the one-step SR methods trained with a GAN): adversarial loss against
-real images (segesr/ganloss.py). A DINOv2 discriminator tells the decoded crops of the LPIPS from the ground-truth crops
-at the same place; it aims at the texture the distillation losses smooth away (the FID gap to the full-precision base).
+real crops (segesr/ganloss.py). A DINOv2 discriminator tells the decoded crops of the LPIPS from real ones: the
+ground truth at the same place, or (--gan_real teacher) the full-precision output on the same crop; it aims at the
+texture the distillation losses smooth away (the FID gap to the full-precision base).
 
 Validation (every --val_every steps, the last --val_count stems of the data, held out): PSNR and LPIPS against the GT,
 LPIPS and PSNR against the full-precision output. Gradient checkpointing is off by default (see --gradient_checkpointing):
@@ -86,11 +87,12 @@ from segesr.lowbit import attach, load_lowbit, load_shadows, pack_lowbit
 # Arguments that must not change when a run is resumed
 FIXED_ARGS = ["base", "mode", "keep_fp", "keep_layers", "data_dir", "init_weights", "sd_path", "batch_size", "grad_accum", "lr", "warmup_steps", "lambda_mse",
               "lambda_lpips", "lpips_crop", "val_count", "seed", "lowbit", "lambda_feat",
-              "lambda_dm", "dm_rank", "dm_lr", "lambda_gan", "gan_lr", "gan_backbone"]
+              "lambda_dm", "dm_rank", "dm_lr", "lambda_gan", "gan_lr", "gan_backbone", "gan_real",
+              "gan_size"]
 # settings added after some runs started: a config.json without them had the default
 LATER_ARGS = {"lpips_crop": 0, "lowbit": None, "base": "freqortho", "keep_layers": None, "lambda_feat": 0.0,
               "lambda_dm": 0.0, "dm_rank": 4, "dm_lr": 1e-4, "lambda_gan": 0.0, "gan_lr": 1e-4,
-              "gan_backbone": "preset/models/dinov2-small"}
+              "gan_backbone": "preset/models/dinov2-small", "gan_real": "gt", "gan_size": 224}
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
@@ -128,6 +130,9 @@ def parse_args(argv=None):
                         "needs --lambda_lpips and --lpips_crop (it judges the same decoded crops).")
     p.add_argument("--gan_lr", type=float, default=1e-4, help="Learning rate of the discriminator heads.")
     p.add_argument("--gan_backbone", default="preset/models/dinov2-small", help="DINOv2 of the discriminator.")
+    p.add_argument("--gan_real", choices=["gt", "teacher"], default="gt",
+                   help="Real crops of the discriminator: the ground truth, or the full-precision output (the same crop).")
+    p.add_argument("--gan_size", type=int, default=224, help="Side the crops are resized to for DINOv2 (multiple of 14).")
     p.add_argument("--lpips_crop", type=int, default=0,
                    help="LPIPS on a random square of this many latent pixels (x8 image pixels), decoded alone; 0: whole image.")
     p.add_argument("--val_count", type=int, default=64, help="Last stems of the data, held out for validation.")
@@ -153,6 +158,8 @@ def parse_args(argv=None):
     if args.base == "tinysr" and (args.lambda_dm > 0 or args.gradient_checkpointing or args.lambda_feat > 0):
         p.error("--base tinysr: no --lambda_dm (SD 2.1 scores; TinySR has SD3 latents), no --gradient_checkpointing and "
                 "no --lambda_feat (written for the UNet blocks) yet")
+    if args.gan_size % 14:
+        p.error("--gan_size: a multiple of 14 (the DINOv2 patch)")
     if args.lambda_gan > 0 and (args.lambda_lpips <= 0 or args.lpips_crop <= 0):
         p.error("--lambda_gan judges the decoded crops of the LPIPS: needs --lambda_lpips > 0 and --lpips_crop > 0")
     args.init_weights = args.init_weights or DEFAULT_WEIGHTS[args.base]
@@ -334,8 +341,11 @@ def compute_losses(model, teacher, prompt, net_lpips, lq, args, vae_fp=None, tap
         total = total + args.lambda_lpips * lp
         parts["lpips"] = lp.item()
     if gan is not None:
-        (i, j), k = origin[0], x.shape[-1] // zc.shape[-1]   # image pixels per latent pixel
-        real = gt[..., i * k:i * k + x.shape[-2], j * k:j * k + x.shape[-1]]
+        if args.gan_real == "teacher":   # the full-precision output on the same crop, decoded the same way
+            real = ref
+        else:
+            (i, j), k = origin[0], x.shape[-1] // zc.shape[-1]   # image pixels per latent pixel
+            real = gt[..., i * k:i * k + x.shape[-2], j * k:j * k + x.shape[-1]]
         adv = gan.loss(x, real)
         total = total + args.lambda_gan * adv
         parts["gan"] = adv.item()
@@ -499,7 +509,7 @@ def main(argv=None):
     gan = None
     if args.lambda_gan > 0:
         from segesr.ganloss import Adversarial
-        gan = Adversarial(args.gan_backbone, lr=args.gan_lr)
+        gan = Adversarial(args.gan_backbone, lr=args.gan_lr, size=args.gan_size)
         print(f"Adversarial loss: DINOv2 from {args.gan_backbone}, {sum(p.numel() for p in gan.params) / 1e6:.2f}M "
               f"parameters in the discriminator heads", flush=True)
     print(f"Mode {args.mode}: {sum(p.numel() for p in params) / 1e6:.2f}M trainable parameters", flush=True)
@@ -543,7 +553,7 @@ def main(argv=None):
         for _ in range(args.grad_accum):
             batch = next(data)
             loss, parts = compute_losses(model, teacher, prompt, net_lpips, batch["lq"].cuda(), args, vae_fp, taps, dm,
-                                         gan, batch["gt"].cuda() if gan else None)
+                                         gan, batch["gt"].cuda() if gan and args.gan_real == "gt" else None)
             scaler.scale(loss / args.grad_accum).backward()
             if gan is not None:
                 parts["gan_d"] = gan.update()

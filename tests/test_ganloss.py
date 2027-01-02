@@ -61,4 +61,11 @@ def test_gan_needs_the_lpips_crop():
     with pytest.raises(SystemExit):
         train.parse_args(["--output_dir", "x", "--lambda_gan", "0.1", "--lambda_lpips", "1"])
     args = train.parse_args(["--output_dir", "x", "--lambda_gan", "0.1", "--lambda_lpips", "1", "--lpips_crop", "32"])
-    assert args.lambda_gan == 0.1 and args.gan_lr == 1e-4
+    assert args.lambda_gan == 0.1 and args.gan_lr == 1e-4 and args.gan_real == "gt" and args.gan_size == 224
+    with pytest.raises(SystemExit):
+        train.parse_args(["--output_dir", "x", "--gan_size", "250"])
+
+
+def test_size_sets_the_patch_grid(backbone):
+    gan = Adversarial(backbone, device="cpu", size=448)
+    assert [tuple(d.shape[-2:]) for d in gan.logits(torch.zeros(1, 3, 64, 64))] == [(32, 32)] * 4
