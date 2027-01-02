@@ -8,6 +8,10 @@ SSH, without needing a checkout there, and serves the result as one page:
 
 The disk usage (`du` of the home folder takes minutes) is refreshed every --disk-interval seconds instead.
 Validation samples are fetched on demand and cached in ~/.cache/segesr_dashboard.
+
+The ideas page (/ideas, tools/dashboard/ideas.html) is edited from the browser: POST /api/ideas writes the whole list to
+tools/dashboard/ideas.json (kept in the repository). Each save carries the version it started from; a save from an older
+version (a second tab) is refused with 409, so that it cannot overwrite newer edits.
 """
 
 import argparse
@@ -23,6 +27,29 @@ from urllib.parse import parse_qs, urlparse
 HERE = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "segesr_dashboard"
 SAFE_PATH = re.compile(r"^preset/train_output/[\w.-]+/validation_samples/[\w.-]+\.png$")
+IDEAS = HERE / "ideas.json"
+IDEA_STATUS = {"planned", "running", "passed", "mixed", "failed", "done"}
+IDEA_FIELDS = {"id": str, "title": str, "notes": str, "status": str, "created": str, "changed": str, "children": list}
+ideas_lock = threading.Lock()
+
+
+def read_ideas():
+    return json.loads(IDEAS.read_text()) if IDEAS.exists() else {"version": 0, "ideas": []}
+
+
+def check_ideas(items, depth=0):
+    """A list of ideas as the page writes them (known fields and statuses, nested at most 20 levels)."""
+    if not isinstance(items, list) or depth > 20:
+        raise ValueError("ideas: a list")
+    for n in items:
+        if not isinstance(n, dict) or not n.get("id") or not isinstance(n.get("title"), str):
+            raise ValueError("an idea needs an id and a title")
+        if n.get("status") not in IDEA_STATUS:
+            raise ValueError(f"unknown status: {n.get('status')}")
+        for key, value in n.items():
+            if key not in IDEA_FIELDS or not isinstance(value, IDEA_FIELDS[key]):
+                raise ValueError(f"field {key}")
+        check_ideas(n.get("children", []), depth + 1)
 
 
 class State:
@@ -80,7 +107,8 @@ def make_handler(args, state):
             self.send_response(code)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store" if content_type.startswith("application/json") else "max-age=3600")
+            # Only the validation samples are cached: a page or an error kept by the browser would hide a restart
+            self.send_header("Cache-Control", "max-age=3600" if code == 200 and content_type == "image/png" else "no-store")
             self.end_headers()
             self.wfile.write(body)
 
@@ -88,6 +116,11 @@ def make_handler(args, state):
             url = urlparse(self.path)
             if url.path in ("/", "/index.html"):
                 self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8")
+            elif url.path in ("/ideas", "/ideas.html"):
+                self.send(200, (HERE / "ideas.html").read_bytes(), "text/html; charset=utf-8")
+            elif url.path == "/ideas.json":
+                with ideas_lock:
+                    self.send(200, json.dumps(read_ideas()).encode(), "application/json")
             elif url.path == "/roadmap.json":
                 self.send(200, (HERE / "roadmap.json").read_bytes(), "application/json")
             elif url.path == "/api/status":
@@ -111,6 +144,32 @@ def make_handler(args, state):
                 self.send(200, cached.read_bytes(), "image/png")
             else:
                 self.send(404, b"not found", "text/plain")
+
+        def do_POST(self):
+            if urlparse(self.path).path != "/api/ideas":
+                self.send(404, b"not found", "text/plain")
+                return
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if length > 2_000_000:
+                    raise ValueError("too large")
+                doc = json.loads(self.rfile.read(length))
+                check_ideas(doc.get("ideas"))
+            except (ValueError, AttributeError) as error:
+                self.send(400, json.dumps({"error": str(error)}).encode(), "application/json")
+                return
+            with ideas_lock:
+                current = read_ideas()
+                if doc.get("version") != current.get("version", 0):
+                    self.send(409, json.dumps({"error": "changed elsewhere", "version": current.get("version", 0)}).encode(),
+                              "application/json")
+                    return
+                out = {"version": current.get("version", 0) + 1, "updated": time.strftime("%Y-%m-%d %H:%M"),
+                       "ideas": doc["ideas"]}
+                tmp = IDEAS.with_suffix(".json.tmp")
+                tmp.write_text(json.dumps(out, ensure_ascii=False, indent=1) + "\n")
+                tmp.replace(IDEAS)
+            self.send(200, json.dumps({"version": out["version"]}).encode(), "application/json")
 
     return Handler
 
